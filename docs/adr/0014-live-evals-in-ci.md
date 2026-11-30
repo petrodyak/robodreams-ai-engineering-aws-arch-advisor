@@ -26,6 +26,10 @@ That is a departure from the brief's wording, taken on the lecturer's remark.
   measures (the RAG code and the HW 1 transport it imports from `src/extract/`, the RAG and judge
   prompts, `config/rag.yaml`, the thresholds, the eval code,
   the testset, the chunks, `uv.lock`, the workflow itself), every Monday on `main`, and on demand.
+  *(Amended 30.11, patch 20.9)* The Monday run is the only one that nobody started, so it waits for
+  Petro's approval before anything is paid: job `approve` is bound to the `weekly-evals` environment,
+  whose required reviewer he is. A run that is rejected, or never approved, calls no model. A pull
+  request and a manual start are not gated.
   The weekly run is there because the model can change under the same id with no change in this
   repository.
 - **Every other change pays nothing.** `.github/workflows/check.yml` runs `make check` on every pull
@@ -50,17 +54,31 @@ That is a departure from the brief's wording, taken on the lecturer's remark.
 ## Consequences
 
 - One live run costs about $0.24 (the first one: $0.016 for the answers, $0.228 for the verdicts).
-  The weekly run is about $1 a month from the same key, with no end date and no budget stop. GitHub
+  The weekly run is about $1 a month from the same key if every run is approved; since patch 20.9
+  none is paid without an approval. GitHub
   reads the path filter against the whole diff of a pull request, so once it touches a measured path
   every later push pays for a run, a documentation commit included; a run cancelled by the next push
   has paid for the calls it made. The worst case of one run is far above $0.24: 80 calls with long
   judge outputs.
+- *(Added 30.11, patch 20.9)* The approval is a rule in the repository settings, not a line in Git.
+  When a workflow names an environment that does not exist, GitHub creates it with no protection
+  rule, and the job goes through: if `weekly-evals` loses its required reviewer, or the repository is
+  created anew, the weekly run pays unattended again and no test can see it. The same happens if the
+  repository is made private on a free plan: required reviewers are free for public repositories
+  only, and a rule that is set is then ignored. So the environment and its rule are created before
+  the workflow that names them is merged, and checked after any change of the repository's settings.
+  "Prevent self-review" stays off: Petro is the only reviewer and approves his own runs.
+- *(Added 30.11, patch 20.9)* A run that is not approved fails after 30 days by GitHub's limit; here
+  the next Monday's run cancels it first (one concurrency group per branch), so the window to approve
+  is a week. For the same reason a Monday start cancels a manual run that is in progress on `main`:
+  its calls are paid and the run that replaces it only waits.
 - The schedule starts only after this is merged into `main`. GitHub switches a scheduled workflow
   off after 60 days without activity in a public repository, with no red run to show it.
 - A live run is not repeatable. On its first run (30.11) faithfulness was 0.97 and the judge pass
   rate 0.85, against 0.99 and 0.80 in the replay. The thresholds were set for a replay: one item of
   margin on the 20 answerable questions and none on the 4 no-answer ones, where a single answered
-  question turns the run red. One live run is the only evidence of how stable the gate is, and there
+  question turns the run red. Two live runs are the only evidence of how stable the gate is (the second:
+  faithfulness 0.95, judge pass rate 0.80), and there
   is no "red twice" rule: a red run can be the model, the judge or one unlucky item, so read the
   verdicts of the run before blaming a change.
 - Nothing in CI checks any more that `evals/cache/` belongs to the committed prompts and chunks: the

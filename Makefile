@@ -90,7 +90,7 @@ eval-ci:
 	uv run python -m evals.run ci
 
 # HW 2 gate, live (ADR-0014, the GitHub workflow runs it): the same gate with every answer and verdict
-# asked anew, no cache read -> evals/results/live/<date>-run<N>/. About 64 Claude calls, ≈ $0.23 a run;
+# asked anew, no cache read -> evals/results/live/<date>-run<N>/. About 64 Claude calls, ≈ $0.24 a run;
 # needs ANTHROPIC_API_KEY; stops before call 81
 eval-live:
 	uv run python -m evals.run live

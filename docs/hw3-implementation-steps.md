@@ -66,7 +66,8 @@ Apply to every step and are not repeated in the steps:
 
 | # | Step | Branch | Who / Petro's time | Points (HW criterion) | By | Status |
 |---|---|---|---|---|---|---|
-| 20.8 | An HW 2 patch, tracked here because the HW 2 file is frozen. The HW 2 lecturer's feedback (30.11), the remark on CI: the gate asks the model (`make eval-live`) when a pull request changes the RAG, every Monday and on demand; `check.yml` runs `make check` on every pull request; ADR-0014, F49 | `patch-20.8-live-evals-in-ci` | read ADR-0014 ~10 min | HW 2: evals in CI (3) | 30.11 | 🔄 PR #56 |
+| 20.8 | An HW 2 patch, tracked here because the HW 2 file is frozen. The HW 2 lecturer's feedback (30.11), the remark on CI: the gate asks the model (`make eval-live`) when a pull request changes the RAG, every Monday and on demand; `check.yml` runs `make check` on every pull request; ADR-0014, F49 | `patch-20.8-live-evals-in-ci` | read ADR-0014 ~10 min | HW 2: evals in CI (3) | 30.11 | ✅ PR #56 (d350620) |
+| 20.9 | An HW 2 patch. The weekly live run waits for Petro's approval before it pays: job `approve` of `evals.yml`, bound to the `weekly-evals` environment with a required reviewer (ADR-0014, amended) | `patch-20.9-weekly-evals-approval` | create the environment rule ~5 min; approve on Mondays | HW 2: evals in CI (3) | 30.11 | 🔄 |
 | 21 | Housekeeping: brief, this file, spec + plan in Git, ADR-0009–0013, CLAUDE.md, GLOSSARY, `.env.example`, `.gitignore`, `docs/coding-agent-memory.md` | `step-21-hw3-setup` | review ~20 min; Langfuse keys ~10 min | 4: instructions in the repo (part of 3 + 3) | 25.11 | ✅ PR #48 (da744aa) |
 | 22 | Agent core: loop, limits, local trace, `search_corpus`, `record_finding` with guard and idempotency, SQLite store, faults wrapper, minimal eval runner, first fault run, Langfuse sink | `step-22-agent-core` | review ~1 h | 1: tools (3), control (4), faults (4) | 27.11 | ✅ PR #49 (502eec6) |
 | 23 | MCP server: registry, quotas, client, 403; first fault run of the MCP faults | `step-23-mcp` | review ~30 min; architectures ~30 min | 2: MCP server (4), permissions (3), why MCP (1) | 28.11 | ✅ PR #50 (bf834c3) |
@@ -74,7 +75,7 @@ Apply to every step and are not repeated in the steps:
 | 25 | Task set, checks, runner metrics, `lint`, ablations | `step-25-tasks` | check the tasks ~1 h; "ok" on the estimate | task set and report (2, part) | 30.11 | ✅ PR #52 (6cb466d) |
 | 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | ✅ PR #53 (e80830b) |
 | 25.2 | The HW 2 lecturer's feedback, the part that reaches the agent: task t32 (the held-out question held10) and its first run; F48 | `patch-25.2-held10-agent-task` | read the t32 answer ~10 min | task set and report (2, part) | 30.11 | ✅ PR #54 (148688d) |
-| 25.3 | The HW 3 lecturer's feedback (30.11): task t24b (the budget stop in dollars) and its first run; what backs off and what does not, in spec §7 | `patch-25.3-budget-usd-task` | read the t24b result ~5 min | task set and report (2, part), faults (4) | 30.11 | 🔄 PR #55 |
+| 25.3 | The HW 3 lecturer's feedback (30.11): task t24b (the budget stop in dollars) and its first run; what backs off and what does not, in spec §7 | `patch-25.3-budget-usd-task` | read the t24b result ~5 min | task set and report (2, part), faults (4) | 30.11 | ✅ PR #55 (da6d276) |
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ⬜ |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
@@ -110,6 +111,29 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
   - **Independent review (30.11): 0 Critical, 4 Important, 9 Minor.** Fixed: the path filter missed
     `src/extract/` (the retry of every paid call), ADR-0014 lacked the costs and the zero margin, seven
     texts still described the replay as current. Left open: F51–F56.
+
+### Patch 20.9 — The weekly run waits for an approval (HW 2)
+
+- **Goal:** Petro's decision of 30.11 on the cost that ADR-0014 named: the weekly live run is paid
+  only after he confirms it, every time. Pull requests that change the RAG and manual starts stay as
+  they are.
+- **Files:** `.github/workflows/evals.yml`, `tests/test_ci_workflows.py`; ADR-0014 (amended), the HW 2
+  spec (§8), `README.md`, `CLAUDE.md`, `REPORT-hw2.md` (the note in §7), this file.
+- **Done when:** `make check` green; the `weekly-evals` environment exists with Petro as its required
+  reviewer; the first Monday run after the merge waits for him.
+- **Open:** until this patch is merged, the cron that PR #56 put on `main` runs unattended: first on
+  Monday 07.12, 06:00 UTC, about $0.24. After the merge Petro approves or rejects every Monday run.
+  The environment `weekly-evals` was created on 30.11, before the merge as the order requires, with
+  Petro as its one required reviewer and "Prevent self-review" off (read back through the API).
+- **Done:** job `approve` runs only on `schedule` and is bound to the environment; job `evals` needs it
+  and runs after an approval or when `approve` was skipped. Six tests, failing first (773).
+  - **Not shown by a run.** A scheduled run exists only on `main`, after the merge; the tests hold the
+    text of the workflow against the rules of the GitHub documentation.
+  - **Independent review (30.11): 0 Critical, 3 Important, 7 Minor.** The condition test passed on two
+    broken workflows; a log row called a true sentence an error; the texts spoke of a gate that is
+    not set up. Fixed, with the tests first. The shared concurrency group is left as it is (ADR-0014).
+  - **Second live run of patch 20.8** ([46488876041](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/46488876041)):
+    64 new calls, passed; faithfulness 0.95, judge pass rate 0.80 (first run 0.97 and 0.85).
 
 ### Step 21 — Housekeeping
 
@@ -467,6 +491,7 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 | Run id | Step | Required | Cost estimate | Actual |
 |---|---|---|---|---|
 | patch 20.8: live runs of the HW 2 gate in CI, one per push to PR #56 (HW 2 budget, not the $10 of HW 3: $0.612 spent before the patch) | 20.8 | yes | ≈ $0.23 each (`evals.yml`) | first run $0.244 (`ci.json`); later runs not read |
+| patch 20.9: its pull request changes `evals.yml`, so every push to it starts a live run of the HW 2 gate (HW 2 budget). It is also the only run that shows the new condition on a pull request: `approve` skipped, `evals` running | 20.9 | yes | ≈ $0.24 each | |
 | first fault run (`t10,t19,t22a`; t16–t18 moved to 23) | 22 | yes | $0.0082 (`make agent-estimate`) | $0.0022 |
 | one full review measured (Task 22.8 Step 5b) | 22 | yes | ≈ $0.01–0.02 | $0.0069 |
 | two `make agent-ask` questions with Langfuse on (Task 22.9) | 22 | yes | ≈ $0.002 | $0.0013 |
@@ -517,8 +542,8 @@ HW 2 judge) is not touched by HW 3.
 | F49 | The CI gate of HW 2 replayed answers and judge verdicts from `evals/cache/` (ADR-0008): on unchanged inputs a run made 0 new calls, so it checked the scoring code against stored answers and could not turn red when the model behind the same id got worse | HW 2 feedback (30.11) | patch 20.8: CI runs `make eval-live`, nothing replayed (ADR-0014) | closed |
 | F51 | Since patch 20.8 nothing in CI checks that `evals/cache/` belongs to the committed prompts, chunks and config: the replay did so on every pull request (a stale cache made misses and a red run). A pull request that changes a prompt can now merge green with a stale cache and stale `evals/results/`, and `make rag` on a clean clone then makes paid calls or fails without a key, against README's "$0". It also leaves the brief's "evals on every push or pull request" met by `make check` only | 30.11 review of patch 20.8 | Petro decides: the free replay back on every pull request, or a cache check with no model call | open |
 | F52 | The embedding cache of `evals.yml` can be saved wrong after an early failure: `eval-live` without a key exits before the index is built, the step outcome is `failure`, and after a partial restore the old `embeddings.json` is saved under the new key. Later runs then get an exact hit, embed the difference every time and never save (F26 again). Needs a missing secret or a crash before the index on a run where the chunks or `config/rag.yaml` changed | 30.11 review of patch 20.8 | stage 4 | open |
-| F53 | The embedding cache under `main` is refreshed only by the Monday run since the push-on-main run is gone; GitHub evicts a cache not read for 7 days, so with a frozen RAG a cold run of about 27 minutes is plausible (time, not money; inside the 45-minute timeout). Not observed | 30.11 review of patch 20.8 | stage 4 | open |
-| F54 | The cost guard of `eval-live` counts logical calls (each up to 3 HTTP attempts) and not dollars, and it is lazy: a testset grown past the guard pays for 80 calls and then fails with no metrics, although `3 × items` is known before the first call. The weekly run has no budget stop | 30.11 review of patch 20.8 | stage 4 (cost tracking) | open |
+| F53 | The embedding cache under `main` is refreshed only by the Monday run since the push-on-main run is gone; GitHub evicts a cache not read for 7 days, so with a frozen RAG a cold run of about 27 minutes is plausible (time, not money; inside the 45-minute timeout). Not observed. Since patch 20.9 only an approved weekly run reads and saves that cache, so with unapproved weeks the cold run becomes the usual case | 30.11 review of patch 20.8 | stage 4 | open |
+| F54 | The cost guard of `eval-live` counts logical calls (each up to 3 HTTP attempts) and not dollars, and it is lazy: a testset grown past the guard pays for 80 calls and then fails with no metrics, although `3 × items` is known before the first call. The weekly run has no budget stop in code; since patch 20.9 it waits for Petro's approval | 30.11 review of patch 20.8 | stage 4 (cost tracking) | open |
 | F55 | An API error in the middle of a live run is not handled: `ci_run` catches only the stale-cache and cost-guard errors, so an outage after the retries leaves no `ci.json`, a traceback and exit 1, and the answers already paid for sit in a directory no later run reads. A weekly red from an outage looks like a quality failure until the log is read | 30.11 review of patch 20.8 | stage 4 | open |
 | F56 | Test gaps of patch 20.8: `live()` itself is not tested (removing its `require_api_key` call fails nothing), nor are the fork guard, the `concurrency` block and the scope of the key in `evals.yml`; the path-filter test walks untracked and ignored files, so a pattern can be satisfied locally by a file that is not in Git (a clean CI checkout covers it) | 30.11 review of patch 20.8 | stage 4 | open |
 
@@ -543,6 +568,7 @@ From spec §17:
 | Date | What changed |
 |---|---|
 | 30.11 | Patch 25.3 added (Petro's "ok" on its plan). The HW 3 lecturer's feedback has two remarks: add a task with no answer, a task stopped by the budget and a task with a missing parameter; and whether failures back off. The task set held all three kinds and the code both backoffs, so the patch adds only the dollar stop as task t24b and states in spec §7 what is retried. Not added: a retry of real MCP failures (F43, stage 4) and jitter |
+| 30.11 | Patch 20.9 added (Petro: the weekly run only after his confirmation, each time; his "ok" on the option with a GitHub approval over removing the schedule or a reminder outside the repository). It was planned as one more commit of PR #56, which Petro merged while the patch was being written, so it is a follow-up patch cut from `main`. Rows 20.8 and 25.3 carry their merge shas |
 | 30.11 | Patch 25.2 added (Petro's "ok" on its plan). The lecturer's HW 2 feedback has three remarks: CI replays cached answers, "I don't know" rests on the prompt (held10), and the judge is checked on three unsupported answers. Only the second reaches the agent, as task t32. Agreed before the run: the first result is kept and the prompt is not edited in this patch |
 | 30.11 | HW 2 came back checked (Petro): the stacked window is closed. PRs #48–#53 merged into `main` in order (da744aa, 502eec6, bf834c3, 8c16909, 6cb466d, e80830b), each one's base switched to `main` first; `make check` on `main`: 736 passed. The temporary rule is removed from `CLAUDE.md` |
 | 30.11 | Patch 20.8 added: the first remark of the lecturer's HW 2 feedback (CI replays cached answers). It is an HW 2 patch tracked in this file, because the HW 2 file is frozen. Its code was written in another session and restored from a stash into draft PR #56 on Petro's word; the documentation followed on his "ok" to a plan rebuilt from the code. F50 is left unused: that session named it and this one could not identify it, so the findings of this patch's review start at F51 |
@@ -563,6 +589,8 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
+| 30.11 | 20.9 | a "correction" of the plan's own sentence "a run that is not approved waits up to 30 days": after one check of the GitHub pages found no such limit, the sentence was withdrawn in chat and the withdrawal written into this log | the first sentence was right and the correction wrong: the limit is documented on a page that check had not read ("If a job is not approved within 30 days, it will automatically fail"). Found by the independent review before any commit. "Not found in the pages I read" is not "does not exist" | patch 20.9 |
+| 30.11 | 20.9 | the first test of the gate's condition: `startswith` and four substrings | it passed on two broken workflows the review built (`\|\|` for one `&&`; one more clause `\|\| github.event_name == 'schedule'`), where the paid job runs with no approval. The test now compares the whole condition, and two more hold that `evals` has no environment and that no fourth event starts it | patch 20.9 |
 | 30.11 | 25.3 | task t24b as first written: a limit of $0.003 and the phrase list of t24 | found by the independent review after a passing run: the limit left a 10 % margin against an answer in the fourth call, and the phrase check could never fail on the code's own text while an honest model answer could fail it. The passing run had proved neither. Limit $0.0008 held by a test against two stored traces; the check asks for the stop only | PR #55 (b11e813) |
 | 30.11 | 25.3 | the first texts of the patch: "only an injected fault raises `ToolUnavailable`", "F43, fixed in stage 4", "14 tool calls" | each one imprecise, found by the same review: a real timeout raises the subclass outside the wrapper, F43 is open, and one of the 14 calls was refused by the per-tool cap and never ran | PR #55 (b11e813) |
 | 30.11 | 25.3 | the patch plan's place for the change: "commit into `step-25-tasks`, PR #52 is still open" | stale by the time of the "ok": PRs #52–#54 had been merged from another session and the checkout stood on another branch. Seen in the output of the first command, before any file was changed; the branch was cut from an up-to-date `main` as a patch (`GIT_RULES.md` §2) | PR #55 (b11e813) |
