@@ -9,6 +9,7 @@ numbers are in `REPORT-hw2.md`. This spec is now a record: it is corrected where
 code, not extended. Five findings stay open in `docs/hw2-implementation-steps.md` and are inherited by
 stage 3: F32 is taken up by the HW 3 spec (`2026-11-24-hw3-agent-design.md`, §10) and F23 by its
 two-part tasks (§13); F28 and F30 are out of its scope (§18 there); F24 is not touched by HW 3.
+**Amended 30.11** (patch 20.8, after the lecturer's feedback): §8, what CI runs (ADR-0014).
 
 **Terms.** *Well-Architected* is short for the **AWS Well-Architected Framework** and its documents: the
 Framework itself, its six pillars and its lenses. No acronym is used for it: "WA" is unclear, and
@@ -21,7 +22,8 @@ Framework itself, its six pillars and its lenses. No acronym is used for it: "WA
 Answer AWS architecture questions from a corpus of AWS Well-Architected and Prescriptive Guidance
 documents. Every claim in an answer cites a document and a section. When the corpus has no answer,
 the system says so instead of guessing. An eval pipeline measures retrieval and answer quality,
-and GitHub Actions runs it on every push and pull request. The run fails when a metric drops below its
+and GitHub Actions runs it on every push and pull request *(amended 30.11, patch 20.8: live, on pull
+requests that change the RAG, weekly and on demand; §8)*. The run fails when a metric drops below its
 threshold.
 
 Done when every row of the grading table (40 points) has evidence in the repository:
@@ -297,7 +299,18 @@ before any judge number is reported.
 
 ## 8. Evals in CI (step 20)
 
-`.github/workflows/evals.yml`, on `push` and `pull_request`:
+*(Amended 30.11, patch 20.8; ADR-0014 supersedes ADR-0008.)* CI no longer replays the cache. There are
+two workflows. `.github/workflows/check.yml` runs `uv sync` and `make check` on every pull request and
+on `main`, with no model call and no key. `.github/workflows/evals.yml` runs `make eval-live` when a
+pull request changes what the gate measures (the RAG code, the RAG and judge prompts, `config/rag.yaml`,
+the thresholds, the eval code, the testset, the chunks, `uv.lock`, the workflow), every Monday on `main`
+and on demand: the gate of step 3 below with every answer and every verdict asked anew, no cache file
+read, a cost guard of 80 calls (64 measured), and the run's files uploaded as an artifact (the run a
+report cites is committed under `evals/results/live/`, as step 7 says). A pull
+request from a fork has no key and its `evals` job is skipped. Steps 3–5 below now describe
+`make eval-ci`, which stays as the free local replay; step 6 holds for both.
+
+As built in step 20, `.github/workflows/evals.yml`, on `push` and `pull_request`:
 
 1. `uv sync`. Restore `actions/cache` for the fastembed models and the embedding cache.
 2. `make check` (ruff + pytest), the existing gate.

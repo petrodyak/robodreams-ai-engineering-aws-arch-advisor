@@ -9,7 +9,7 @@ data/holdout/*.pdf
 data/rag/raw/
 # fastembed models and the embedding cache (restored by actions/cache in CI)
 .cache/
-# `make eval-ci` output: uploaded as the workflow artifact, never committed
+# `make eval-ci` output (the cached replay): never committed
 evals/results/ci/
 # HW 3 agent state (SQLite: sessions, memory, findings) and chat traces; local to each machine
 var/

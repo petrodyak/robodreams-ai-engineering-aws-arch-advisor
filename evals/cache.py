@@ -5,7 +5,8 @@
   question + context, so any change to either is a miss and a new paid call.
 - `evals/cache/answers.jsonl` is append only, one `{"key": ..., "value": ...}` per line; on load
   the last line for a key wins.
-- `live=False` (CI) never calls Claude: a miss raises StaleCacheError with what to do.
+- `live=False` (a replay without the key) never calls Claude: a miss raises StaleCacheError with
+  what to do.
 - The cost guard: a run stops before its (max_misses + 1)-th new call (spec §8: 30).
 """
 

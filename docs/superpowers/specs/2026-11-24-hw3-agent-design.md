@@ -64,7 +64,7 @@ Numbering continues from the HW 2 spec (D1–D9).
 | D19 | **Model** `claude-haiku-5-5`, `effort` in `config/agent.yaml` (start `medium`), no `temperature` / `top_p` / `top_k` (as D4). **HW 3 API budget $10**, estimated before every paid run; runs under $1 go without asking | ✅ Petro, 24.11 |
 | D20 | **Reports:** `REPORT-hw3.md` (as `REPORT-hw2.md`), plus a pointer block at the top of `REPORT.md` (HW 1) naming all three reports; `REFLECTION.md` at the root | ✅ Petro, 24.11 |
 | D21 | **Tracking** as in HW 2 (D8, D9): `docs/hw3-brief.md`, `docs/hw3-implementation-steps.md` with the status-row rule and an "AI-first log" section; steps 21–26, findings from F33 | ✅ Petro, 24.11 (plan) |
-| D22 | **The HW 2 corpus is frozen.** Adversarial and version metadata for the agent live in an overlay under `data/agent/`; `src/rag/` behaviour does not change, so the HW 2 CI keeps replaying its cache for free | ✅ Petro, 24.11 (plan) |
+| D22 | **The HW 2 corpus is frozen.** Adversarial and version metadata for the agent live in an overlay under `data/agent/`; `src/rag/` behaviour does not change, so the HW 2 CI keeps replaying its cache for free *(amended 30.11: since patch 20.8 the HW 2 CI asks the model, and an agent change starts no paid run, ADR-0014)* | ✅ Petro, 24.11 (plan) |
 | D23 | **`record_finding` only on request:** the model calls it only when the user asks to record a finding, in the review request itself or later ("record finding 2"); a review alone records nothing *(added 25.11)* | ✅ Petro, 25.11 (review) |
 | D24 | **`remember` is gated in code:** it saves only a value the user typed in the current turn; `answer_style` is an enum, not free text; `/forget <key>` deletes a fact *(added 25.11)* | ✅ Petro, 25.11 (review) |
 | D25 | **A review covers all six pillars.** Checked on the result, not on a search count: in the answer every pillar has a finding with a citation, or "no gap found" with a citation of what was read. The system prompt tells the model to send a separate search for each pillar, all six in one step (parallel tool calls); whether to search again is the model's decision, with 8 searches as the ceiling. A pillar is "not covered" only when a limit or a tool fault stopped the work, with the reason *(added 25.11)* | ✅ Petro, 25.11 |
@@ -599,7 +599,8 @@ retrieved) is scored `invalid`, never `passed`.
   $, latency per task; stop reasons; invalid tasks.
 - `lint` (lesson 11) runs in `make check`: tool descriptions long enough, every task names existing
   tools and valid fault kinds.
-- Agent evals in CI are a stretch goal; the HW 2 workflow is unchanged.
+- Agent evals in CI are a stretch goal; the HW 2 workflow is unchanged *(amended 30.11: patch 20.8
+  split it into `check.yml` and a live `evals.yml`, ADR-0014; still no agent eval in CI)*.
 - *(Amended 30.11)* **A run that goes wrong keeps its record.** The API key is checked before the run
   directory is created. `summary.json` is rewritten after every task, with `complete: false` until the
   last one; `--aggregate` refuses an incomplete run. A task whose model call failed for good is an

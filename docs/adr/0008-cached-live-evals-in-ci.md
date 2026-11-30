@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: superseded by ADR-0014
 date: 2026-11-09
 ---
 
 # Evals run live in CI, with answers and verdicts cached in Git
+
+> Superseded on 30.11 by [ADR-0014](0014-live-evals-in-ci.md) for what CI runs: CI now asks the model.
+> The cache and `make eval-ci` described here stay, as the free local replay.
 
 The HW 2 brief requires evals in CI "on every push or pull request, with a threshold below which the
 run fails". Retrieval and the deterministic scorers are free and local. Answers and judge verdicts

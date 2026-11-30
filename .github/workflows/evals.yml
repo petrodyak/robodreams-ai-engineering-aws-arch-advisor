@@ -3,8 +3,10 @@
 # evals/cache/, so a model that got worse turns the run red. One run is about 64 calls, ≈ $0.23.
 #
 # It runs when a pull request changes what the gate measures (the paths below), every Monday (the
-# model can change under the same id with no change in this repository), and on demand. Every
-# other change runs check.yml only and pays nothing.
+# model can change under the same id with no change in this repository), and on demand. A pull
+# request that touches none of the paths runs check.yml only and pays nothing. GitHub reads the
+# filter against the whole diff of the pull request, so once one path is touched every later push
+# to that pull request pays for a run, a documentation commit included.
 # CI never commits: the answers, the verdicts and the metrics of the run are uploaded as an artifact.
 name: evals
 
@@ -12,6 +14,8 @@ on:
   pull_request:
     paths:
       - 'src/rag/**'
+      # the retry, the backoff and the cache-key sha of every paid call, imported by src/rag/llm.py
+      - 'src/extract/**'
       - 'prompts/rag_*.txt'
       - 'prompts/judge_*.txt'
       - 'config/rag.yaml'

@@ -3,7 +3,8 @@
 Stage 2 of the course project: answers to AWS architecture questions, built only from public AWS
 Well-Architected and Prescriptive Guidance documents, with a citation for every claim, an
 "I don't know" answer when the documents do not cover the question, and evals that run in GitHub
-Actions on every pull request and every push to `main`.
+Actions on every pull request and every push to `main` (as submitted on 20.11; since patch 20.8 of
+30.11 they run live, see the note in §7).
 
 ```
 data/rag/manifest.csv → make rag-data → data/rag/raw/ (PDF + HTML)
@@ -43,7 +44,7 @@ enter the retrieval eval.
 | Answers (prompt v2, k = 5) | judge pass **0.80**, faithfulness **0.99**, right "I don't know" **4 / 4** (held-out check: **9 / 10**), false "I don't know" **0 / 20**, an expected source cited **20 / 20** |
 | Judges | agree with Petro's 17 hand labels on his first pass: correctness 82 % (κ 0.65), faithfulness 94 % (κ 0.77); after he re-read the 4 disagreements: 88 % (κ 0.77) and 100 % (κ 1.00) |
 | Cost | **$0.65 per 1,000 questions** (Claude Haiku 5.5; embeddings and reranking run locally, $0) |
-| CI | `make eval-ci` in GitHub Actions: 6 thresholds, answers and verdicts replayed from `evals/cache/` |
+| CI | `make eval-ci` in GitHub Actions: 6 thresholds, answers and verdicts replayed from `evals/cache/` (as submitted; `make eval-live` since 30.11, §7) |
 
 ## 2. Corpus and ingestion
 
@@ -279,6 +280,14 @@ of the 17 answers only 3 have a claim its sources do not support (2 in the first
 says little about how well the judge catches an unsupported claim.
 
 ## 7. Evals in CI
+
+> **Note of 30.11 (patch 20.8, after the lecturer's feedback).** This section describes the gate as
+> submitted on 20.11: a replay of `evals/cache/`, which asks nobody on unchanged inputs and so cannot
+> see a model that got worse. Since patch 20.8 CI runs `make eval-live`: every answer and every
+> verdict is asked anew when a pull request changes the RAG, every Monday and on demand (ADR-0014).
+> The first live run ([46477652233](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/46477652233), its files in `evals/results/live/2026-11-30-run1/`) made
+> 64 new calls for $0.24 and passed all six thresholds: faithfulness 0.97 and judge pass rate 0.85,
+> against 0.99 and 0.80 in the replay; the other four metrics are equal.
 
 `.github/workflows/evals.yml` runs on every pull request (on the merge of the branch into `main`) and
 on every push to `main`:

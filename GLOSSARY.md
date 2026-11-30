@@ -180,7 +180,8 @@ _Avoid_: labels, ground truth
 
 **Eval Cache**:
 Answers and Judge verdicts stored in Git (`evals/cache/`), keyed by model, effort, prompt and input,
-so a CI run calls Claude only for what changed (ADR-0008).
+so a repeated run calls Claude only for what changed (ADR-0008). CI does not read it: a CI run asks
+the model anew (ADR-0014).
 _Avoid_: snapshot, fixture
 
 ## Agent (stage 3)

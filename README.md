@@ -165,7 +165,8 @@ and Glue pages on data lakes, Iceberg, Glue and Redshift (HTML).
 make install            # .venv from uv.lock
 make rag                # HW 2 from the committed chunks: retrieval eval, the answer run, score ($0)
 make ask Q="How should I set the RPO for a backup strategy?"   # one cited answer (one Claude call)
-make eval-ci            # what CI runs: recall@5 + cached answers and verdicts + thresholds
+make eval-ci            # the gate replayed: recall@5 + cached answers and verdicts + thresholds ($0)
+make eval-live          # what CI runs: the same gate, every answer and verdict asked anew (≈ $0.24)
 make check              # ruff + pytest
 ```
 
@@ -181,6 +182,7 @@ key. `make rag-rebuild` (`rag-data ingest rag`) rebuilds from the source documen
 | `make retrieval-eval` | recall@5 / recall@10 / MRR of 5 search configurations → `evals/results/retrieval.json` | $0 (local models) |
 | `make eval` | the 24 testset questions through RAG → `evals/results/<run_id>.jsonl` | $0 from the cache; ≈ $0.016 for a fresh run |
 | `make score` | deterministic scorers + the two judges → `evals/results/<run_id>.json` | $0 from the cache; ≈ $0.21 for fresh verdicts |
+| `make eval-live` | the CI gate: retrieval, then every answer and verdict asked anew, against the thresholds → `evals/results/live/<date>-run<N>/` | ≈ $0.24 every run; needs the key |
 | `make eval-heldout` | the 10 held-out no-answer questions of `evals/testset_heldout.jsonl` → `evals/results/heldout__<run_id>.json` (not in the CI gate) | $0 from the cache; ≈ $0.005 for a fresh run |
 
 The answers and the judge verdicts are cached in `evals/cache/` (committed), so a clean clone replays
@@ -198,8 +200,10 @@ the fastembed models (~150 MB) into `.cache/`.
     documents, outdated editions, and questions not in the corpus.
   - Deterministic scorers.
   - Two Claude Sonnet 5.5 judges (correctness, faithfulness), calibrated on 17 hand-labelled answers.
-  - `.github/workflows/evals.yml` runs them on every pull request and every push to `main` against
-    `config/eval_thresholds.yaml`.
+  - `.github/workflows/evals.yml` runs them live (`make eval-live`, no cached answer) against
+    `config/eval_thresholds.yaml` when a pull request changes the RAG, every Monday and on demand;
+    `.github/workflows/check.yml` runs `make check` on every pull request and every push to `main`
+    (ADR-0014).
 - **Prompts.** Versioned in `prompts/rag_v*.txt` and `prompts/judge_*.txt` with
   `prompts/CHANGELOG.md`.
 
