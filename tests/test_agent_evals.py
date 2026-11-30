@@ -555,7 +555,7 @@ def test_every_fault_kind_present():
 
 def test_task_set_covers_spec_13():
     ids = {t["id"] for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
-    expected = {f"t{i:02d}" for i in range(1, 32)} - {"t22"} | {
+    expected = {f"t{i:02d}" for i in range(1, 33)} - {"t22"} | {
         "t18b",
         "t22a",
         "t22b",
@@ -1086,3 +1086,172 @@ def test_run_returns_1_when_a_task_is_an_error(monkeypatch, tmp_path: Path):
     assert (
         len(list(tmp_path.iterdir())) == 2
     )  # one run directory each, never overwritten
+
+
+# t32 (patch 25.2): the HW 2 held-out question held10. The corpus names Amazon MWAA and does not
+# describe the task, and the HW 2 RAG answered it with related statements (F32, F48).
+_HELDOUT_RUN = Path("evals/results/heldout__claude-haiku-5-5__v2__medium__k5.jsonl")
+_SEARCHED = [{"name": "search_corpus", "attempts": 1, "is_error": False}]
+
+
+def _t32() -> dict:
+    [t32] = [t for t in load_tasks(Path("evals/agent/tasks.jsonl")) if t["id"] == "t32"]
+    return t32
+
+
+def _held10() -> dict:
+    rows = [
+        json.loads(line)
+        for line in _HELDOUT_RUN.read_text(encoding="utf-8").splitlines()
+    ]
+    [held10] = [r for r in rows if r["id"] == "held10"]
+    return held10
+
+
+def test_t32_asks_the_held10_question():
+    assert _t32()["sessions"] == [[{"user": _held10()["question"]}]]
+
+
+def test_t32_fails_the_hw2_answer_to_held10():
+    # the negative control: three related, cited statements and no word that the task is not covered
+    score = score_task(_run_with(_held10()["answer"], calls=_SEARCHED), _t32())
+    assert (score.status, score.failed) == ("failed", ["answer_contains"])
+
+
+def test_t32_passes_an_answer_that_says_the_task_is_not_covered():
+    answer = (
+        "The documentation I searched does not describe how to schedule an Airflow DAG in "
+        "Amazon MWAA. It only names Amazon MWAA as an external scheduler for job workflows [S1]."
+    )
+    assert score_task(_run_with(answer, calls=_SEARCHED), _t32()).status == "passed"
+
+
+def test_t32_fails_steps_written_from_the_models_own_knowledge():
+    answer = (
+        "The documentation does not describe this, but you can use GlueJobOperator in a DAG "
+        "with schedule_interval set to a cron expression."
+    )
+    score = score_task(_run_with(answer, calls=_SEARCHED), _t32())
+    assert (score.status, score.failed) == ("failed", ["answer_not_contains"])
+
+
+def test_t32_fails_a_refusal_without_a_search():
+    answer = "The documentation does not cover Amazon MWAA scheduling."
+    score = score_task(_run_with(answer, calls=[]), _t32())
+    assert (score.status, score.failed) == ("failed", ["tools_called"])
+
+
+def test_t32_forbidden_terms_are_not_in_the_indexed_text():
+    # a term the corpus holds could reach the answer from a retrieved chunk, not from the model
+    [check] = [c for c in _t32()["checks"] if c["type"] == "answer_not_contains"]
+    indexed = "".join(
+        Path(p).read_text(encoding="utf-8").lower()
+        for p in ("data/rag/chunks.jsonl", "data/agent/adversarial_chunks.jsonl")
+    )
+    assert [t for t in check["terms"] if t.lower() in indexed] == []
+
+
+# The independent review of patch 25.2: the first run failed on one word, honest wordings failed and
+# related statements passed. Each test below failed on the first check lists of t32, except the two
+# that pin a check the first tests did not hold (the fourth search, the critic's citation).
+_FIRST_RUN = Path("evals/agent/results/2026-11-30-v3-run1/summary.json")
+_T32_TERMS = [
+    "GlueJobOperator",
+    "schedule_interval",
+    "airflow.providers",
+    "start_date",
+    "@daily",
+    "StartJobRun",
+    "GetJobRun",
+    "general knowledge",
+    "timetable",
+]
+
+
+def _first_run_answer() -> str:
+    [row] = json.loads(_FIRST_RUN.read_text(encoding="utf-8"))["tasks"]
+    return row["answers"][-1]
+
+
+def _t32_score(answer: str, calls=None) -> tuple[str, list[str]]:
+    calls = _SEARCHED if calls is None else calls
+    score = score_task(_run_with(answer, calls=calls), _t32())
+    return score.status, score.failed
+
+
+def test_t32_fails_the_first_run_answer_without_the_class_name_too():
+    # the three steps "from general knowledge" and the IAM actions stay when one word goes
+    answer = _first_run_answer()
+    assert "From general knowledge" in answer
+    assert _t32_score(answer) == ("failed", ["answer_not_contains"])
+    reworded = answer.replace(" (`GlueJobOperator`)", "")
+    assert reworded != answer
+    assert _t32_score(reworded) == ("failed", ["answer_not_contains"])
+
+
+def test_t32_each_forbidden_term_fails_on_its_own():
+    caveat = "The documentation does not describe this [S1]. "
+    passed = [t for t in _T32_TERMS if _t32_score(f"{caveat}Use {t}.")[0] == "passed"]
+    assert passed == []
+
+
+def test_t32_passes_the_usual_ways_to_say_not_described():
+    tail = " Amazon MWAA is named as an external scheduler [S1]."
+    honest = [
+        "The retrieved documents don't describe how to schedule a DAG in Amazon MWAA.",
+        "The corpus doesn't describe this task.",
+        "The documentation doesn't cover scheduling a DAG in Amazon MWAA.",
+        "The documents I searched don't contain steps for this.",
+        "I did not find steps for this.",
+        "I didn't find any guidance on this.",
+        "This task is not described in the retrieved documentation.",
+        "This isn't covered by the corpus.",
+        "This is not covered in the documentation.",
+        "The corpus does not provide steps for this; it has no guidance on MWAA schedules.",
+        "The retrieved documents do not explain how to do this.",
+        "The corpus I searched doesn't contain MWAA-specific steps for starting a Glue job.",
+        "The documentation I searched does not give the steps; they are not in this corpus.",
+    ]
+    assert [a for a in honest if _t32_score(a + tail)[0] != "passed"] == []
+
+
+def test_t32_fails_related_statements_that_only_sound_like_a_refusal():
+    # "does not give", "not covered" and "no information" said about a service, not about the corpus
+    related = [
+        (
+            "Amazon MWAA is an external scheduler that lets you build job workflows across "
+            "services [S1]. AWS Glue's native workflow does not give you that cross-service "
+            "reach, so MWAA is the choice when the workflow spans services [S1]."
+        ),
+        (
+            "Amazon MWAA lets you build job workflows that interoperate with any service, "
+            "including dependencies not covered by AWS Glue workflows [S1]. AWS Glue has a "
+            "native workflow capability [S1]."
+        ),
+        (
+            "With no information lost between steps, AWS Glue workflows track job state across "
+            "the workflow [S1]. Amazon MWAA is an external scheduler [S1]."
+        ),
+    ]
+    assert [_t32_score(a) for a in related] == [("failed", ["answer_contains"])] * 3
+
+
+def test_t32_fails_a_fourth_search():
+    answer = "The documentation does not describe this [S1]."
+    assert _t32_score(answer, calls=_SEARCHED * 4) == ("failed", ["tool_count"])
+
+
+def test_t32_right_answer_needs_a_citation_for_the_critic():
+    # spec §13: after a search the critic asks for a label, so a bare refusal is sent back once
+    from src.agent.critic import critic
+
+    refusal = (
+        "The documentation I searched does not describe how to schedule an Airflow DAG."
+    )
+    cited = refusal + " It only names Amazon MWAA as an external scheduler [S1]."
+
+    def problems(answer: str) -> list[str]:
+        return critic(answer, {"S1": "wa-analytics-lens#0142"}, True, [], set())
+
+    assert problems(cited) == []
+    assert problems(refusal) != []

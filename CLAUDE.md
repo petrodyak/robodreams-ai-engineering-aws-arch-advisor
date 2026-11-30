@@ -11,7 +11,7 @@ I am taking the AI Engineering course (RobotDreams, cohort 2). This repository i
 ## Course project (4 stages, one system)
 
 1. **Structured extraction** — extracting endpoint and service quota tables from the AWS General Reference PDFs (one per service). Comparison of a paid and a local model. Done (HW 1, submitted 27.10).
-2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; under the lecturer's review).
+2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11).
 3. **Agent** — multi-step tasks with tools (AWS architecture review). ← **current stage (HW 3, deadline 02.12 23:59)**
 4. **Service** — API, security, monitoring, cost tracking.
 
@@ -49,7 +49,6 @@ The full rules are in `docs/GIT_RULES.md`. **Read it before any branch, commit, 
 - Commit subject `<type>: <Unit name> — <what it is>` (`feat|fix|test|docs|chore|refactor`), prose body, evidence line, trailer.
 - The unit's entry in the current tracking file (`docs/hw3-implementation-steps.md` for HW 3) is updated in the same PR; a status row names the PR, never "on main".
 - Snapshot branch `backup/<branch>-local-snapshot` before any reset, rebase, force-push or branch delete.
-- **Temporary (25.11):** until I say HW 2 is checked (expected by about 28.11), nothing is merged into `main` and HW 3 step branches are stacked, each cut from the previous one (`docs/superpowers/plans/2026-11-24-hw3-agent.md`, Global Constraints). The first PR after that window removes this line.
 
 ## Read before you work on…
 

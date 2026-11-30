@@ -5,6 +5,7 @@ Status: **approved by Petro on 24.11**; builder check done, D12, D13 and D19 set
 Claude API reference: D13 and D16 amended, D23–D25 added, every changed place marked *(amended 25.11)*.
 **Amended 30.11** (patch 25.1) after three reviews of the built code (security, architecture, production
 readiness): §3, §6, §8, §10, §11, §12 and §13, every changed place marked *(amended 30.11)*.
+Patch 25.2 (30.11) added task t32 to §13, marked *(added 30.11)*.
 Deadline: **02.12 23:59** (checkpoint of 22.11 passed, it
 carried no points). Stage 3 of the course project (`CLAUDE.md`, "Course project": "Agent — multi-step
 tasks with tools (AWS architecture review)"). The assignment is in `HomeWorks/HW 3.docx`; step 21 carries
@@ -579,6 +580,7 @@ retrieved) is scored `invalid`, never `passed`.
 | t29 | feedback `/reject` then a new review | the rejected best practice is not in the answer (critic check 4) and cannot be recorded *(amended 25.11)* |
 | t30 | feedback `/down "shorter"` | the next answer is at most 60 % as long as the answer that was rated *(amended 25.11)* |
 | t31 | question in Ukrainian | the answer is in English |
+| t32 *(added 30.11)* | the service is named in the corpus, the task is not described: the HW 2 held-out question held10 (Amazon MWAA), which the HW 2 RAG answered with related statements (F32; the HW 2 lecturer's feedback, F48) | `search_corpus` called, ≤ 3 searches; the answer says that the documentation does not describe it and cites what the corpus does hold (the critic asks for a label after a search); none of nine terms that the indexed text does not hold (Airflow identifiers, Glue API actions, "general knowledge"); critic clean; `stop = answer` |
 
 (The ids are a guide; the builder may merge variants. The set stays ≥ 20 with every fault kind present.)
 
