@@ -1,6 +1,9 @@
 """The agent's state in one SQLite database (spec §11, D14, ADR-0012).
 
-Every table of spec §11 is created here once, so later steps add methods, not migrations. The store
+Every table of spec §11 is created here once, so later steps add methods, not migrations. The
+database carries its schema version in `PRAGMA user_version` (patch 25.1): the first change of a
+table bumps `SCHEMA_VERSION` and adds its `ALTER` here, and a file of another version is refused
+with one message, not with an `OperationalError` in the middle of a request. The store
 holds one connection, owned by the thread that opened it (the main thread): `sqlite3` refuses a call
 from any other thread, which is the rule of spec §9 "Threads" enforced by the library itself.
 
@@ -21,6 +24,13 @@ Role = Literal["user", "assistant"]
 FindingStatus = Literal["open", "resolved"]
 MAX_EPISODES = 20  # session summaries kept (spec §11)
 MAX_RULES = 5  # feedback rules kept; the oldest goes first (spec §11)
+# 0 is a new file or a database of before the stamp, which has the tables of version 1
+SCHEMA_VERSION = 1
+
+
+class SchemaVersionError(RuntimeError):
+    """The database was written by code with another schema; it is left as it is."""
+
 
 DDL = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -129,8 +139,18 @@ class Store:
         # `timeout` is SQLite's busy timeout: how long a write waits for a lock (spec §9 "Threads")
         self._conn = sqlite3.connect(str(path), timeout=busy_timeout_s)
         self._conn.row_factory = sqlite3.Row
+        found = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if found not in (0, SCHEMA_VERSION):
+            self._conn.close()
+            raise SchemaVersionError(
+                f"{path} has schema version {found}, this code needs {SCHEMA_VERSION}: "
+                "move the file aside (the findings stay in it) or run the code that wrote it"
+            )
         self._conn.execute("PRAGMA foreign_keys = ON")
-        self._conn.executescript(DDL)
+        if found == 0:
+            # a new file, or one of before the stamp; a stamped file is opened without a write
+            self._conn.executescript(DDL)
+            self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def close(self) -> None:
         self._conn.close()

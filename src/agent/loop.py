@@ -14,6 +14,9 @@
   block order.
 - `stop_reason` `refusal` ends the request; `max_tokens` (the per-call cut) ends it as `truncated`
   and its tool calls are not run.
+- A model call that still fails after its retries ends the request as `error` with the partial
+  result (patch 25.1): the tools that already ran, a write included, are reported and the turn
+  reaches the history and the trace. Only Ctrl-C passes through.
 """
 
 import json
@@ -25,7 +28,7 @@ from typing import Any
 
 from src.agent.config import Limits
 from src.agent.critic import critic_messages
-from src.agent.llm import TIMEOUT_S, PriceTierExceeded, Turn
+from src.agent.llm import TIMEOUT_S, DeadlineExceeded, PriceTierExceeded, Turn
 from src.agent.tools import ToolEntry, ToolOutcome, execute
 
 WRAP_UP = (
@@ -36,6 +39,8 @@ BUDGET_USED = (
     "budget for this tool is used up: answer with what you have or say not found"
 )
 REFUSED = "The model refused to answer this request (stop reason: refusal)."
+AT_A_LIMIT = "the request reached a limit before the answer was complete"
+ERROR_CHARS = 200  # of an exception's message in the answer; the type is always whole
 WRAP_UP_SHARE = 0.8  # the wrap-up goes out once 80 % of max_tokens or max_usd is spent
 
 
@@ -72,6 +77,9 @@ class TurnResult:
     partial: bool
     state: LoopState
     last_text: str
+    # set only when a model call failed for good ("Type: message"); the eval runner reads it, so
+    # that no text of the answer is a contract
+    error: str | None = None
 
 
 def elapsed(state: LoopState, now: float) -> float:
@@ -102,7 +110,7 @@ def needs_wrap_up(state: LoopState, limits: Limits) -> str | None:
     return None
 
 
-def partial_result(state: LoopState, stop: str) -> str:
+def partial_result(state: LoopState, stop: str, why: str = AT_A_LIMIT) -> str:
     """What was done, from the trace only: it does not read the model's text (§6)."""
 
     def ok(name: str) -> list[CallRecord]:
@@ -127,17 +135,19 @@ def partial_result(state: LoopState, stop: str) -> str:
         if (c.outcome.data or {}).get("status") in ("recorded", "reopened")
     ]
     lines = [
-        (
-            f"Stopped ({stop}): the request reached a limit before the answer was complete. "
-            "What was done, from the trace:"
-        ),
+        (f"Stopped ({stop}): {why}. What was done, from the trace:"),
         f"- architectures listed: {listed}",
         f"- architectures read: {', '.join(read) or 'none'}",
         f"- searches run: {'; '.join(queries) or 'none'}",
         f"- sources retrieved: {', '.join(dict.fromkeys(labels)) or 'none'}",
         f"- tools that failed: {'; '.join(failed) or 'none'}",
         f"- recorded in the findings registry: {'; '.join(recorded) or 'nothing'}",
-        "Nothing beyond this was checked. Ask again with a narrower request to continue.",
+        "Nothing beyond this was checked. "
+        + (
+            "Ask again with a narrower request to continue."
+            if why == AT_A_LIMIT
+            else "Ask again to continue."
+        ),
     ]
     return "\n".join(lines)
 
@@ -172,10 +182,17 @@ def run_turn(
     retries_left = critic_retries if critic is not None else 0
     last_text = ""
 
-    def finish(answer: str, stop: str, partial: bool) -> TurnResult:
+    def finish(
+        answer: str, stop: str, partial: bool, error: str | None = None
+    ) -> TurnResult:
         on_event("stop", {"stop": stop, "partial": partial, "steps": state.steps})
         return TurnResult(
-            answer=answer, stop=stop, partial=partial, state=state, last_text=last_text
+            answer=answer,
+            stop=stop,
+            partial=partial,
+            state=state,
+            last_text=last_text,
+            error=error,
         )
 
     while True:
@@ -191,13 +208,34 @@ def run_turn(
 
         time_left = limits.max_seconds - elapsed(state, clock())
         try:
+            # `timeout_s` bounds one attempt, `deadline_s` the attempts and their backoff together
             t = llm.call(
-                system, tools, messages, timeout_s=max(1.0, min(TIMEOUT_S, time_left))
+                system,
+                tools,
+                messages,
+                timeout_s=max(1.0, min(TIMEOUT_S, time_left)),
+                deadline_s=time_left,
             )
         except PriceTierExceeded as over:
             _account(state, over.turn)
             on_event("model_call", {"step": state.steps, "turn": over.turn})
-            return finish(partial_result(state, "error"), "error", True)
+            return finish(partial_result(state, "error", str(over)), "error", True)
+        except DeadlineExceeded:
+            return finish(partial_result(state, "max_seconds"), "max_seconds", True)
+        except Exception as error:  # noqa: BLE001 - whatever the API raised after its retries
+            # Nothing was paid for this call, so it is not a step. Raising here would lose the
+            # turn: no history row, no tool lines on screen, a write already made unreported.
+            attempts = getattr(error, "attempts", None)
+            after = (
+                f" after {attempts} attempt{'s' if attempts != 1 else ''}"
+                if attempts
+                else ""
+            )
+            failure = f"{type(error).__name__}: {str(error)[:ERROR_CHARS]}"
+            why = f"the model call failed{after} ({failure})"
+            return finish(
+                partial_result(state, "error", why), "error", True, error=failure
+            )
         _account(state, t)
         last_text = t.text
         on_event("model_call", {"step": state.steps, "turn": t})

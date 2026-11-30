@@ -18,12 +18,13 @@ call meets the `UNIQUE` key.
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agent.faults import ConnectionDropped, Fault, faults_for
 from src.agent.store import FindingRow, Store
@@ -46,6 +47,11 @@ NOT_CONFIRMED = "NOT DONE: the person did not confirm; do not retry"
 READ_ONLY = "NOT DONE: recording is switched off (autonomy read_only); report the finding in the answer"
 
 
+# Unicode categories a terminal does not show as a glyph or a space: control, format, line and
+# paragraph separators, surrogates, private use, unassigned
+_NOT_SHOWN = {"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"}
+
+
 class RecordFindingArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -54,6 +60,21 @@ class RecordFindingArgs(BaseModel):
     severity: Literal["high", "medium", "low"] | None
     summary: str = Field(min_length=1, max_length=300)
     source: str
+
+    @field_validator("summary")
+    @classmethod
+    def _printable(cls, value: str) -> str:
+        # The summary is shown at the [y/N] prompt and stored. A control or format character (ESC,
+        # CR, a line break, a zero-width space, a right-to-left override) could make the terminal
+        # show other text than the row that is written, so it is refused in code; strict tool
+        # schemas carry no such pattern (patch 25.1). Spaces of any width are ordinary text.
+        bad = sorted({c for c in value if unicodedata.category(c) in _NOT_SHOWN})
+        if bad:
+            codes = ", ".join(f"U+{ord(c):04X}" for c in bad)
+            raise ValueError(
+                f"summary must be one line without control characters (found {codes})"
+            )
+        return value
 
 
 def normalize_bp(raw: str) -> str:
@@ -175,7 +196,11 @@ def make_record_finding(ctx: FindingContext) -> ToolEntry:
             )
 
         pillar = pillar_of(bp)
-        prompt = f'Record [{args.severity} · {pillar} · {bp}] "{args.summary}"?'
+        # every value of the row that the model chose is on the line (spec §8, patch 25.1)
+        prompt = (
+            f'Record [{args.severity} · {pillar} · {bp}] "{args.summary}" '
+            f"on {args.architecture_id}, source {label} ({chunk_id})?"
+        )
         refused = guard(
             "record_finding",
             args.model_dump(),

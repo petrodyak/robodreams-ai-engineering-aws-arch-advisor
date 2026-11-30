@@ -109,9 +109,45 @@ def test_read_only_never_asks():
 def test_confirm_line_shows_what_is_written():
     ctx, _, confirm = context()
     record(ctx)
-    assert confirm.calls == [
-        'Record [high · Reliability · REL09-BP01] "The Glue Data Catalog has no backup."?'
-    ]
+    # everything that is written is on the line, the architecture and the source included
+    # (patch 25.1): a wrong architecture id must not pass a person who only reads the summary
+    line = (
+        'Record [high · Reliability · REL09-BP01] "The Glue Data Catalog has no backup." '
+        "on lakehouse-iceberg, source S1 (wa-reliability#0042)?"
+    )
+    assert confirm.calls == [line]
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        'real text\x1b[2K\rRecord [low] "harmless"',  # rewrites the terminal line
+        "line one\nline two",
+        "tab\there",
+        "zero\u200bwidth",
+        "right-to-left \u202e override",  # shows the text in another order than it is stored
+        "line\u2028separator",
+    ],
+)
+def test_summary_with_control_characters_never_reaches_the_person(summary):
+    ctx, store, confirm = context()
+    outcome = record(ctx, summary=summary)
+    assert outcome.is_error
+    assert "summary" in outcome.text and "control character" in outcome.text
+    assert "U+" in outcome.text  # the model is told which character to remove
+    assert confirm.calls == []
+    assert store.findings() == []
+
+
+def test_summary_may_use_any_printable_text():
+    ctx, store, _ = context()
+    outcome = record(
+        # a no-break and a narrow no-break space are ordinary text (review of patch 25.1)
+        ctx,
+        summary="Glue DPU quota (600) is above the eu-central-1 default — 500\u00a0DPU, 20\u202f%.",
+    )
+    assert not outcome.is_error
+    assert len(store.findings()) == 1
 
 
 def test_unknown_label_rejected():

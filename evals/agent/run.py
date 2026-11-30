@@ -7,12 +7,20 @@ task's pass / fail is also sent as a score on its traces (Langfuse, Task 22.9).
 
     uv run python -m evals.agent.run --tasks t19,t22a
     uv run python -m evals.agent.run --estimate --tasks t19,t22a
+
+A run that goes wrong still leaves a usable record (patch 25.1): the API key is checked before the
+run directory is created; `summary.json` is rewritten after every task, with `complete: false` until
+the last one, so Ctrl-C keeps the scores of the finished tasks; a task whose model call failed for
+good is an `error` row and stops there, as it did when the failure raised; the exit code is 1 when
+any task is an `error`. An `error` row counts as not passed (only `invalid` leaves the pass rate), so
+a run with errors is repeated, not reported.
 """
 
 import argparse
 import json
+import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import date, datetime
@@ -186,10 +194,16 @@ def stability(runs: list[list[dict]]) -> dict[str, float]:
 
 def write_metrics(run_dirs: list[Path]) -> int:
     """`--aggregate`: metrics and stability over several runs, written next to the first run."""
-    runs = [
-        json.loads((d / "summary.json").read_text(encoding="utf-8"))["tasks"]
-        for d in run_dirs
+    summaries = [
+        json.loads((d / "summary.json").read_text(encoding="utf-8")) for d in run_dirs
     ]
+    for d, summary in zip(run_dirs, summaries, strict=True):
+        # a summary of before patch 25.1 has no `complete` key and is a finished run
+        if not summary.get("complete", True):
+            raise SystemExit(
+                f"{d} is an interrupted run (complete: false): not aggregated"
+            )
+    runs = [summary["tasks"] for summary in summaries]
     out = {
         "runs": [d.name for d in run_dirs],
         "metrics": aggregate(runs),
@@ -236,6 +250,10 @@ def run_task(
             result = session.ask(step["user"])
             answers.append(result.answer)
             results.append(result)
+            if result.error:
+                break  # the model call failed for good: the task is an `error`, pay no more
+        if results and results[-1].error:
+            break
     session.close()
     lines = (
         trace_path.read_text(encoding="utf-8").splitlines()
@@ -287,15 +305,14 @@ def task_row(
             "tools": [c["name"] for t in traces for c in t.get("tool_calls", [])],
             "answers": [],
         }
-    try:
-        score = score_task(run, task)
-    except Exception as error:  # noqa: BLE001 - a broken check must not lose the run (review I6)
+
+    def error_row(error: str) -> dict:
         return {
             "id": task["id"],
             "kind": task["kind"],
             "status": "error",
             "failed": [],
-            "error": f"check failed: {type(error).__name__}: {error}",
+            "error": error,
             "stops": [r.stop for r in run.results],
             "steps": sum(t["totals"].get("steps", 0) for t in run.traces),
             "usd": round(sum(t["totals"].get("usd", 0.0) for t in run.traces), 6),
@@ -303,6 +320,18 @@ def task_row(
             "tools": [c["name"] for c in run.tool_calls()],
             "answers": run.answers,
         }
+
+    # The loop answers a model call that failed for good with a partial result, so no exception
+    # reaches the `except` above. The task still says nothing about the agent: it is an `error` row,
+    # as it was when the call raised. `stop == "error"` alone is not that: a request above the 100K
+    # price tier also stops as `error`, is the agent's own failure and is scored.
+    broken = [r.error for r in run.results if r.error]
+    if broken:
+        return error_row(f"model call failed: {broken[0]}")
+    try:
+        score = score_task(run, task)
+    except Exception as error:  # noqa: BLE001 - a broken check must not lose the run (review I6)
+        return error_row(f"check failed: {type(error).__name__}: {error}")
     send_task_score(tracer, run.traces, score)
     # a write is a recorded or reopened finding, or one committed before a dropped connection
     writes = sum(
@@ -432,6 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     load_dotenv()  # ANTHROPIC_API_KEY
+    require_api_key(os.environ)  # the estimate needs it too (count_tokens)
     cfg = load_agent_config()
     tasks = load_tasks()
     if args.tasks:
@@ -484,37 +514,79 @@ def _run(args, cfg, llm, index, rag_cfg, tasks, mcp_for) -> int:
         run_dir=run_dir,
         ablation=args.ablation,
     )
-    langfuse = make_langfuse()
-    rows = []
-    for task in tasks:
+    summary = run_tasks(
+        tasks, make, run_dir, cfg, args.ablation, langfuse=make_langfuse()
+    )
+    print(
+        f"passed {summary['passed']}/{summary['total']} · ${summary['usd']:.4f} · {run_dir}"
+    )
+    return exit_code(summary)
+
+
+def require_api_key(env: Mapping[str, str]) -> None:
+    """Stop before a run directory exists: without the key every task would be an `error` row."""
+    if not env.get("ANTHROPIC_API_KEY"):
+        raise SystemExit("ANTHROPIC_API_KEY is not set (.env): nothing was run")
+
+
+def write_summary(
+    run_dir: Path,
+    cfg: AgentConfig,
+    ablation: str | None,
+    rows: list[dict],
+    *,
+    complete: bool,
+) -> dict:
+    summary = {
+        "complete": complete,  # false while the run goes on, and for good if it was interrupted
+        "prompt_version": cfg.prompt_version,
+        "tools_version": cfg.tools_version,
+        "model": cfg.model,
+        "effort": cfg.effort,
+        "tasks": rows,
+        "passed": sum(r["status"] == "passed" for r in rows),
+        "invalid": sum(r["status"] == "invalid" for r in rows),
+        "errors": sum(r["status"] == "error" for r in rows),
+        "total": len(rows),
+        "usd": round(sum(r["usd"] for r in rows), 6),
+        "ablation": ablation,
+        "max_tokens_per_call": cfg.max_tokens_per_call,  # review M8: v3-run2 had 4000, run3 8000
+        "limits": cfg.limits.model_dump(),
+        "metrics": aggregate([rows]) if rows else {},
+    }
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return summary
+
+
+def run_tasks(
+    tasks: list[dict],
+    make: Callable,
+    run_dir: Path,
+    cfg: AgentConfig,
+    ablation: str | None,
+    *,
+    langfuse: Any = None,
+) -> dict:
+    """Run and score every task; the summary on disk always holds the tasks finished so far."""
+    rows: list[dict] = []
+    summary = write_summary(run_dir, cfg, ablation, rows, complete=False)
+    for n, task in enumerate(tasks, 1):
         row = task_row(task, make, run_dir, langfuse=langfuse)
         rows.append(row)
         failed = ",".join(row.get("failed", [])) or row.get("error", "-")[:30]
         print(
             f"{task['id']:6s} {row['status']:8s} {failed:30s} steps {row['steps']:2d}  ${row['usd']:.4f}"
         )
-    passed = sum(r["status"] == "passed" for r in rows)
-    summary = {
-        "prompt_version": cfg.prompt_version,
-        "tools_version": cfg.tools_version,
-        "model": cfg.model,
-        "effort": cfg.effort,
-        "tasks": rows,
-        "passed": passed,
-        "invalid": sum(r["status"] == "invalid" for r in rows),
-        "errors": sum(r["status"] == "error" for r in rows),
-        "total": len(rows),
-        "usd": round(sum(r["usd"] for r in rows), 6),
-        "ablation": args.ablation,
-        "max_tokens_per_call": cfg.max_tokens_per_call,  # review M8: v3-run2 had 4000, run3 8000
-        "limits": cfg.limits.model_dump(),
-        "metrics": aggregate([rows]),
-    }
-    (run_dir / "summary.json").write_text(
-        json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
-    print(f"passed {passed}/{len(rows)} · ${summary['usd']:.4f} · {run_dir}")
-    return 0
+        summary = write_summary(run_dir, cfg, ablation, rows, complete=n == len(tasks))
+    return summary
+
+
+def exit_code(summary: dict) -> int:
+    """1 when a task could not be run or scored, so `make agent-ablations` stops and CI would see it."""
+    return 1 if summary["errors"] else 0
 
 
 if __name__ == "__main__":

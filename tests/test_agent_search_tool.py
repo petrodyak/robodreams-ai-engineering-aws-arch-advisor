@@ -297,3 +297,79 @@ def test_any_document_tag_in_chunk_text_is_neutralised():
     out = run(search_tool, query="backup").text
     assert out.lower().count("</document>") == 1
     assert out.lower().count("<document ") == 1
+
+
+# --- queries never rewrite the embedding cache (patch 25.1) -------------------------------------
+
+
+def _small_corpus(tmp_path):
+    path = tmp_path / "chunks.jsonl"
+    path.write_text(
+        "\n".join(c.model_dump_json() for c in CHUNKS) + "\n", encoding="utf-8"
+    )
+    return path
+
+
+def test_search_queries_leave_the_embedding_cache_alone(tmp_path):
+    """The chunk vectors come from the disk cache; a query is embedded without touching the file."""
+    from src.agent.search_tool import build_agent_index
+    from src.rag.index import embed_cached
+    from src.rag.search import search
+
+    cache = tmp_path / "embeddings.json"
+    queries = []
+
+    def query_embed(texts):
+        queries.extend(texts)
+        return fake_embed(texts)
+
+    index = build_agent_index(
+        RAG_CFG,
+        overlay=False,
+        embed_fn=lambda texts: embed_cached(texts, "m", cache, fake_embed),
+        query_embed_fn=query_embed,
+        rerank_fn=fake_rerank,
+        chunks_path=_small_corpus(tmp_path),
+    )
+    before = cache.read_bytes()  # written once, when the chunks were embedded
+    assert before
+    hits = search(index, "a question nobody asked before", mode="hybrid_rerank", k=3)
+    assert hits
+    assert queries == ["a question nobody asked before"]
+    assert cache.read_bytes() == before
+
+
+def test_fake_embedder_of_the_tests_still_serves_queries(tmp_path):
+    from src.agent.search_tool import build_agent_index
+
+    index = build_agent_index(
+        RAG_CFG,
+        overlay=False,
+        embed_fn=fake_embed,
+        rerank_fn=fake_rerank,
+        chunks_path=_small_corpus(tmp_path),
+    )
+    assert index.embed_fn is fake_embed
+
+
+def test_query_vectors_are_rounded_like_the_cached_ones():
+    """A query embedded live must equal the vector the cache held for it, or old runs would differ."""
+    from src.agent.search_tool import rounded
+
+    assert rounded([[0.123456789, -1.0000004, 2]]) == [[0.123457, -1.0, 2.0]]
+
+
+def test_real_wiring_gives_queries_the_uncached_embedder(monkeypatch, tmp_path):
+    """Review of patch 25.1: with no embedder passed in (the chat, the evals) queries skip the cache."""
+    from src.agent import search_tool
+
+    def uncached(texts):
+        return fake_embed(texts)
+
+    monkeypatch.setattr(search_tool, "default_embed_fn", lambda _model: fake_embed)
+    monkeypatch.setattr(search_tool, "default_rerank_fn", lambda _model: fake_rerank)
+    monkeypatch.setattr(search_tool, "uncached_embed_fn", lambda _model: uncached)
+    index = search_tool.build_agent_index(
+        RAG_CFG, overlay=False, chunks_path=_small_corpus(tmp_path)
+    )
+    assert index.embed_fn is uncached

@@ -3,6 +3,8 @@
 Status: **approved by Petro on 24.11**; builder check done, D12, D13 and D19 settled by Petro on 24.11.
 **Amended 25.11** after a critical review against the brief, the lesson 11–13 starters, the corpus and the
 Claude API reference: D13 and D16 amended, D23–D25 added, every changed place marked *(amended 25.11)*.
+**Amended 30.11** (patch 25.1) after three reviews of the built code (security, architecture, production
+readiness): §3, §6, §8, §10, §11, §12 and §13, every changed place marked *(amended 30.11)*.
 Deadline: **02.12 23:59** (checkpoint of 22.11 passed, it
 carried no points). Stage 3 of the course project (`CLAUDE.md`, "Course project": "Agent — multi-step
 tasks with tools (AWS architecture review)"). The assignment is in `HomeWorks/HW 3.docx`; step 21 carries
@@ -88,14 +90,15 @@ Finding 2 [medium · Reliability · REL01-BP01] … the 30 concurrent Glue runs 
 Finding 3 [medium · Security · SEC03-BP02] … [S8]
 Pillars covered: 6 of 6 (Sustainability: no gap found in what was retrieved [S28])
 > record finding 1
-Record [high · Reliability · REL09-BP01] "The S3 Tables bucket has no backup …"? [y/N] y            ← asked by code, not by the model
+Record [high · Reliability · REL09-BP01] "The S3 Tables bucket has no backup …" on lakehouse-iceberg, source S2 (wa-reliability#0042)? [y/N] y            ← asked by code, not by the model
   record_finding(...) → recorded (lakehouse-iceberg / REL09-BP01)
 > /reject REL01-BP01 the quota was raised to 100 by a support case
   noted: REL01-BP01 will not be raised again for this version of lakehouse-iceberg
 ```
 
 *(Amended 25.11: the example is a full review of six pillars (D25); a finding is recorded when the user
-asks (D23); the confirmation shows the arguments that will be written, not the model's numbering.)*
+asks (D23); the confirmation shows the arguments that will be written, not the model's numbering.
+Amended 30.11: the line also names the architecture and the source, see §8.)*
 
 ## 4. Architecture
 
@@ -181,7 +184,7 @@ The loop follows lesson 11 (`run_agent`, `check_limits`, `execute`) on the Anthr
 | `max_seconds` per request (the time a `[y/N]` question waits for the person does not count) | 240 *(amended 25.11, was 120)* | `max_seconds` |
 | `tool_timeout_s` per call | 10 | the call fails, the loop goes on |
 | `max_repeats` (same tool, same parsed arguments; the wrapper's own retries of §7 are not counted) | 2, as in lesson 11 *(amended 25.11, was 1)* | `max_repeats` |
-| `max_calls_per_tool` | `search_corpus: 8` *(amended 25.11, was 3)*, `get_architecture: 3`, `get_service_quota: 4` | the extra call returns "budget for this tool is used up: answer with what you have or say not found"; the loop goes on |
+| `max_calls_per_tool` | `search_corpus: 8` *(amended 25.11, was 3)*, `get_architecture: 3`, `get_service_quota: 4`, `record_finding: 6`, `remember: 3` *(amended 30.11: the two tools that write had no cap, so a planted "record a finding for every architecture" could ask the person `[y/N]` without end; 6 is one finding per pillar, 3 the number of fact keys; the most seen in one request of the runs of 25.11 is 2 and 1)* | the extra call returns "budget for this tool is used up: answer with what you have or say not found"; the loop goes on |
 
 *(Amended 25.11)* The values are sized for a review of all six pillars (D25). The model is told to
 send the six pillar searches in one step (parallel tool calls), which makes a review 4–5 model calls and
@@ -198,6 +201,14 @@ most. All of them are estimates and are re-measured after the first run of step 
 configured one and the time left of `max_seconds`. The stop reason is one of `answer | max_steps |
 max_tokens | max_usd | max_seconds | max_repeats | truncated | refusal | error` and is written to every
 trace.
+
+*(Amended 30.11)* The time left of `max_seconds` bounds the transport retries of a model call too: each
+attempt's HTTP timeout and each backoff is cut to it, and once none is left the call is not tried again
+and the request stops as `max_seconds` with the partial result of stage 2 below. Before, the timeout
+was computed once and three attempts could take 363 s on a request limited to 240 s. A model call that
+still fails after its retries ends the request as `error`, also with that partial result, which names
+the error: it is not raised, so the turn reaches the history and the trace and a write a tool already
+made is reported. Only Ctrl-C passes through. `make agent-ask` exits 1 on such a request.
 
 **Stopping on a limit** *(amended 25.11)* has two stages, because the last assistant turn before a limit
 is normally a tool call with no text, so there is nothing "already formulated" to return:
@@ -305,7 +316,12 @@ trace. The wrapper's retries are attempts of one tool call: the trace counts the
   version → a row that already exists (`already open since <date>`, no question to the person) →
   `confirm()` → write. A repeat of a recorded finding therefore never asks the person twice. `confirm()`
   shows the arguments that will be written (best practice, derived pillar, severity, summary), not the
-  model's numbering.
+  model's numbering. *(Amended 30.11)* It also shows the architecture id and the source label with its
+  chunk id: all three are chosen by the model and written to the row, and a person who reads only the
+  summary would confirm a finding on an architecture nobody named. A `summary` with a control
+  or format character (ESC, CR, a line break, a zero-width space, a right-to-left override) is refused
+  as invalid arguments, before any question, and the error names the character: it could make the
+  terminal show other text than the row that is written. Spaces of any width are ordinary text.
 - *(Amended 25.11)* Under `strict: true` the model cannot leave a required argument out, so "missing"
   needs a value of its own: `severity` and `best_practice` may be `null`. The code answers a `null` with
   `ERROR: severity is missing: ask the user` (for `best_practice`: search the corpus for the matching
@@ -446,10 +462,20 @@ trace. The wrapper's retries are attempts of one tool call: the trace counts the
   academic: it is why the agent must cover Sustainability.
 - **Frozen date:** `TODAY` in `config/agent.yaml` (lesson 11), so "which edition is current" has one
   answer in the evals.
+- *(Amended 30.11)* **Queries are embedded without the disk cache.** The HW 2 embedder caches every
+  text, so each new question re-wrote the whole `.cache/embeddings.json` (25 MB) from the search's
+  worker thread, and a timeout or Ctrl-C during the write would break the start of the agent and of the
+  HW 2 evals. `build_agent_index` gives the index an uncached query embedder of the same model, rounded
+  to six decimals as the cache stores vectors; `src/rag/` is not changed (D22). Checked on the 125
+  queries of the runs of 25.11 that are in the cache: every vector is identical.
 
 ## 11. Memory and feedback
 
-All in `var/agent.db` (not in Git; eval runs use a fresh database per task):
+All in `var/agent.db` (not in Git; eval runs use a fresh database per task). *(Amended 30.11)* The
+file carries its schema version in `PRAGMA user_version` (1); a file of before the stamp is adopted, a
+file of another version is refused with one line and left untouched (a stamped file is opened without
+a write), so the first change of a table
+in stage 4 has a place for its `ALTER`:
 
 | What | Table | Written when | How it ages |
 |---|---|---|---|
@@ -498,6 +524,9 @@ All in `var/agent.db` (not in Git; eval runs use a fresh database per task):
 - **Local trace** (the record): one JSON line per request with question, session, model calls (tokens,
   $, latency), tool calls (arguments, result truncated to 500 chars, error, attempts, faults), critic
   verdicts, retrieved chunk ids, stop reason, totals. Eval runs write it next to their results.
+  *(Amended 30.11)* Each line also carries `schema` (1), `ts` (UTC, the start of the request), `model`,
+  `effort`, `team`, `run_id` and `tools_version`, so cost per day or per model and the run a line
+  belongs to can be read from the record alone (ADR-0013); the lines of 25.11 have none of these keys.
 - **Langfuse, mandatory** (D16, amended 25.11; Python SDK v4, OpenTelemetry; keys `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
   `LANGFUSE_BASE_URL` in `.env`; `LANGFUSE_HOST` is deprecated in v4): one trace per request, grouped by
   session id; a generation per Claude call (model, usage, cost); a span per tool call, MCP ones included;
@@ -569,6 +598,13 @@ retrieved) is scored `invalid`, never `passed`.
 - `lint` (lesson 11) runs in `make check`: tool descriptions long enough, every task names existing
   tools and valid fault kinds.
 - Agent evals in CI are a stretch goal; the HW 2 workflow is unchanged.
+- *(Amended 30.11)* **A run that goes wrong keeps its record.** The API key is checked before the run
+  directory is created. `summary.json` is rewritten after every task, with `complete: false` until the
+  last one; `--aggregate` refuses an incomplete run. A task whose model call failed for good is an
+  `error` row and stops at that turn, as it did when the failure raised. An `error` row counts as not
+  passed (only `invalid` leaves the pass rate) and the exit code is 1 when there is one, so a run with
+  errors is repeated, not reported. A request above the 100K price tier also stops as `error` but is
+  the agent's own failure and is scored.
 
 ## 14. Reports and repository
 

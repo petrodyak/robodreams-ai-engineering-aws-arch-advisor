@@ -869,3 +869,220 @@ def test_t29_and_t24_and_fault_tasks_are_strict():
     assert {"type": "answer_not_contains", "terms": ["None"], "case": True} in tasks[
         "t23"
     ]["checks"]
+
+
+# --- patch 25.1: a run that survives an API failure, an interrupt and a missing key -------------
+
+_TASK = {
+    "id": "t98",
+    "kind": "demo",
+    "faults": "",
+    "autonomy": "confirm",
+    "sessions": [[{"user": "How do I back up a data lake?"}]],
+    "precondition": [],
+    "checks": [],
+}
+
+
+def _factory(llm, run_dir: Path):
+    from evals.agent.run import _session_factory
+    from src.agent.config import load_agent_config
+    from src.rag.config import load_config
+    from src.rag.index import Index
+    from tests.rag_search_fixtures import CHUNKS, fake_embed
+
+    index = Index(CHUNKS, embed_fn=fake_embed, rerank_fn=lambda q, d: [0.0] * len(d))
+    return _session_factory(
+        load_agent_config(), llm, index, load_config(), run_dir=run_dir
+    )
+
+
+def test_model_failure_is_an_error_row_not_a_failed_task(tmp_path: Path):
+    """The loop now answers a dead API with a partial result; the eval must not score the model on it."""
+    from evals.agent.run import task_row
+    from tests.agent_fixtures import FakeLLM
+
+    row = task_row(
+        _TASK, _factory(FakeLLM(RuntimeError("Overloaded")), tmp_path), tmp_path
+    )
+    assert row["status"] == "error"
+    assert "Overloaded" in row["error"]
+    assert row["stops"] == ["error"]
+    assert row["failed"] == []
+
+
+def test_summary_is_written_after_every_task(tmp_path: Path):
+    import pytest
+
+    from evals.agent.run import run_tasks
+    from src.agent.config import load_agent_config
+    from tests.agent_fixtures import FakeLLM, turn
+
+    real = _factory(FakeLLM(turn("Back up all data.")), tmp_path)
+    made = []
+
+    def make(*args):
+        made.append(1)
+        if len(made) == 2:
+            raise KeyboardInterrupt  # Ctrl-C in the second task
+        return real(*args)
+
+    tasks = [_TASK, {**_TASK, "id": "t99"}]
+    with pytest.raises(KeyboardInterrupt):
+        run_tasks(tasks, make, tmp_path, load_agent_config(), None)
+    summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert summary["complete"] is False
+    assert [r["id"] for r in summary["tasks"]] == ["t98"]
+    assert summary["total"] == 1
+
+
+def test_finished_run_is_complete_and_its_exit_code_follows_the_errors(tmp_path: Path):
+    from evals.agent.run import exit_code, run_tasks
+    from src.agent.config import load_agent_config
+    from tests.agent_fixtures import FakeLLM, turn
+
+    good = run_tasks(
+        [_TASK],
+        _factory(FakeLLM(turn("Back up all data.")), tmp_path / "a"),
+        tmp_path / "a",
+        load_agent_config(),
+        None,
+    )
+    assert good["complete"] is True
+    assert good["errors"] == 0
+    assert exit_code(good) == 0
+    on_disk = json.loads((tmp_path / "a" / "summary.json").read_text(encoding="utf-8"))
+    assert on_disk == good
+
+    bad = run_tasks(
+        [_TASK],
+        _factory(FakeLLM(RuntimeError("Overloaded")), tmp_path / "b"),
+        tmp_path / "b",
+        load_agent_config(),
+        None,
+    )
+    assert bad["errors"] == 1
+    assert exit_code(bad) == 1
+
+
+def test_aggregate_refuses_an_interrupted_run(tmp_path: Path):
+    import pytest
+
+    from evals.agent.run import write_metrics
+
+    rows = [_row("a", "passed")]
+    cut, old = tmp_path / "cut", tmp_path / "old"
+    for d, extra in ((cut, {"complete": False}), (old, {})):
+        d.mkdir()
+        (d / "summary.json").write_text(
+            json.dumps({"tasks": rows, **extra}), encoding="utf-8"
+        )
+    with pytest.raises(SystemExit, match="interrupted"):
+        write_metrics([cut])
+    # a summary written before the key existed is a finished run
+    assert write_metrics([old]) == 0
+
+
+def test_run_needs_the_api_key_before_anything_is_created():
+    import pytest
+
+    from evals.agent.run import require_api_key
+
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        require_api_key({})
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        require_api_key({"ANTHROPIC_API_KEY": ""})
+    require_api_key({"ANTHROPIC_API_KEY": "sk-test"})
+
+
+# --- review of patch 25.1 -------------------------------------------------------------------------
+
+
+def test_error_rows_count_as_not_passed():
+    """Only `invalid` leaves the denominator; an `error` row lowers the pass rate and is counted."""
+    from evals.agent.run import aggregate
+
+    m = aggregate([[_row("a", "passed"), _row("b", "error"), _row("c", "invalid")]])
+    assert m["pass_rate"]["mean"] == 0.5
+    assert m["errors"] == 1
+    assert m["invalid"] == 1
+
+
+def test_price_tier_request_is_scored_as_before(tmp_path: Path):
+    from evals.agent.run import task_row
+    from src.agent.llm import PriceTierExceeded
+    from tests.agent_fixtures import FakeLLM, turn
+
+    class OverLLM(FakeLLM):
+        def call(self, *a, **k):
+            super().call(*a, **k)
+            raise PriceTierExceeded(turn("x", usd=0.07, input_tokens=120_000))
+
+    row = task_row(_TASK, _factory(OverLLM(turn("never")), tmp_path), tmp_path)
+    assert row["stops"] == ["error"]
+    assert row["status"] != "error"
+    assert "error" not in row
+
+
+def test_task_stops_at_the_first_failed_model_call(tmp_path: Path):
+    """Before the patch the raise ended the task; the later turns must not be paid for an error row."""
+    from evals.agent.run import task_row
+    from tests.agent_fixtures import FakeLLM, turn
+
+    llm = FakeLLM(RuntimeError("Overloaded"), turn("an answer nobody should pay for"))
+    task = {
+        **_TASK,
+        "sessions": [[{"user": "first"}, {"user": "second"}], [{"user": "third"}]],
+    }
+    row = task_row(task, _factory(llm, tmp_path), tmp_path)
+    assert row["status"] == "error"
+    assert row["error"] == "model call failed: RuntimeError: Overloaded"
+    assert row["stops"] == ["error"]
+    assert len(llm.requests) == 1
+
+
+def test_main_checks_the_key_before_it_creates_anything(monkeypatch, tmp_path: Path):
+    import dotenv
+    import pytest
+
+    from evals.agent import run as runner
+
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *a, **k: None)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(runner, "RESULTS", tmp_path)
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        runner.main(["--tasks", "t01"])
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_run_returns_1_when_a_task_is_an_error(monkeypatch, tmp_path: Path):
+    import argparse
+
+    from evals.agent import run as runner
+    from src.agent.config import load_agent_config
+    from src.rag.config import load_config
+    from src.rag.index import Index
+    from tests.agent_fixtures import FakeLLM, turn
+    from tests.rag_search_fixtures import CHUNKS, fake_embed
+
+    monkeypatch.setattr(runner, "RESULTS", tmp_path)
+    monkeypatch.setattr(runner, "make_langfuse", lambda: None)
+    index = Index(CHUNKS, embed_fn=fake_embed, rerank_fn=lambda q, d: [0.0] * len(d))
+    args = argparse.Namespace(estimate=False, ablation=None)
+
+    def run(llm):
+        return runner._run(
+            args,
+            load_agent_config(),
+            llm,
+            index,
+            load_config(),
+            [_TASK],
+            lambda _team: None,
+        )
+
+    assert run(FakeLLM(turn("Back up all data."))) == 0
+    assert run(FakeLLM(RuntimeError("Overloaded"))) == 1
+    assert (
+        len(list(tmp_path.iterdir())) == 2
+    )  # one run directory each, never overwritten

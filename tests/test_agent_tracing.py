@@ -1,6 +1,7 @@
 """The local JSONL trace and the sink interface (spec §12, ADR-0013; src/agent/tracing.py)."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,40 @@ def test_trace_line_fields(tmp_path: Path):
     assert "ms" in line["totals"]
     assert line["answer"] == "The answer [S1]."
     assert line["trace_id"] == t.trace_id
+
+
+def test_trace_line_identifies_its_run(tmp_path: Path):
+    """What cost tracking and monitoring need from the local record alone (ADR-0013, review)."""
+    path = tmp_path / "chat.jsonl"
+    meta = {
+        **META,
+        "model": "claude-haiku-5-5",
+        "effort": "low",
+        "team": "payments",
+        "run_id": "2026-11-30-v3-run1",
+        "tools_version": "v1",
+    }
+    tracer = Tracer(path, now=lambda: datetime(2026, 11, 30, 12, 0, 5, tzinfo=UTC))
+    with tracer.request(1, "q", meta) as t:
+        t.end(_result())
+    [line] = _lines(path)
+    assert set(line) == set(TRACE_KEYS)
+    assert line["schema"] == 1
+    assert line["ts"] == "2026-11-30T12:00:05+00:00"
+    assert line["model"] == "claude-haiku-5-5"
+    assert line["effort"] == "low"
+    assert line["team"] == "payments"
+    assert line["run_id"] == "2026-11-30-v3-run1"
+    assert line["tools_version"] == "v1"
+
+
+def test_trace_ts_is_utc_wall_clock_by_default(tmp_path: Path):
+    path = tmp_path / "chat.jsonl"
+    before = datetime.now(UTC)
+    with Tracer(path).request(1, "q", META) as t:
+        t.end(_result())
+    [line] = _lines(path)
+    assert before <= datetime.fromisoformat(line["ts"]) <= datetime.now(UTC)
 
 
 def test_trace_without_sink(tmp_path: Path):

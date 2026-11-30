@@ -22,7 +22,8 @@ def test_load_agent_config_values():
     assert cfg.k == 5
     assert cfg.critic_retries == 1
     assert cfg.history_budget_tokens == 6000
-    assert cfg.quota_max_rows == 10
+    # nothing read it: the row limit of get_service_quota is the server's own MAX_ROWS (patch 25.1)
+    assert not hasattr(cfg, "quota_max_rows")
     assert cfg.relevance_threshold == 3.6  # measured in Task 22.4, Step 5
     limits = cfg.limits
     assert limits.max_steps == 12
@@ -35,6 +36,9 @@ def test_load_agent_config_values():
         "search_corpus": 8,
         "get_architecture": 3,
         "get_service_quota": 4,
+        # the tools that ask the person [y/N] or write: a cap on the questions (patch 25.1)
+        "record_finding": 6,
+        "remember": 3,
     }
 
 

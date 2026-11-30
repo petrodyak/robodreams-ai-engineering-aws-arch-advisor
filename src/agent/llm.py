@@ -10,6 +10,10 @@
   system block cover the stable prefix. Whether it caches (Haiku 5.5's minimum is 512 tokens) is read
   from `cache_read_tokens` / `cache_write_tokens`, not assumed.
 - The transport retry is the one of HW 1 and HW 2 (`call_with_retry`), imported, not copied.
+- `deadline_s` keeps the retries inside the request's `max_seconds` (patch 25.1): each attempt gets
+  at most the time that is left, a backoff is cut to it, and once it is gone the call raises
+  `DeadlineExceeded` and does not try again. Without it three attempts of 120 s could run on a request
+  limited to 240 s.
 """
 
 import time
@@ -66,6 +70,10 @@ class PriceTierExceeded(ValueError):
         self.turn = turn
 
 
+class DeadlineExceeded(TimeoutError):
+    """The time this call was given ran out before an attempt succeeded."""
+
+
 def turn_cost(
     model: str, input_tokens: int, output_tokens: int, cache_read: int, cache_write: int
 ) -> float:
@@ -114,7 +122,9 @@ class ToolUseLLM:
         messages: list[dict],
         *,
         timeout_s: float | None = None,
+        deadline_s: float | None = None,
     ) -> Turn:
+        """One model call. `timeout_s` bounds one attempt, `deadline_s` all of them with their waits."""
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -127,12 +137,43 @@ class ToolUseLLM:
             kwargs["timeout"] = timeout_s
 
         started = self._clock()
-        response, attempts = call_with_retry(
-            lambda: self._client.messages.create(**kwargs),
-            is_transient,
-            retry_after=retry_after,
-            sleep=self._sleep,
-        )
+
+        def left() -> float | None:
+            return (
+                None if deadline_s is None else deadline_s - (self._clock() - started)
+            )
+
+        def attempt() -> Any:
+            remaining = left()
+            if remaining is not None:
+                if remaining <= 0:
+                    # not transient for `is_transient`, so call_with_retry re-raises it at once
+                    raise DeadlineExceeded(
+                        f"no time left for the model call ({deadline_s:.0f} s given)"
+                    )
+                kwargs["timeout"] = max(1.0, min(timeout_s or TIMEOUT_S, remaining))
+            return self._client.messages.create(**kwargs)
+
+        def wait(seconds: float) -> None:
+            remaining = left()
+            self._sleep(
+                seconds if remaining is None else max(0.0, min(seconds, remaining))
+            )
+
+        try:
+            response, attempts = call_with_retry(
+                attempt, is_transient, retry_after=retry_after, sleep=wait
+            )
+        except DeadlineExceeded:
+            raise
+        except Exception as error:
+            remaining = left()
+            if remaining is not None and remaining <= 0 and is_transient(error):
+                # the last attempt allowed used up the time: the limit stopped it, not the API
+                raise DeadlineExceeded(
+                    f"no time left for the model call ({deadline_s:.0f} s given)"
+                ) from error
+            raise
         usage = response.usage
         cache_read = usage.cache_read_input_tokens or 0
         cache_write = usage.cache_creation_input_tokens or 0

@@ -41,22 +41,29 @@ def turn(
 
 
 class FakeLLM:
-    """Replays scripted turns (the last one repeats forever) and records every request."""
+    """Replays scripted turns (the last one repeats forever) and records every request.
 
-    def __init__(self, *turns: Turn):
+    A scripted exception is raised in place of a turn: the model call that fails for good.
+    """
+
+    def __init__(self, *turns: Turn | BaseException):
         self.turns = list(turns)
         self.requests: list[dict] = []
 
-    def call(self, system, tools, messages, *, timeout_s=None) -> Turn:
+    def call(self, system, tools, messages, *, timeout_s=None, deadline_s=None) -> Turn:
         self.requests.append(
             {
                 "system": system,
                 "tools": tools,
                 "messages": list(messages),
                 "timeout_s": timeout_s,
+                "deadline_s": deadline_s,
             }
         )
-        return self.turns.pop(0) if len(self.turns) > 1 else self.turns[0]
+        item = self.turns.pop(0) if len(self.turns) > 1 else self.turns[0]
+        if isinstance(item, BaseException):
+            raise item
+        return item
 
 
 def memory_store() -> Store:
