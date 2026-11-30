@@ -1,0 +1,31 @@
+# The gates of `make check` (ruff check, ruff format --check, pytest, the agent lint) on every
+# pull request and on main. No model is called and no key is read: the evals that ask Claude are
+# in evals.yml and run only when what they measure changes (ADR-0014).
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-uv publishes no major-version tag; pinned to the v10.3.3 commit, as its README shows
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - run: uv sync --locked
+
+      - name: make check (ruff + pytest + agent lint)
+        run: make check

@@ -1,5 +1,5 @@
 # Every target runs inside the uv-managed .venv (`uv run` syncs it first if needed).
-.PHONY: install data text rag-data ingest index retrieval-candidates retrieval-eval ask eval-estimate eval eval-sweep judge-estimate score calibration-sheet calibrate eval-ci rag rag-rebuild run estimate runs-md metrics schema gold-drafts gold-check check agent agent-ask agent-eval agent-estimate findings findings-resolve langfuse-check mcp-inspect agent-ablations
+.PHONY: install data text rag-data ingest index retrieval-candidates retrieval-eval ask eval-estimate eval eval-sweep judge-estimate score calibration-sheet calibrate eval-ci eval-live rag rag-rebuild run estimate runs-md metrics schema gold-drafts gold-check check agent agent-ask agent-eval agent-estimate findings findings-resolve langfuse-check mcp-inspect agent-ablations
 
 # One Run = model × prompt version × sampling; override, e.g. `make run SAMPLING=t05`,
 # `make run MODEL=qwen2.5-7b`, `make run SAMPLING=t05 GOLD=1` (Golden Set only), or
@@ -82,11 +82,18 @@ calibrate:
 eval-heldout:
 	uv run python -m evals.run heldout $(if $(RAG_PROMPT),--prompt $(RAG_PROMPT))
 
-# HW 2 CI gate (spec §8, the GitHub workflow runs it): recall@5 of hybrid_rerank, cached answers and
-# verdicts, score, config/eval_thresholds.yaml -> evals/results/ci/; exit 1 on a broken threshold, a stale
-# cache (no ANTHROPIC_API_KEY and a miss) or more than 30 new calls
+# HW 2 gate, replayed (spec §8): recall@5 of hybrid_rerank, cached answers and verdicts, score,
+# config/eval_thresholds.yaml -> evals/results/ci/; exit 1 on a broken threshold, a stale cache (no
+# ANTHROPIC_API_KEY and a miss) or more than 30 new calls. $0 on unchanged inputs, so it cannot see
+# a model that got worse; the workflow ran it until patch 20.8 (ADR-0014)
 eval-ci:
 	uv run python -m evals.run ci
+
+# HW 2 gate, live (ADR-0014, the GitHub workflow runs it): the same gate with every answer and verdict
+# asked anew, no cache read -> evals/results/live/<date>-run<N>/. About 64 Claude calls, ≈ $0.23 a run;
+# needs ANTHROPIC_API_KEY; stops before call 81
+eval-live:
+	uv run python -m evals.run live
 
 # HW 2 in one command (D6, amended 17.11 for F25): from the committed chunks.jsonl, the version every
 # result was measured on: retrieval eval, the cached answer run, score. $0 and no key on a clean clone

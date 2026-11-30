@@ -2,8 +2,19 @@
 (plan Task 19.4), and the `ci` gate (step 20, spec §8)."""
 
 import json
+from datetime import date
 
-from evals.run import ci_recall, ci_run, heldout_run, parse_args
+import pytest
+
+from evals.run import (
+    ci_recall,
+    ci_run,
+    heldout_run,
+    live_run,
+    next_live_dir,
+    parse_args,
+    require_api_key,
+)
 from evals.testset import TestItem
 from src.rag.config import load_config
 from tests.test_evals_answers import CFG, ScriptLLM, index, item
@@ -27,11 +38,11 @@ def test_no_override_keeps_the_config():
 # --- `ci` (step 20, spec §8): cached answers and verdicts, score, thresholds, an exit code ---
 
 
-def _ci(tmp_path, *, live, thresholds=None, recall=1.0, max_misses=30):
+def _ci(tmp_path, *, live, thresholds=None, recall=1.0, max_misses=30, llm=None):
     return ci_run(
         [item(1, ["wa-reliability#0000"])],
         index(),
-        ScriptLLM(),
+        llm or ScriptLLM(),
         ScriptJudge(),
         CFG,
         lambda chunk_id: "text",
@@ -126,3 +137,98 @@ def test_heldout_counts_refusals_and_names_the_answered(tmp_path):
     replay = heldout_run(items, index(), ScriptLLM(), CFG, **kwargs)  # from the cache
     assert replay["new_calls"] == 0
     assert replay["answered_ids"] == ["held01"]
+
+
+# --- `live` (patch 20.8, F49): every answer and verdict is asked anew, no cache is read ---
+
+_GATE = {"false_abstain_rate_max": 0.05}
+
+
+class Refuses(ScriptLLM):
+    """A model that got worse: "not found" for a question the corpus answers."""
+
+    def complete_json(self, system, user, schema):
+        result = super().complete_json(system, user, schema)
+        return result.model_copy(
+            update={"text": json.dumps({"found": False, "claims": []})}
+        )
+
+
+def _live(tmp_path, llm, *, max_calls=80):
+    return live_run(
+        [item(1, ["wa-reliability#0000"])],
+        index(),
+        llm,
+        ScriptJudge(),
+        CFG,
+        lambda chunk_id: "text",
+        1.0,
+        _GATE,
+        out_dir=next_live_dir(tmp_path / "live", date(2026, 11, 30)),
+        max_calls=max_calls,
+    )
+
+
+def test_live_run_goes_red_on_a_worse_model_while_the_replay_stays_green(
+    tmp_path, capsys
+):
+    """The HW 2 lecturer's remark (F49): the cached gate cannot see that the model got worse."""
+    assert _ci(tmp_path, live=True, thresholds=_GATE) == 0  # good answers, cached
+    worse = Refuses()
+
+    assert _ci(tmp_path, live=False, thresholds=_GATE, llm=worse) == 0  # the replay
+    assert worse.calls == 0  # the model was not asked
+
+    assert _live(tmp_path, worse) == 1
+    assert worse.calls == 1
+    assert "false_abstain_rate 1.00 > 0.05" in capsys.readouterr().out
+
+
+def test_live_run_never_replays_an_earlier_live_run(tmp_path):
+    llm = ScriptLLM()
+
+    assert _live(tmp_path, llm) == 0
+    assert _live(tmp_path, llm) == 0
+
+    assert llm.calls == 2  # the same question, asked again
+    runs = sorted(p.name for p in (tmp_path / "live").iterdir())
+    assert runs == ["2026-11-30-run1", "2026-11-30-run2"]
+    report = json.loads((tmp_path / "live" / runs[1] / "ci.json").read_text())
+    assert report["new_calls"] == 3  # 1 answer + 2 verdicts, none from a cache
+
+
+def test_live_run_refuses_a_directory_that_exists(tmp_path):
+    (tmp_path / "live" / "2026-11-30-run1").mkdir(parents=True)
+    with pytest.raises(FileExistsError):
+        live_run(
+            [item(1, ["wa-reliability#0000"])],
+            index(),
+            ScriptLLM(),
+            ScriptJudge(),
+            CFG,
+            lambda chunk_id: "text",
+            1.0,
+            _GATE,
+            out_dir=tmp_path / "live" / "2026-11-30-run1",
+        )
+
+
+def test_live_run_stops_at_its_cost_guard(tmp_path, capsys):
+    """1 answer + 2 verdicts are 3 calls: a guard of 2 stops the run before the third."""
+    assert _live(tmp_path, ScriptLLM(), max_calls=2) == 1
+    assert "cost guard" in capsys.readouterr().out
+
+
+def test_live_report_names_the_verdict_of_every_item(tmp_path):
+    """A red live run is read from its report: which item, which verdict."""
+    assert _live(tmp_path, ScriptLLM()) == 0
+    report = json.loads((tmp_path / "live" / "2026-11-30-run1" / "ci.json").read_text())
+    assert report["items"]["one01"]["judge"]["passed"] is True
+
+
+def test_live_run_needs_the_key_before_anything_is_created():
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        require_api_key({})
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        require_api_key({"ANTHROPIC_API_KEY": ""})
+    require_api_key({"ANTHROPIC_API_KEY": "sk-test"})

@@ -15,14 +15,20 @@
   Not part of the CI gate: the questions were written after prompt v2 and the thresholds.
 - `ci` (`make eval-ci`, step 20, spec §8): recall@5 of hybrid_rerank, the answers and the verdicts
   behind the caches, the score, and the thresholds of config/eval_thresholds.yaml -> evals/results/ci/
-  (not in Git: the workflow uploads it). Exit 1 on a broken threshold, a stale cache or the cost
-  guard. A miss calls Claude only when ANTHROPIC_API_KEY is set (the repository secret in CI).
+  (not in Git). Exit 1 on a broken threshold, a stale cache or the cost guard. A miss calls Claude
+  only when ANTHROPIC_API_KEY is set. This is the replay of the gate: on unchanged inputs it asks
+  nobody, so it cannot see a model that got worse (F49). The workflow ran it until patch 20.8.
+- `live` (`make eval-live`, patch 20.8, ADR-0014): the same gate with every answer and verdict asked
+  anew -> evals/results/live/<date>-run<N>/, a new directory per run. No cache file of an earlier
+  run is read. The workflow runs it when the RAG changes, every week and on demand.
 """
 
 import argparse
 import json
 import os
 import sys
+from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 
 from evals.answers import load_run, run_id, run_items, summarize, sweep_budget
@@ -65,7 +71,14 @@ DEPTH = 10  # recall@10 and MRR read the top 10
 HELDOUT = Path("evals/testset_heldout.jsonl")
 # Its own cache file: the CI gate replays answers.jsonl only, so held-out answers never touch it.
 HELDOUT_CACHE = Path("evals/cache/heldout_answers.jsonl")
-CI_DIR = RESULTS_DIR / "ci"  # gitignored; uploaded as the workflow artifact
+CI_DIR = RESULTS_DIR / "ci"  # gitignored: the output of the cached replay
+LIVE_DIR = (
+    RESULTS_DIR / "live"
+)  # one directory per live run; the workflow uploads its own
+# Cost guard of one live run. The 24 items are 24 answers, 20 correctness verdicts (the answerable
+# items) and at most 24 faithfulness verdicts (answers with claims; 20 in the baseline): 64 calls
+# measured, 68 at most. 80 leaves room for a testset a few items larger.
+LIVE_MAX_CALLS = 80
 
 # The config of this run: config/rag.yaml, with `--prompt` applied (set by main()).
 _CFG = None
@@ -399,6 +412,7 @@ def ci_run(
     judge_cache: Path = JUDGE_CACHE,
     out: Path = CI_DIR / "ci.json",
     max_misses: int = MAX_MISSES,
+    label: str = "eval-ci",
 ) -> int:
     """The CI gate after the retrieval eval: answers and verdicts behind the caches, the score and
     the thresholds. Prints the reason and returns the exit code (0 pass, 1 fail).
@@ -429,7 +443,7 @@ def ci_run(
             json.dumps({"failures": [str(e)], "new_calls": None}, indent=2) + "\n",
             encoding="utf-8",
         )
-        print(f"eval-ci FAILED: {e}")
+        print(f"{label} FAILED: {e}")
         return 1
     new_calls = answers.misses + verdicts.misses
     metrics = {**result["metrics"], "retrieval_recall_at_5": recall_at_5}
@@ -445,6 +459,7 @@ def ci_run(
                 "thresholds": thresholds,
                 "failures": failures,
                 "metrics": metrics,
+                "items": result["items"],
                 "cost": result["cost"],
             },
             indent=2,
@@ -452,7 +467,7 @@ def ci_run(
         + "\n",
         encoding="utf-8",
     )
-    print(f"eval-ci: {len(items)} items, {new_calls} new calls (live={live})")
+    print(f"{label}: {len(items)} items, {new_calls} new calls (live={live})")
     for key, limit in thresholds.items():
         name = key[:-4]
         value = metrics.get(name)
@@ -460,9 +475,9 @@ def ci_run(
         sign = ">=" if key.endswith("_min") else "<="
         print(f"  {name:<24}{shown:>6}  {sign} {limit:.2f}")
     if failures:
-        print("eval-ci FAILED: " + "; ".join(failures))
+        print(f"{label} FAILED: " + "; ".join(failures))
         return 1
-    print("eval-ci passed")
+    print(f"{label} passed")
     return 0
 
 
@@ -563,6 +578,89 @@ def ci() -> None:
     )
 
 
+def next_live_dir(root: Path, today: date) -> Path:
+    """`<root>/<date>-run<N>` with the first N that is free: a live run is never overwritten."""
+    n = 1
+    while (root / f"{today.isoformat()}-run{n}").exists():
+        n += 1
+    return root / f"{today.isoformat()}-run{n}"
+
+
+def require_api_key(env: Mapping[str, str]) -> None:
+    """Stop before a run directory exists: a live run without the key can ask nobody."""
+    if not env.get("ANTHROPIC_API_KEY"):
+        raise SystemExit(
+            "ANTHROPIC_API_KEY is not set: eval-live asks Claude for every answer and verdict, "
+            "nothing was run"
+        )
+
+
+def live_run(
+    items: list[TestItem],
+    index: Index,
+    answer_llm,
+    judge_llm,
+    cfg,
+    chunk_text,
+    recall_at_5: float,
+    thresholds: dict[str, float],
+    *,
+    out_dir: Path,
+    max_calls: int = LIVE_MAX_CALLS,
+) -> int:
+    """The gate with nothing replayed (ADR-0014): every answer and every verdict is a new call.
+
+    It is `ci_run` over two answer files that start empty inside `out_dir`, a directory this run
+    creates, so no cache in Git and no earlier live run can be read. The files stay as the record
+    of what the model said, next to `ci.json` with the metrics and the verdict of every item.
+    """
+    out_dir.mkdir(parents=True)  # FileExistsError: a run directory is never reused
+    return ci_run(
+        items,
+        index,
+        answer_llm,
+        judge_llm,
+        cfg,
+        chunk_text,
+        recall_at_5,
+        thresholds,
+        live=True,
+        answer_cache=out_dir / "answers.jsonl",
+        judge_cache=out_dir / "judge.jsonl",
+        out=out_dir / "ci.json",
+        max_misses=max_calls,
+        label="eval-live",
+    )
+
+
+def live() -> None:
+    from dotenv import load_dotenv
+
+    load_dotenv()  # ANTHROPIC_API_KEY
+    require_api_key(os.environ)
+    print("eval-live: building the index (a cold .cache/ embeds every chunk first)")
+    cfg, items, index, llm = _answer_setup()
+    recall = ci_recall(items, index, cfg)
+    print(
+        f"eval-live: retrieval recall@5 {recall:.2f}; asking Claude for every answer next"
+    )
+    _, _, texts, judge = _judge_env()
+    out_dir = next_live_dir(LIVE_DIR, date.today())
+    code = live_run(
+        items,
+        index,
+        llm,
+        judge,
+        cfg,
+        texts.__getitem__,
+        recall,
+        load_thresholds(),
+        out_dir=out_dir,
+    )
+    print(f"eval-live: written {out_dir}")
+    sys.exit(code)
+
+
 COMMANDS = (
     "retrieval",
     "estimate",
@@ -573,6 +671,7 @@ COMMANDS = (
     "calibrate",
     "heldout",
     "ci",
+    "live",
 )
 
 
@@ -603,6 +702,7 @@ def main() -> None:
         "calibrate": calibrate_judges,
         "heldout": heldout,
         "ci": ci,
+        "live": live,
     }
     what, _CFG = parse_args()
     commands[what]()

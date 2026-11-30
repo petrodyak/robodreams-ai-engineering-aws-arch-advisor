@@ -1,17 +1,33 @@
-# HW 2 evals in CI (spec §8, ADR-0008): the gates of `make check`, then `make eval-ci` against the
-# thresholds of config/eval_thresholds.yaml. Answers and judge verdicts are replayed from
-# evals/cache/ (in Git); a miss calls Claude with the ANTHROPIC_API_KEY repository secret, at most
-# 30 new calls per run. Without the secret (a fork PR) a miss fails with "cache is stale".
-# CI never commits: the results of the run are uploaded as an artifact.
+# HW 2 evals, live (spec §8, ADR-0014): `make eval-live` asks Claude for every answer and every
+# judge verdict and checks them against config/eval_thresholds.yaml. Nothing is replayed from
+# evals/cache/, so a model that got worse turns the run red. One run is about 64 calls, ≈ $0.23.
+#
+# It runs when a pull request changes what the gate measures (the paths below), every Monday (the
+# model can change under the same id with no change in this repository), and on demand. A pull
+# request that touches none of the paths runs check.yml only and pays nothing. GitHub reads the
+# filter against the whole diff of the pull request, so once one path is touched every later push
+# to that pull request pays for a run, a documentation commit included.
+# CI never commits: the answers, the verdicts and the metrics of the run are uploaded as an artifact.
 name: evals
 
-# Every commit of a pull request runs once, on the merge of the branch into main (Petro, 17.11:
-# push on every branch ran each PR commit twice). The push on main runs after a merge and saves
-# .cache/ under main, the one scope every pull request can restore from.
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths:
+      - 'src/rag/**'
+      # the retry, the backoff and the cache-key sha of every paid call, imported by src/rag/llm.py
+      - 'src/extract/**'
+      - 'prompts/rag_*.txt'
+      - 'prompts/judge_*.txt'
+      - 'config/rag.yaml'
+      - 'config/eval_thresholds.yaml'
+      - 'evals/*.py'
+      - 'evals/testset.jsonl'
+      - 'data/rag/**'
+      - 'uv.lock'
+      - '.github/workflows/evals.yml'
+  schedule:
+    - cron: '0 6 * * 1'  # Mondays 06:00 UTC, on main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,6 +38,10 @@ concurrency:
 
 jobs:
   evals:
+    # A pull request from a fork has no ANTHROPIC_API_KEY: the job is skipped, check.yml still runs.
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     # a cold run embeds 2,869 chunks on the runner's CPU (no .cache/ yet); warm runs take minutes
     timeout-minutes: 45
@@ -36,9 +56,9 @@ jobs:
       - run: uv sync --locked
 
       # fastembed models (~150 MB) and the embedding cache: restored when the chunks and the
-      # retrieval config are unchanged; a partial match still restores the models. Restore and
-      # save are separate steps, so a red run still saves what it embedded (the post step of
-      # actions/cache saves only after a green job).
+      # retrieval config are unchanged; a partial match still restores the models. This cache holds
+      # vectors, which code computes; no answer of a model is in it. The weekly run on main saves
+      # it under main, the one scope every pull request can restore from.
       - id: rag-cache
         uses: actions/cache/restore@v6
         with:
@@ -46,18 +66,15 @@ jobs:
           key: rag-${{ runner.os }}-${{ hashFiles('config/rag.yaml', 'data/rag/chunks.jsonl') }}
           restore-keys: rag-${{ runner.os }}-
 
-      - name: make check (ruff + pytest)
-        run: make check
-
       - id: eval
-        name: make eval-ci (retrieval, cached answers and verdicts, thresholds)
-        run: make eval-ci
+        name: make eval-live (retrieval, new answers and verdicts, thresholds)
+        run: make eval-live
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
-      # Saved only after eval-ci ran to the end, green or red: by then every chunk is embedded.
-      # A cancelled, timed-out or skipped eval-ci leaves the models without embeddings.json, and
-      # a cache key, once saved, is never saved again, so every later run would embed anew (F26).
+      # Saved only after eval-live ran to the end, green or red: by then every chunk is embedded.
+      # A cancelled, timed-out or skipped run leaves the models without embeddings.json, and a
+      # cache key, once saved, is never saved again, so every later run would embed anew (F26).
       # always() keeps a red run in; the outcome check keeps a cancelled one out.
       - uses: actions/cache/save@v6
         if: >-
@@ -72,6 +89,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: eval-results
-          path: evals/results/ci/
+          name: eval-live-results
+          path: evals/results/live/
           if-no-files-found: warn

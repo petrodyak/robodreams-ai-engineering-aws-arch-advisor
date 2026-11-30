@@ -1,4 +1,5 @@
-# HW 2 CI thresholds (spec §8), read by evals/thresholds.py; `make eval-ci` fails below a `_min`
+# HW 2 CI thresholds (spec §8), read by evals/thresholds.py; `make eval-live` (what CI runs since
+# patch 20.8, ADR-0014) and `make eval-ci` (the replay) fail below a `_min`
 # or above a `_max`. Each value is the baseline run minus a margin of 0.05, rounded down to a step
 # of 0.05 (a `_max` is the baseline plus the margin). Never edited to make a run pass (GIT_RULES).
 #

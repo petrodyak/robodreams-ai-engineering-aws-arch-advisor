@@ -11,7 +11,7 @@ I am taking the AI Engineering course (RobotDreams, cohort 2). This repository i
 ## Course project (4 stages, one system)
 
 1. **Structured extraction** — extracting endpoint and service quota tables from the AWS General Reference PDFs (one per service). Comparison of a paid and a local model. Done (HW 1, submitted 27.10).
-2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11).
+2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11; patch 20.8 after that feedback is PR #56).
 3. **Agent** — multi-step tasks with tools (AWS architecture review). ← **current stage (HW 3, deadline 02.12 23:59)**
 4. **Service** — API, security, monitoring, cost tracking.
 
@@ -57,7 +57,7 @@ The full rules are in `docs/GIT_RULES.md`. **Read it before any branch, commit, 
 | start any HW 3 step, or need the current status / next step | `docs/hw3-implementation-steps.md` (frozen records: HW 2 `docs/hw2-implementation-steps.md`, HW 1 `docs/Implementation_steps.md`) |
 | write or change agent or MCP code: loop, tools, faults, memory, MCP server, agent evals | `docs/superpowers/specs/2026-11-24-hw3-agent-design.md` + `docs/superpowers/plans/2026-11-24-hw3-agent.md` + ADR-0009–0013 |
 | need the HW 3 grading criteria, dates or required deliverables | `docs/hw3-brief.md` |
-| write or change RAG code: ingest, search, answer, evals, CI | `docs/superpowers/specs/2026-11-08-hw2-rag-design.md` + `docs/superpowers/plans/2026-11-09-hw2-rag.md` + ADR-0007/0008 |
+| write or change RAG code: ingest, search, answer, evals, CI | `docs/superpowers/specs/2026-11-08-hw2-rag-design.md` + `docs/superpowers/plans/2026-11-09-hw2-rag.md` + ADR-0007/0008/0014 |
 | need the HW 2 grading criteria, dates or required deliverables | `docs/hw2-brief.md` |
 | write or change stage-1 schema, validation, prompts or metrics code | `docs/stage1-data-contract.md` + `docs/adr/` |
 | touch `data/`, the prompts or the golden set | `docs/data-notes.md` |
@@ -114,7 +114,9 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 │   └── api/                     # stage 4
 ├── evals/                       # HW 2: testset, scorers, judge, cache/, results/, labels/; agent/ — HW 3 tasks, checks, runner, results
 ├── var/                         # HW 3: agent.db (SQLite state), traces/ (chat traces); not in Git
-├── .github/workflows/evals.yml  # HW 2: evals on every push / PR
+├── .github/workflows/
+│   ├── check.yml                # make check on every PR and on main; no model call
+│   └── evals.yml                # HW 2: live evals when a PR changes the RAG, weekly, on demand
 ├── tests/
 └── docs/
     ├── GIT_RULES.md             # branches, commits, PRs, gates (make check)
@@ -133,8 +135,9 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
                                  # 0004 OpenRouter is a course-exercise client, not an HW 1 provider,
                                  # 0005 validation is grounded in the source text,
                                  # 0006 long documents in parts: code splits, code merges,
-                                 # 0007 structure-aware chunking, 0008 cached live evals in CI,
+                                 # 0007 structure-aware chunking, 0008 cached live evals in CI (superseded by 0014),
                                  # 0009 MCP for owned data, 0010 side effects gated in code,
                                  # 0011 retrieved text is data, 0012 agent state in SQLite,
-                                 # 0013 local trace is the record
+                                 # 0013 local trace is the record,
+                                 # 0014 CI asks the model: live evals
 ```
