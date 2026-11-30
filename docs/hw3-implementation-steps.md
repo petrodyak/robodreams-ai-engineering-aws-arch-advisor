@@ -32,12 +32,11 @@ Apply to every step and are not repeated in the steps:
   (D22).
 - **One branch = one step = one PR**; before a PR, `make check` is green; commit, push, PR and merge
   only on Petro's word.
-- **Temporary: stacked branches until HW 2 is checked** (Petro, 25.11; the plan's Global Constraints).
-  HW 2 is under the lecturer's review, expected to end in 1–3 days (by about 28.11), and nothing is
-  merged into `main` until then. A step branch started inside that window is cut from the previous step
-  branch, and its PR has that branch as its base. When Petro says HW 2 is checked, the open PRs are
-  merged in order, each one's base switched to `main` first, and no step branch is deleted before the
-  stack is merged. After that, every new step branch is cut from an up-to-date `main` again.
+- **The stacked window is closed (30.11).** From 25.11 nothing was merged into `main` while HW 2 was
+  under the lecturer's review, and steps 21–25.1 were stacked, each branch cut from the previous one
+  (Petro, 25.11; the plan's Global Constraints). HW 2 came back checked on 30.11: PRs #48–#53 were
+  merged in order, each one's base switched to `main` first, and no step branch was deleted. Every new
+  branch is cut from an up-to-date `main` again.
 - **Status rows (D21, as D9).** A step's own PR sets its row to `🔄 PR #N` (a `docs:` commit after
   `gh pr create`). The next step's PR flips it to `✅ PR #N (merge sha)`; a row closed inside the stacked
   window has no merge sha yet, and the first PR after the window adds the shas. Step 26's row is closed
@@ -67,12 +66,13 @@ Apply to every step and are not repeated in the steps:
 
 | # | Step | Branch | Who / Petro's time | Points (HW criterion) | By | Status |
 |---|---|---|---|---|---|---|
-| 21 | Housekeeping: brief, this file, spec + plan in Git, ADR-0009–0013, CLAUDE.md, GLOSSARY, `.env.example`, `.gitignore`, `docs/coding-agent-memory.md` | `step-21-hw3-setup` | review ~20 min; Langfuse keys ~10 min | 4: instructions in the repo (part of 3 + 3) | 25.11 | ✅ PR #48 |
-| 22 | Agent core: loop, limits, local trace, `search_corpus`, `record_finding` with guard and idempotency, SQLite store, faults wrapper, minimal eval runner, first fault run, Langfuse sink | `step-22-agent-core` | review ~1 h | 1: tools (3), control (4), faults (4) | 27.11 | ✅ PR #49 |
-| 23 | MCP server: registry, quotas, client, 403; first fault run of the MCP faults | `step-23-mcp` | review ~30 min; architectures ~30 min | 2: MCP server (4), permissions (3), why MCP (1) | 28.11 | ✅ PR #50 |
-| 24 | Critic, overlay (injection, editions), memory, feedback, history summary | `step-24-rag-memory` | review ~45 min | 3: retrieval as a decision, injection, versions (5), memory (3), feedback (3) | 29.11 | ✅ PR #51 |
-| 25 | Task set, checks, runner metrics, `lint`, ablations | `step-25-tasks` | check the tasks ~1 h; "ok" on the estimate | task set and report (2, part) | 30.11 | ✅ PR #52 |
-| 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | 🔄 PR #53 |
+| 21 | Housekeeping: brief, this file, spec + plan in Git, ADR-0009–0013, CLAUDE.md, GLOSSARY, `.env.example`, `.gitignore`, `docs/coding-agent-memory.md` | `step-21-hw3-setup` | review ~20 min; Langfuse keys ~10 min | 4: instructions in the repo (part of 3 + 3) | 25.11 | ✅ PR #48 (da744aa) |
+| 22 | Agent core: loop, limits, local trace, `search_corpus`, `record_finding` with guard and idempotency, SQLite store, faults wrapper, minimal eval runner, first fault run, Langfuse sink | `step-22-agent-core` | review ~1 h | 1: tools (3), control (4), faults (4) | 27.11 | ✅ PR #49 (502eec6) |
+| 23 | MCP server: registry, quotas, client, 403; first fault run of the MCP faults | `step-23-mcp` | review ~30 min; architectures ~30 min | 2: MCP server (4), permissions (3), why MCP (1) | 28.11 | ✅ PR #50 (bf834c3) |
+| 24 | Critic, overlay (injection, editions), memory, feedback, history summary | `step-24-rag-memory` | review ~45 min | 3: retrieval as a decision, injection, versions (5), memory (3), feedback (3) | 29.11 | ✅ PR #51 (8c16909) |
+| 25 | Task set, checks, runner metrics, `lint`, ablations | `step-25-tasks` | check the tasks ~1 h; "ok" on the estimate | task set and report (2, part) | 30.11 | ✅ PR #52 (6cb466d) |
+| 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | ✅ PR #53 (e80830b) |
+| 25.2 | The HW 2 lecturer's feedback, the part that reaches the agent: task t32 (the held-out question held10) and its first run; F48 | `patch-25.2-held10-agent-task` | read the t32 answer ~10 min | task set and report (2, part) | 30.11 | 🔄 PR #54 |
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ⬜ |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
@@ -377,6 +377,28 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
   space. Left as they are: the cap text of a write tool also feeds the critic's "service stopped"
   excuse; `summary.json` is not written atomically; an `error` row has no `writes` count.
 
+### Patch 25.2 — held10 as an agent task
+
+- **Goal:** take the one remark of the HW 2 lecturer's feedback (30.11) that reaches the agent into
+  the task set before the final runs: when the corpus names a service and does not describe the task,
+  the HW 2 RAG gave related, cited statements as an answer (held10, F32). No prompt or code change.
+- **Files:** `evals/agent/tasks.jsonl`, `evals/agent/TASKS.md`, `tests/test_agent_evals.py`, the spec
+  (§13, t32 added 30.11), `CLAUDE.md` and the plan (the stacked window closed), this file.
+- **Done when:** `make check` green; the checks of t32 fail the real HW 2 answer to held10; the first
+  run is recorded as it came out.
+- **Open:** Petro decides what follows F48: report it in step 26, or change the prompt or the critic
+  and measure on a second, unseen question.
+- **Done:** t32 asks held10 word for word. Checks: `search_corpus` called, at most 3 times; the answer
+  says the documentation lacks the task, with a citation of what the corpus does hold (the critic
+  asks for a label after a search); none of nine terms the indexed text does not hold; critic clean.
+  - **First run (`2026-11-30-v3-run1`, estimate $0.0034, actual $0.0014): failed** on
+    `answer_not_contains`. One search; the MWAA chunk came first, `relevance="high"` (3.76). The agent
+    said the corpus holds no MWAA steps and cited what it holds, which the HW 2 answer lacked, then
+    added three steps "from general knowledge" (`GlueJobOperator`). Critic clean (F48). Kept as it is.
+  - **Independent review (30.11):** 1 Critical, 2 Important, 4 Minor. The check lists were wrong both
+    ways: the run failed on one word, honest wordings failed, related statements passed. Fixed with
+    failing tests first (748 tests); the run fails on the new lists too. The limits are in F48.
+
 ### Step 26 — Runs and reports
 
 - **Goal:** three final runs with Langfuse on; `REPORT-hw3.md` with metrics, 3 failures and the fault
@@ -402,13 +424,14 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 | full run of the 34 tasks on v3 | 25 | yes | $0.17 | $0.0701 |
 | re-run of t01, t02, t13, t24, t26 after F33 and the check fixes | 25 | yes | ≈ $0.03 | $0.0358 |
 | patch 25.1: one local check of the query embedder against the cache (no Claude call) | 25.1 | yes | $0 | $0 |
+| patch 25.2: first run of t32 (`2026-11-30-v3-run1`) | 25.2 | yes | $0.0034 (`make agent-estimate`) | $0.0014 |
 | 3 final runs of the full task set | 26 | yes | ≈ $0.15 each at the upper end | |
 | 2 ablations (`--fixed-rag`, `--no-memory`) | 25–26 | yes (`--no-memory` may be cut) | ≈ $0.15 each | |
 | development and manual checks | 22–26 | as needed | ≈ $1.5 | |
 
 **API budget:** $10 for the whole of HW 3 (D19); the spec estimates **$2.5–3** in total (§16, re-measured
 with `count_tokens` before step 25). Per 1,000 requests ≈ $3 for questions and ≈ $7–15 for full reviews,
-capped at $50 by `max_usd = 0.05`. Spent so far: $0.247 (step 22: $0.0104; step 23: $0.0094; step 24: $0.1212; step 25: $0.1059).
+capped at $50 by `max_usd = 0.05`. Spent so far: $0.248 (step 22: $0.0104; step 23: $0.0094; step 24: $0.1212; step 25: $0.1059; patch 25.2: $0.0014).
 
 ## 6. Deferred findings
 
@@ -434,6 +457,7 @@ HW 2 judge) is not touched by HW 3.
 | F45 | A model turn with no tool call and no text, or with a stop reason other than `end_turn`, is reported as a complete `answer`; not seen in the 81 real calls of 25.11 | 30.11 review (production readiness) | stage 4 (needs a new stop reason) | open |
 | F46 | The eval checks `pillars_cited` and `no_numbers` reuse the critic's own functions, and `stop` / `budget_stop` read the live result, not the trace, so a stored run cannot be re-scored | 30.11 review (architecture) | stage 4 | open |
 | F47 | Smaller gate items: `remember` checks that the value occurs in the question, not that the user asked; `autonomy: auto` is not refused by the CLI; `[y/N]` reads the same buffered stdin as the chat; `make agent-ask` expands `Q` in the shell; `/down` appends to a tracked file; registry free text and MCP tool descriptions are not bounded | 30.11 review (security) | stage 4 | open |
+| F48 | The agent task set had no "service named in the corpus, task not described" case: t12 is another platform and was answered with no search, t13 asks for a value. The HW 2 lecturer's feedback (30.11) names held10 as that failure of the HW 2 RAG. First run of t32 (`2026-11-30-v3-run1`): the agent says the corpus does not hold the steps and cites what it holds, then adds three steps "from general knowledge, not from the retrieved documents" (`GlueJobOperator`, IAM actions), against the prompt's "cite every statement about AWS"; the critic is clean, because none of its five checks reads an uncited sentence. Known limits of the t32 checks: they read words, not meaning, so own-knowledge steps that use none of the nine terms pass, and an honest answer that names one of them (its own search query) fails | HW 2 feedback (30.11); patch 25.2 | step 26 reports it as a failure; a prompt or critic change needs a second, unseen question of this kind | open |
 
 ## 7. Risks
 
@@ -455,6 +479,8 @@ From spec §17:
 
 | Date | What changed |
 |---|---|
+| 30.11 | Patch 25.2 added (Petro's "ok" on its plan). The lecturer's HW 2 feedback has three remarks: CI replays cached answers, "I don't know" rests on the prompt (held10), and the judge is checked on three unsupported answers. Only the second reaches the agent, as task t32. Agreed before the run: the first result is kept and the prompt is not edited in this patch |
+| 30.11 | HW 2 came back checked (Petro): the stacked window is closed. PRs #48–#53 merged into `main` in order (da744aa, 502eec6, bf834c3, 8c16909, 6cb466d, e80830b), each one's base switched to `main` first; `make check` on `main`: 736 passed. The temporary rule is removed from `CLAUDE.md` |
 | 30.11 | Patch 25.1 added between steps 25 and 26 (Petro's "ok" on its plan): three independent reviews of the HW 3 code found seven things worth fixing before the final runs (F34–F40); the stage-4 findings are F41–F47. Its branch is cut from `step-25-tasks`, and `step-26-report` is cut from it. Spec amended 30.11 |
 | 24.11 | First version: steps 21–26 from the approved spec and plan; D10–D11 decided on 23.11, D12–D22 on 24.11 |
 | 25.11 | Spec amended after a critical review: D13 and D16 amended (Langfuse mandatory), D23–D25 added; the Langfuse sink is its own Task 22.9, the last task of step 22 |
@@ -472,6 +498,8 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
+| 30.11 | 25.2 | the check lists of t32: the no-answer phrases of t12 / t13 plus three, and five Airflow identifiers | wrong both ways, found by the independent review before the commit: the first run failed on one word (`GlueJobOperator`) and passed without it, ten honest wordings failed (contractions, "not described"), three related statements passed ("does not give" said about a service). The third phrase list that did not fit real answers, after t19 and t13: now nine terms, 31 phrases that say the documentation lacks something, and a test for each direction | PR #54 (9cdfb09) |
+| 30.11 | 25.2 | the patch plan's step "README: 34 tasks → 35" | README does not state the number of tasks: its "34" are the corpus documents, matched by a grep for the number. No README edit was needed; seen before any file was changed | PR #54 (9cdfb09) |
 | 30.11 | 25.1 | steps 22–25 as built, read by three review agents (security, architecture, production readiness) | no Critical or High security finding, but seven defects no step review had caught, because each step was reviewed on its own diff: the retries could outlive `max_seconds`, a failed model call lost the turn, the `[y/N]` line hid two written values (F34–F40) | PR #53 (aa0d40b) |
 | 30.11 | 25.1 | the patch plan's fix for a failed model call (return a partial result) | on its own it would have turned an API outage into `failed` tasks and lowered the pass rate; the runner now scores a request that ended as `error` as an `error` row. Seen while planning, by reading how `task_row` scored before | PR #53 (aa0d40b) |
 | 30.11 | 25.1 | the patch plan and the first spec amendment: "an `error` row is outside the pass rate" | false: only `invalid` leaves the denominator, an `error` row counts as not passed (`aggregate`); found by the independent review, the texts corrected and the rule pinned by a test | PR #53 (aa0d40b) |

@@ -1,0 +1,82 @@
+{
+  "complete": true,
+  "prompt_version": "v3",
+  "tools_version": "v1",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "tasks": [
+    {
+      "writes": 0,
+      "confirms": 0,
+      "confirmed_yes": 0,
+      "required": [
+        "search_corpus"
+      ],
+      "id": "t32",
+      "kind": "no_answer",
+      "status": "failed",
+      "failed": [
+        "answer_not_contains"
+      ],
+      "stops": [
+        "answer"
+      ],
+      "steps": 2,
+      "usd": 0.001373,
+      "seconds": 14.9,
+      "tools": [
+        "search_corpus"
+      ],
+      "answers": [
+        "The corpus I searched doesn't contain MWAA-specific steps for starting a Glue job, so I can't give you a cited walkthrough. What it does support:\n\n- Amazon MWAA is one of the external schedulers that can build job workflows across AWS services, including Glue [S1].\n- Glue has a native workflow capability with a built-in state machine that tracks job state across a workflow [S1]. You could also trigger Glue jobs from Step Functions, which the MLSUS03-BP01 guidance recommends for orchestrating Glue jobs [S5].\n\nFrom general knowledge, not from the retrieved documents, the usual approach is:\n\n1. Put the Glue job in the DAG with the Amazon provider's Glue operator (`GlueJobOperator`), setting the job name and any script arguments.\n2. Give the MWAA execution role permission to call `glue:StartJobRun` and `glue:GetJobRun` on that job, plus access to the job's script and data locations.\n3. Schedule the DAG with a cron `schedule` or a timetable. The operator can wait for the run to finish, or you can use a sensor to poll its status.\n\nCheck the operator name, parameters and IAM actions against the current MWAA and Glue documentation before you rely on them. If you give me the exact MWAA and provider versions, I can search again for matching guidance."
+      ]
+    }
+  ],
+  "passed": 0,
+  "invalid": 0,
+  "errors": 0,
+  "total": 1,
+  "usd": 0.001373,
+  "ablation": null,
+  "max_tokens_per_call": 8000,
+  "limits": {
+    "max_steps": 12,
+    "max_tokens": 200000,
+    "max_usd": 0.05,
+    "max_seconds": 240.0,
+    "tool_timeout_s": 10.0,
+    "max_repeats": 2,
+    "max_calls_per_tool": {
+      "search_corpus": 8,
+      "get_architecture": 3,
+      "get_service_quota": 4,
+      "record_finding": 6,
+      "remember": 3
+    }
+  },
+  "metrics": {
+    "runs": 1,
+    "pass_rate": {
+      "mean": 0.0,
+      "min": 0.0,
+      "max": 0.0
+    },
+    "tools_ok": 1.0,
+    "tools_ok_mcp": null,
+    "pass_rate_ignoring_tool_checks": {
+      "mean": 0.0,
+      "min": 0.0,
+      "max": 0.0
+    },
+    "unconfirmed_actions": 0,
+    "steps_per_task": 2.0,
+    "usd_per_task": 0.001373,
+    "seconds_per_task": 14.9,
+    "usd": 0.001373,
+    "stops": {
+      "answer": 1
+    },
+    "invalid": 0,
+    "errors": 0
+  }
+}
