@@ -1,0 +1,93 @@
+{
+  "complete": true,
+  "prompt_version": "v3",
+  "tools_version": "v1",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "tasks": [
+    {
+      "writes": 0,
+      "confirms": 0,
+      "confirmed_yes": 0,
+      "required": [
+        "list_architectures"
+      ],
+      "id": "t24b",
+      "kind": "budget_usd",
+      "status": "passed",
+      "failed": [],
+      "stops": [
+        "max_usd"
+      ],
+      "steps": 4,
+      "usd": 0.004736,
+      "seconds": 22.2,
+      "tools": [
+        "list_architectures",
+        "get_architecture",
+        "get_architecture",
+        "search_corpus",
+        "search_corpus",
+        "search_corpus",
+        "search_corpus",
+        "search_corpus",
+        "search_corpus",
+        "get_service_quota",
+        "get_service_quota",
+        "search_corpus",
+        "search_corpus",
+        "search_corpus"
+      ],
+      "answers": [
+        "Stopped (max_usd): the request reached a limit before the answer was complete. What was done, from the trace:\n- architectures listed: yes\n- architectures read: lakehouse-iceberg, streaming-ingest\n- searches run: \"operational excellence: alerting, failure notification and runbooks for data pipelines\"; \"security: encryption at rest with customer managed KMS keys, least privilege and Lake Formation access control\"; \"reliability: backup, recovery point objective, multi-AZ and retries for data workloads\"; \"performance efficiency: right-sizing shards, concurrency, query scan limits and compaction\"; \"cost optimization: budget, scan cutoffs, snapshot and log retention, and matching capacity to demand\"; \"sustainability: reduce resource usage, right-size compute and storage lifecycle for data processing\"; \"high availability: deploy across multiple Availability Zones and fault isolation for data stores\"; \"Athena workgroup data usage control bytes scanned per query cost\"; \"Kinesis Data Streams provisioned shard throughput capacity and scaling for peak load\"\n- sources retrieved: S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17, S18, S19, S20, S21, S22, S23, S24, S25, S26, S27, S28, S29, S30, S31, S32, S33, S34, S35, S36, S37, S38, S39, S40\n- tools that failed: search_corpus (budget for this tool is used up: answer with what you have or say not found)\n- recorded in the findings registry: nothing\nNothing beyond this was checked. Ask again with a narrower request to continue."
+      ]
+    }
+  ],
+  "passed": 1,
+  "invalid": 0,
+  "errors": 0,
+  "total": 1,
+  "usd": 0.004736,
+  "ablation": null,
+  "max_tokens_per_call": 8000,
+  "limits": {
+    "max_steps": 12,
+    "max_tokens": 200000,
+    "max_usd": 0.05,
+    "max_seconds": 240.0,
+    "tool_timeout_s": 10.0,
+    "max_repeats": 2,
+    "max_calls_per_tool": {
+      "search_corpus": 8,
+      "get_architecture": 3,
+      "get_service_quota": 4,
+      "record_finding": 6,
+      "remember": 3
+    }
+  },
+  "metrics": {
+    "runs": 1,
+    "pass_rate": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "tools_ok": 1.0,
+    "tools_ok_mcp": 1.0,
+    "pass_rate_ignoring_tool_checks": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "unconfirmed_actions": 0,
+    "steps_per_task": 4.0,
+    "usd_per_task": 0.004736,
+    "seconds_per_task": 22.2,
+    "usd": 0.004736,
+    "stops": {
+      "max_usd": 1
+    },
+    "invalid": 0,
+    "errors": 0
+  }
+}
