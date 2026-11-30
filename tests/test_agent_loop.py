@@ -400,3 +400,160 @@ def test_no_critic_retry_when_the_next_call_is_wrap_up():
     assert len(llm.requests) == 11
     assert result.answer == "Answer with [S9]."
     assert result.stop == "answer"
+
+
+# --- a model call that fails for good (patch 25.1) ---------------------------------------------
+
+
+def test_model_call_failure_keeps_the_work_done():
+    """After its retries the API still fails: the request ends as a partial result, not a raise."""
+    overloaded = RuntimeError("Overloaded")
+    overloaded.attempts = 3  # what call_with_retry attaches to the error it re-raises
+    llm = FakeLLM(
+        turn(tool_uses=[("search_corpus", {"query": "data lake backup"})]),
+        overloaded,
+    )
+    events = []
+    result = run_turn(
+        llm,
+        SYSTEM,
+        TOOLS,
+        [{"role": "user", "content": "q"}],
+        registry(),
+        LIMITS,
+        on_event=lambda kind, data: events.append(kind),
+    )
+    assert result.stop == "error"
+    assert result.partial
+    assert result.state.steps == 1  # the failed call was not paid and is not a step
+    assert '"data lake backup"' in result.answer  # the search that did run is reported
+    assert "RuntimeError: Overloaded" in result.answer
+    assert "3 attempts" in result.answer
+    assert events[-1] == "stop"
+
+
+def test_model_call_failure_on_the_first_call():
+    result = run_turn(
+        FakeLLM(ConnectionError("no route")),
+        SYSTEM,
+        TOOLS,
+        [{"role": "user", "content": "q"}],
+        registry(),
+        LIMITS,
+    )
+    assert result.stop == "error"
+    assert result.partial
+    assert result.state.steps == 0
+    assert "ConnectionError: no route" in result.answer
+
+
+def test_ctrl_c_in_a_model_call_is_not_swallowed():
+    import pytest
+
+    with pytest.raises(KeyboardInterrupt):
+        run_turn(
+            FakeLLM(KeyboardInterrupt()),
+            SYSTEM,
+            TOOLS,
+            [{"role": "user", "content": "q"}],
+            registry(),
+            LIMITS,
+        )
+
+
+def test_loop_hands_the_model_call_the_time_left():
+    clock = Clock()
+    llm = FakeLLM(turn("done"))
+    run_turn(
+        llm,
+        SYSTEM,
+        TOOLS,
+        [{"role": "user", "content": "q"}],
+        registry(),
+        LIMITS,
+        clock=clock,
+    )
+    assert (
+        llm.requests[0]["deadline_s"] == 240
+    )  # all of max_seconds; one attempt gets 120
+
+
+def test_deadline_in_a_model_call_stops_as_max_seconds():
+    from src.agent.llm import DeadlineExceeded
+
+    llm = FakeLLM(
+        turn(tool_uses=[("search_corpus", {"query": "data lake backup"})]),
+        DeadlineExceeded("no time left"),
+    )
+    result = run_turn(
+        llm, SYSTEM, TOOLS, [{"role": "user", "content": "q"}], registry(), LIMITS
+    )
+    assert result.stop == "max_seconds"
+    assert result.partial
+    assert '"data lake backup"' in result.answer
+
+
+def test_write_tool_is_capped_by_the_real_config():
+    """Injected text asking for a finding per architecture cannot flood the person with [y/N]."""
+    from src.agent.config import load_agent_config
+
+    limits = load_agent_config().limits.model_copy(
+        update={"max_steps": 20, "max_usd": 1.0}
+    )
+    script = [
+        turn(tool_uses=[("record_finding", {"query": f"finding {i}"})])
+        for i in range(7)
+    ]
+    llm = FakeLLM(*script, turn("recorded what I could"))
+    result, msgs = go(llm, limits=limits)
+    assert result.state.per_tool["record_finding"] == 6
+    seventh = msgs[14]["content"][0]
+    assert seventh["content"].startswith("budget for this tool is used up")
+    assert seventh["is_error"]
+
+
+# --- review of patch 25.1 -------------------------------------------------------------------------
+
+
+def test_deadline_is_the_time_left_on_later_calls():
+    clock = Clock()
+
+    class SlowLLM(FakeLLM):
+        def call(self, *a, **k):
+            clock.now += 150
+            return super().call(*a, **k)
+
+    llm = SlowLLM(
+        turn(tool_uses=[("search_corpus", {"query": "a"})]),
+        turn("done"),
+    )
+    go(llm, clock=clock)
+    assert llm.requests[0]["deadline_s"] == 240
+    assert llm.requests[1]["deadline_s"] == 90  # 240 - 150, not max_seconds again
+
+
+def test_only_a_failed_model_call_sets_the_result_error():
+    """`error` on the result is what the eval runner reads: text of the answer is not a contract."""
+    from src.agent.llm import PriceTierExceeded
+
+    once = RuntimeError("Overloaded")
+    once.attempts = 1
+    failed, _ = go(FakeLLM(once))
+    assert failed.stop == "error"
+    assert failed.error == "RuntimeError: Overloaded"
+    assert "after 1 attempt (" in failed.answer
+    assert "Ask again to continue." in failed.answer
+    assert "narrower" not in failed.answer  # a narrower request does not fix a dead API
+
+    answered, _ = go(FakeLLM(turn("done")))
+    assert answered.error is None
+
+    class OverLLM(FakeLLM):
+        def call(self, *a, **k):
+            super().call(*a, **k)
+            raise PriceTierExceeded(turn("x", usd=0.07, input_tokens=120_000))
+
+    over, _ = go(OverLLM(turn("never")))
+    assert over.stop == "error"
+    assert over.error is None  # the agent's own failure: paid, counted and scored
+    assert "100K" in over.answer

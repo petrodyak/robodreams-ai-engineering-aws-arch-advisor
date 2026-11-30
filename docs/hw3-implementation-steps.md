@@ -72,6 +72,7 @@ Apply to every step and are not repeated in the steps:
 | 23 | MCP server: registry, quotas, client, 403; first fault run of the MCP faults | `step-23-mcp` | review ~30 min; architectures ~30 min | 2: MCP server (4), permissions (3), why MCP (1) | 28.11 | ✅ PR #50 |
 | 24 | Critic, overlay (injection, editions), memory, feedback, history summary | `step-24-rag-memory` | review ~45 min | 3: retrieval as a decision, injection, versions (5), memory (3), feedback (3) | 29.11 | ✅ PR #51 |
 | 25 | Task set, checks, runner metrics, `lint`, ablations | `step-25-tasks` | check the tasks ~1 h; "ok" on the estimate | task set and report (2, part) | 30.11 | 🔄 PR #52 |
+| 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | 🔄 `patch-25.1-review-hardening` |
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ⬜ |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
@@ -344,6 +345,38 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
   critic's "not covered" excuse limited to an unavailable service, `make mcp-inspect` failing in one
   line.
 
+### Patch 25.1 — Hardening before the final runs
+
+- **Goal:** close, before the three final runs, what three independent reviews of the HW 3 code
+  (security, architecture, production readiness; 30.11) found that would lose a paid run, mis-report
+  one, or make the `[y/N]` gate weaker than ADR-0010 says. No new feature; no paid run ($0).
+- **Files:** `src/agent/` (`tracing`, `session`, `loop`, `llm`, `findings`, `cli`, `config`, `store`,
+  `search_tool`), `evals/agent/run.py`, `config/agent.yaml`, tests, the spec (amended 30.11), this file.
+- **Done when:** `make check` green; every fix has a test that failed first; F34–F40 closed, the
+  stage-4 findings of the reviews recorded as F41–F47.
+- **Open:** —
+- **Done:** F34–F40, each with a failing test first (736 tests, `make check` green):
+  - trace lines carry `schema`, `ts`, `model`, `effort`, `team`, `run_id`, `tools_version` (F34);
+  - a model call that fails for good ends the request as `error` with the partial result (F35), and
+    `max_seconds` holds across the transport retries (F36);
+  - the eval runner checks the key first, rewrites `summary.json` after every task, scores a request
+    whose model call failed as an `error` row, stops that task there and exits 1 on errors (F37);
+  - the `[y/N]` line shows the architecture and the source, a `summary` with control characters is
+    refused, `record_finding` and `remember` have a cap (F38);
+  - `.env` before `TEAM`, the dead `quota_max_rows` removed, `PRAGMA user_version = 1` (F39);
+  - queries are embedded without the disk cache; on the 125 cached queries of the runs of 25.11
+    every vector is identical (F40).
+
+  The traces and summaries of the final runs differ from those of 25.11 by the added keys only.
+  **Independent review of the patch (30.11):** 0 Critical, 5 Important, 7 Minor. Fixed with a failing
+  test first, or a test shown to fail on a mutant: the wiring of the uncached embedder, of the key
+  check and of the exit code had no test; a request above the 100K price tier had become an `error`
+  row (now only a failed model call is, read from `TurnResult.error`, not from answer text); a task
+  went on paying after its failed turn; `make agent-ask` exited 0 on a dead API; a schema-version
+  error was a traceback; every open re-stamped the database; `isprintable()` refused a no-break
+  space. Left as they are: the cap text of a write tool also feeds the critic's "service stopped"
+  excuse; `summary.json` is not written atomically; an `error` row has no `writes` count.
+
 ### Step 26 — Runs and reports
 
 - **Goal:** three final runs with Langfuse on; `REPORT-hw3.md` with metrics, 3 failures and the fault
@@ -368,6 +401,7 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 | two real feedback chats for the README (v1, then v3) | 24 | yes | ≈ $0.03 each | $0.0479 |
 | full run of the 34 tasks on v3 | 25 | yes | $0.17 | $0.0701 |
 | re-run of t01, t02, t13, t24, t26 after F33 and the check fixes | 25 | yes | ≈ $0.03 | $0.0358 |
+| patch 25.1: one local check of the query embedder against the cache (no Claude call) | 25.1 | yes | $0 | $0 |
 | 3 final runs of the full task set | 26 | yes | ≈ $0.15 each at the upper end | |
 | 2 ablations (`--fixed-rag`, `--no-memory`) | 25–26 | yes (`--no-memory` may be cut) | ≈ $0.15 each | |
 | development and manual checks | 22–26 | as needed | ≈ $1.5 | |
@@ -386,6 +420,20 @@ HW 2 judge) is not touched by HW 3.
 | # | Finding | Found in | Closed in | Status |
 |---|---|---|---|---|
 | F33 | `max_tokens_per_call: 4000` (sized in step 22 on a review with 2.1 k output tokens) cut the six-pillar reviews of t01, t02 and t24 in the first full run: `stop = truncated`, half a finding shown | 25 (first full run, `…-v3-run2`) | 25: 8000; `…-v3-run3` 5 / 5 | closed |
+| F34 | The local trace line had no timestamp, model, effort, team, run id, tools version or schema version, so cost per day or per model could not be read from the record ADR-0013 calls the base for monitoring | 30.11 reviews (architecture, production readiness) | patch 25.1 | closed |
+| F35 | A model call that failed after its retries raised out of the loop: the turn had no history row, the tool lines were not shown, a write already made was not reported | 30.11 review (production readiness) | patch 25.1 | closed |
+| F36 | `max_seconds` did not hold across the transport retries: the timeout was computed once and three attempts took 363 s (fake clock) on a request limited to 240 s | 30.11 review (production readiness) | patch 25.1 | closed |
+| F37 | The eval runner created a run directory without an API key, wrote `summary.json` only at the end (Ctrl-C lost every score) and always exited 0 | 30.11 review (production readiness) | patch 25.1 | closed |
+| F38 | The `[y/N]` line showed neither the architecture id nor the source that are written; a `summary` could carry control characters; `record_finding` and `remember` had no cap, so planted text could flood the person with questions | 30.11 review (security) | patch 25.1 | closed |
+| F39 | `TEAM` was read before `.env` was loaded, so the MCP server and the session could run as different teams; `quota_max_rows` was read by nothing; `var/agent.db` had no schema version | 30.11 reviews (security, architecture, production readiness) | patch 25.1 | closed |
+| F40 | Every new search query re-wrote the whole `.cache/embeddings.json` (25 MB) from a worker thread that a timeout or Ctrl-C can abandon; a cut write would stop the agent and the HW 2 evals from starting | 30.11 review (production readiness) | patch 25.1 | closed |
+| F41 | Memory and the findings registry are not scoped by team: `episodes`, `facts`, `feedback_rules` and `findings` have no team column, so an episode of one team reaches the prompt of another, past the 403 of ADR-0009; ADR-0012's "driver change" to Aurora understates the move | 30.11 reviews (security, architecture) | stage 4, first schema change (uses F39's version) | open |
+| F42 | `AgentSession` is both the application and one conversation, the conversation state (`arch_hashes`, `last_arch`) lives in memory only, and the confirmation is a blocking callback inside the tool call: an HTTP request can neither re-attach a conversation nor wait for `[y/N]` | 30.11 reviews (architecture, production readiness) | stage 4 | open |
+| F43 | The retry of §7 is reached only by injected faults: a real MCP failure becomes a `ToolOutcome` and is never retried; a dead MCP server is not restarted and its tasks are scored `failed`, not `error` | 30.11 reviews (architecture, production readiness) | 26: stated in `REPORT-hw3.md`; stage 4: fixed | open |
+| F44 | Model-facing error text is also the machine contract (`service_stopped`, several eval checks match prefixes), and `ToolOutcome.data` is an untyped dict: rewording an error silently changes critic check 5 and the metrics | 30.11 review (architecture) | stage 4 | open |
+| F45 | A model turn with no tool call and no text, or with a stop reason other than `end_turn`, is reported as a complete `answer`; not seen in the 81 real calls of 25.11 | 30.11 review (production readiness) | stage 4 (needs a new stop reason) | open |
+| F46 | The eval checks `pillars_cited` and `no_numbers` reuse the critic's own functions, and `stop` / `budget_stop` read the live result, not the trace, so a stored run cannot be re-scored | 30.11 review (architecture) | stage 4 | open |
+| F47 | Smaller gate items: `remember` checks that the value occurs in the question, not that the user asked; `autonomy: auto` is not refused by the CLI; `[y/N]` reads the same buffered stdin as the chat; `make agent-ask` expands `Q` in the shell; `/down` appends to a tracked file; registry free text and MCP tool descriptions are not bounded | 30.11 review (security) | stage 4 | open |
 
 ## 7. Risks
 
@@ -407,6 +455,7 @@ From spec §17:
 
 | Date | What changed |
 |---|---|
+| 30.11 | Patch 25.1 added between steps 25 and 26 (Petro's "ok" on its plan): three independent reviews of the HW 3 code found seven things worth fixing before the final runs (F34–F40); the stage-4 findings are F41–F47. Its branch is cut from `step-25-tasks`, and `step-26-report` is cut from it. Spec amended 30.11 |
 | 24.11 | First version: steps 21–26 from the approved spec and plan; D10–D11 decided on 23.11, D12–D22 on 24.11 |
 | 25.11 | Spec amended after a critical review: D13 and D16 amended (Langfuse mandatory), D23–D25 added; the Langfuse sink is its own Task 22.9, the last task of step 22 |
 | 25.11 | `make langfuse-check` added to Task 22.9: one test trace, no Claude call, $0, to verify the keys and the region before the first traced request (Petro) |
@@ -423,6 +472,10 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
+| 30.11 | 25.1 | steps 22–25 as built, read by three review agents (security, architecture, production readiness) | no Critical or High security finding, but seven defects no step review had caught, because each step was reviewed on its own diff: the retries could outlive `max_seconds`, a failed model call lost the turn, the `[y/N]` line hid two written values (F34–F40) | patch 25.1 |
+| 30.11 | 25.1 | the patch plan's fix for a failed model call (return a partial result) | on its own it would have turned an API outage into `failed` tasks and lowered the pass rate; the runner now scores a request that ended as `error` as an `error` row. Seen while planning, by reading how `task_row` scored before | patch 25.1 |
+| 30.11 | 25.1 | the patch plan and the first spec amendment: "an `error` row is outside the pass rate" | false: only `invalid` leaves the denominator, an `error` row counts as not passed (`aggregate`); found by the independent review, the texts corrected and the rule pinned by a test | patch 25.1 |
+| 30.11 | 25.1 | the first check that an uncached query vector equals the cached one | 19 of 48 matched (worst difference 4e-4): the check embedded all queries in one batch, which is not what `search` does; one at a time, 125 of 125 are identical. Why a batch differs was not looked into | patch 25.1 |
 | 25.11 | 21 | GLOSSARY entry "Stop Reason" | named the API's `end_turn` as a trace value; the spec's trace values are `answer`, `truncated`, `refusal`, `error` and the limit names. Found by the independent review before the commit | PR #48 (b0c57fc) |
 | 25.11 | 22 | Task 22.5 `execute` (tools.py) | the tool's own `faults` were overwritten by the wrapper's empty list, so a `duplicate` fault applied by `record_finding` was missing from the trace; caught by `test_duplicate_fault_one_row`, fixed by merging the two lists | PR #49 (f8566f6) |
 | 25.11 | 22 | Task 22.9 Langfuse client setup | each Claude call appeared twice in Langfuse (our generation plus the Anthropic SDK's own OpenTelemetry span), doubling the cost shown; seen in the first traced request, fixed with `should_export_span=is_langfuse_span` and a test | PR #49 (f8566f6) |

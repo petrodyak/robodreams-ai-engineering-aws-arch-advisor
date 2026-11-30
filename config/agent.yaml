@@ -19,7 +19,6 @@ tools_version: v1
 # search (spec §10): chunks per search; the relevance band threshold is measured in Task 22.4
 k: 5
 relevance_threshold: 3.6     # top-1 reranker logit; measured 25.11 (evals/agent/relevance_band.py)
-quota_max_rows: 10          # get_service_quota returns at most this many rows
 
 # critic (spec §10): one more try after a failed check
 critic_retries: 1
@@ -44,3 +43,5 @@ limits:
     search_corpus: 8
     get_architecture: 3
     get_service_quota: 4
+    record_finding: 6       # one per pillar; each call may ask the person [y/N] (patch 25.1)
+    remember: 3             # the three fact keys of spec §11

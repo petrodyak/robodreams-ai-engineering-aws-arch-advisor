@@ -11,6 +11,10 @@
   inside a chunk's own text is neutralised, so a planted chunk cannot end its tag early.
 - The reranker score is an uncalibrated logit; the relevance band (`high` / `low`) is shown only when
   a threshold was measured (spec §10, Task 22.4 Step 5).
+- A query is embedded without the disk cache (patch 25.1). The HW 2 embedder caches every text it
+  sees, so each new question re-read and re-wrote the whole `.cache/embeddings.json` (25 MB) from the
+  search's worker thread; a timeout or Ctrl-C in the middle of that write would leave a broken file
+  and neither the agent nor the HW 2 evals would start. The chunk vectors still come from the cache.
 """
 
 import json
@@ -24,7 +28,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.agent.store import Store
 from src.agent.tools import ToolOutcome
 from src.rag.config import RagConfig
-from src.rag.index import Index, default_embed_fn, default_rerank_fn, load_chunks
+from src.rag.index import (
+    MODELS_DIR,
+    EmbedFn,
+    Index,
+    default_embed_fn,
+    default_rerank_fn,
+    load_chunks,
+)
 from src.rag.ingest.chunk import header
 from src.rag.models import ChunkRecord, DocType
 from src.rag.search import Filters, Hit, search
@@ -84,26 +95,52 @@ def edition_note(
     return note
 
 
+def rounded(vectors) -> list[list[float]]:
+    """Six decimals, as `embed_cached` stores them: a live query vector equals its cached one."""
+    return [[round(float(x), 6) for x in v] for v in vectors]
+
+
+def uncached_embed_fn(model: str) -> EmbedFn:
+    """The real embedder for queries: the chunks' model, loaded now, with no disk cache.
+
+    Loaded at start-up, not on the first search, so the model load is not inside a tool timeout.
+    """
+    from fastembed import TextEmbedding
+
+    encoder = TextEmbedding(model, cache_dir=str(MODELS_DIR))
+    return lambda texts: rounded(encoder.embed(texts))
+
+
 def build_agent_index(
     rag_cfg: RagConfig,
     *,
     overlay: bool,
     embed_fn=None,
+    query_embed_fn=None,
     rerank_fn=None,
     chunks_path: Path = CHUNKS_PATH,
     overlay_path: Path = OVERLAY_PATH,
 ) -> Index:
-    """The HW 2 chunks, plus the adversarial overlay when `overlay` (spec §10, D22)."""
+    """The HW 2 chunks, plus the adversarial overlay when `overlay` (spec §10, D22).
+
+    `embed_fn` embeds the chunks (the real one reads and fills the disk cache); `query_embed_fn`
+    embeds the queries. With the real chunk embedder the queries get the uncached one; a test that
+    passes a fake `embed_fn` and nothing else keeps it for both.
+    """
     chunks = load_chunks(chunks_path)
     if overlay:
         if not overlay_path.exists():
             raise FileNotFoundError(f"overlay is on but {overlay_path} does not exist")
         chunks += load_overlay(overlay_path)
-    return Index(
+    index = Index(
         chunks,
         embed_fn=embed_fn or default_embed_fn(rag_cfg.embed_model),
         rerank_fn=rerank_fn or default_rerank_fn(rag_cfg.rerank_model),
     )
+    if query_embed_fn is not None or embed_fn is None:
+        # `Index` embeds the chunks in its constructor; `search` calls `index.embed_fn` per query
+        index.embed_fn = query_embed_fn or uncached_embed_fn(rag_cfg.embed_model)
+    return index
 
 
 def relevance_band(score: float, threshold: float | None) -> str | None:

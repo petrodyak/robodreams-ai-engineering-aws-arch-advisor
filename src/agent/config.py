@@ -42,7 +42,6 @@ class AgentConfig(BaseModel):
     tools_version: str
     k: int
     relevance_threshold: float | None
-    quota_max_rows: int
     critic_retries: int
     history_budget_tokens: int
     db_path: Path

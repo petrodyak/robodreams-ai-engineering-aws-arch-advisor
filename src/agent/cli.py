@@ -133,9 +133,7 @@ def run_chat(
     return 0
 
 
-def _build_session(args: argparse.Namespace, out: TextIO, mcp: Any):
-    from dotenv import load_dotenv
-
+def _build_session(args: argparse.Namespace, out: TextIO, mcp: Any, team: str):
     from src.agent.config import load_agent_config
     from src.agent.faults import parse_faults
     from src.agent.llm import ToolUseLLM
@@ -145,10 +143,8 @@ def _build_session(args: argparse.Namespace, out: TextIO, mcp: Any):
     from src.agent.tracing import Tracer, make_langfuse
     from src.rag.config import load_config
 
-    load_dotenv()  # ANTHROPIC_API_KEY (and the Langfuse keys, Task 22.9)
     cfg = load_agent_config()
     rag_cfg = load_config()
-    team = os.environ.get("TEAM", "data-platform")
     store = Store(cfg.db_path, busy_timeout_s=cfg.limits.tool_timeout_s)
     tracer = Tracer(
         cfg.traces_dir / f"{datetime.now():%Y-%m-%d}.jsonl", langfuse=make_langfuse()
@@ -195,8 +191,13 @@ def _findings(resolve: int | None, out: TextIO) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from src.agent.store import SchemaVersionError
+
     try:
         return _main(argv)
+    except SchemaVersionError as error:  # one line, and the file is left as it was
+        sys.stderr.write(f"{error}\n")
+        return 1
     except (
         KeyboardInterrupt
     ):  # Ctrl-C while the MCP server starts or during --ask: no traceback
@@ -222,8 +223,13 @@ def _main(argv: list[str] | None = None) -> int:
     out = sys.stdout
     if args.findings or args.resolve is not None:
         return _findings(args.resolve, out)
+    from dotenv import load_dotenv
+
     from src.agent.mcp_client import McpTools
 
+    # `.env` first: ANTHROPIC_API_KEY, the Langfuse keys, and TEAM when it is set there. TEAM is
+    # read once, so the MCP server and the session cannot run as different teams (patch 25.1).
+    load_dotenv()
     team = os.environ.get("TEAM", "data-platform")
     try:
         mcp = McpTools(team).__enter__()
@@ -231,11 +237,13 @@ def _main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"{error}\n")
         return 1
     try:
-        session = _build_session(args, out, mcp)
+        session = _build_session(args, out, mcp, team)
         if args.ask:
-            print_result(session.ask(args.ask), out)
+            result = session.ask(args.ask)
+            print_result(result, out)
             session.close()
-            return 0
+            # a dead API is a failure for `make agent-ask`; a limit is an answer of its own
+            return 1 if result.stop == "error" else 0
         return run_chat(session, sys.stdin, out)
     finally:
         mcp.__exit__(None, None, None)

@@ -321,6 +321,9 @@ class AgentSession:
         self.search_tool.new_request()
         meta = {
             "model": self.cfg.model,
+            "effort": self.cfg.effort,
+            "team": self.team,
+            "tools_version": self.cfg.tools_version,
             "run_id": self.run_id,
             "prompt_version": self.cfg.prompt_version,
             "faults": [f"{f.kind}:{f.tool}" if f.tool else f.kind for f in self.faults],

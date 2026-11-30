@@ -14,6 +14,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -23,9 +24,20 @@ from src.agent.loop import CallRecord, TurnResult
 log = logging.getLogger(__name__)
 
 RESULT_CHARS = 500
+# Bumped when a key is renamed or removed; a reader may rely on every key of its version being
+# there. Version 1 added `schema`, `ts`, `model`, `effort`, `team`, `run_id` and `tools_version` to
+# the lines of 25.11, which have no `schema` key (patch 25.1).
+TRACE_SCHEMA = 1
 TRACE_KEYS = (
+    "schema",
     "trace_id",
+    "ts",
     "session_id",
+    "run_id",
+    "team",
+    "model",
+    "effort",
+    "tools_version",
     "question",
     "prompt_version",
     "faults",
@@ -81,9 +93,18 @@ class RequestTrace:
         self.tracer = tracer
         self.trace_id = uuid.uuid4().hex
         self._started = time.perf_counter()
+        # `ts` is the wall clock at the start of the request, in UTC: it orders the lines of a day
+        # and is not the frozen `today` of config/agent.yaml, which only the prompt sees.
         self.line: dict[str, Any] = {
+            "schema": TRACE_SCHEMA,
             "trace_id": self.trace_id,
+            "ts": tracer.now().isoformat(),
             "session_id": session_id,
+            "run_id": meta.get("run_id"),
+            "team": meta.get("team"),
+            "model": meta.get("model"),
+            "effort": meta.get("effort"),
+            "tools_version": meta.get("tools_version"),
             "question": question,
             "prompt_version": meta.get("prompt_version"),
             "faults": list(meta.get("faults", [])),
@@ -148,9 +169,16 @@ class RequestTrace:
 
 
 class Tracer:
-    def __init__(self, path: Path, *, langfuse: Any = None):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        langfuse: Any = None,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ):
         self.path = Path(path)
         self.langfuse = langfuse
+        self.now = now
         self._warned = False
 
     @contextmanager

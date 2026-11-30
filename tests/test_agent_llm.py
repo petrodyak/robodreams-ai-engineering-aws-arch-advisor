@@ -180,3 +180,141 @@ def test_prompt_above_price_limit_fails_loudly():
     }
     with pytest.raises(ValueError, match="100K"):
         llm(message([TEXT], usage=usage)).call(SYSTEM, TOOLS, MESSAGES)
+
+
+# --- the request's time limit across the retries (patch 25.1) ----------------------------------
+
+
+class TimingOut:
+    """A client whose every call waits out its `timeout` on the fake clock, then times out."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.timeouts = []
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.timeouts.append(kwargs["timeout"])
+        self.clock.now += kwargs["timeout"]
+        raise anthropic.APITimeoutError(
+            request=httpx.Request("POST", "https://api.anthropic.com")
+        )
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 500.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_deadline_holds_across_the_retries():
+    from src.agent.llm import DeadlineExceeded
+
+    clock = FakeClock()
+    client = TimingOut(clock)
+    model = ToolUseLLM(
+        "claude-haiku-5-5",
+        "medium",
+        4000,
+        client=client,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    with pytest.raises(DeadlineExceeded):
+        model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=120, deadline_s=200)
+    # 120 s, 1 s of backoff, then only the 79 s that are left; no third attempt, no more waiting
+    assert client.timeouts == [120, 79]
+    assert clock.now - 500.0 <= 200
+
+
+def test_backoff_is_cut_to_the_time_left():
+    from src.agent.llm import DeadlineExceeded
+
+    clock = FakeClock()
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        clock.sleep(seconds)
+
+    class Busy(TimingOut):
+        def create(self, **kwargs):
+            self.timeouts.append(kwargs["timeout"])
+            clock.now += 5
+            raise anthropic.APIStatusError(
+                "overloaded",
+                response=httpx.Response(
+                    529,
+                    headers={"retry-after": "60"},
+                    request=httpx.Request("POST", "https://api.anthropic.com"),
+                ),
+                body=None,
+            )
+
+    model = ToolUseLLM(
+        "claude-haiku-5-5", "medium", 4000, client=Busy(clock), sleep=sleep, clock=clock
+    )
+    with pytest.raises(DeadlineExceeded):
+        model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=30, deadline_s=30)
+    assert slept == [25]  # the API asked for 60 s; 25 s were left
+    assert clock.now - 500.0 <= 30
+
+
+def test_without_a_deadline_the_retries_are_as_before():
+    clock = FakeClock()
+    client = TimingOut(clock)
+    model = ToolUseLLM(
+        "claude-haiku-5-5",
+        "medium",
+        4000,
+        client=client,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    with pytest.raises(anthropic.APITimeoutError):
+        model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=120)
+    assert client.timeouts == [120, 120, 120]
+
+
+def test_last_attempt_that_uses_up_the_time_is_a_deadline_not_an_error():
+    """Review of patch 25.1: two fast 529s, then a timeout that ends exactly at the deadline."""
+    from src.agent.llm import DeadlineExceeded
+
+    clock = FakeClock()
+
+    class TwoBusyThenSlow:
+        def __init__(self):
+            self.timeouts = []
+            self.messages = self
+
+        def create(self, **kwargs):
+            self.timeouts.append(kwargs["timeout"])
+            request = httpx.Request("POST", "https://api.anthropic.com")
+            if len(self.timeouts) < 3:
+                clock.now += 1
+                raise anthropic.APIStatusError(
+                    "overloaded",
+                    response=httpx.Response(529, request=request),
+                    body=None,
+                )
+            clock.now += kwargs["timeout"]
+            raise anthropic.APITimeoutError(request=request)
+
+    client = TwoBusyThenSlow()
+    model = ToolUseLLM(
+        "claude-haiku-5-5",
+        "medium",
+        4000,
+        client=client,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    with pytest.raises(DeadlineExceeded):
+        model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=120, deadline_s=100)
+    assert len(client.timeouts) == 3
+    assert clock.now - 500.0 == pytest.approx(100)

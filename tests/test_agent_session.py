@@ -97,6 +97,11 @@ def test_session_ask_writes_messages_and_trace(tmp_path: Path):
     assert line["tool_calls"][0]["name"] == "search_corpus"
     assert line["retrieved_chunk_ids"]
     assert rows[1].meta["trace_id"] == line["trace_id"]
+    assert line["model"] == CFG.model
+    assert line["effort"] == CFG.effort
+    assert line["team"] == "data-platform"
+    assert line["tools_version"] == CFG.tools_version
+    assert line["run_id"] is None  # a chat has no run id; the eval runner sets one
 
 
 def test_tools_sent_are_strict_and_cached_prefix_is_stable(tmp_path: Path):
@@ -564,3 +569,39 @@ def test_schema_fault_excuses_not_covered():
             )
         ]
     )
+
+
+def test_model_failure_after_a_tool_call_leaves_a_consistent_session(tmp_path: Path):
+    """Patch 25.1: the turn is in the history and the trace, and the chat can rate or continue it."""
+    llm = FakeLLM(
+        turn(
+            tool_uses=[
+                (
+                    "search_corpus",
+                    {
+                        "query": "back up all data",
+                        "doc_types": None,
+                        "published_from": None,
+                    },
+                )
+            ]
+        ),
+        RuntimeError("Overloaded"),
+    )
+    store = Store(":memory:")
+    s = session(llm, tmp_path, store)
+    result = s.ask("How do I back up a data lake?")
+    assert result.stop == "error"
+    assert result.partial
+    rows = store.history(s.session_id)
+    assert [r.role for r in rows] == ["user", "assistant"]
+    assert "RuntimeError: Overloaded" in rows[1].text
+    [line] = [
+        json.loads(x)
+        for x in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert line["stop"] == "error"
+    assert line["totals"]["partial"] is True
+    assert [c["name"] for c in line["tool_calls"]] == ["search_corpus"]
+    assert s.last_result is result
+    assert s.questions == ["How do I back up a data lake?"]

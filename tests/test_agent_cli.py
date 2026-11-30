@@ -143,3 +143,92 @@ def test_ctrl_c_at_confirm_ends_the_chat():
 
     with pytest.raises(KeyboardInterrupt):
         console_confirm(Interrupt(), io.StringIO())("Record?", {})
+
+
+def test_team_from_dotenv_reaches_the_server_and_the_session(monkeypatch):
+    """Patch 25.1: `.env` is loaded before TEAM is read, and TEAM is read once for both."""
+    import dotenv
+    import pytest
+
+    from src.agent import cli, mcp_client
+
+    class Stop(Exception):
+        pass
+
+    seen = {}
+
+    class Server:
+        def __init__(self, team):
+            seen["server"] = team
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            seen["closed"] = True
+
+    def build(args, out, mcp, team):
+        seen["session"] = team
+        raise Stop
+
+    monkeypatch.delenv("TEAM", raising=False)
+    monkeypatch.setattr(
+        dotenv, "load_dotenv", lambda *a, **k: monkeypatch.setenv("TEAM", "payments")
+    )
+    monkeypatch.setattr(mcp_client, "McpTools", Server)
+    monkeypatch.setattr(cli, "_build_session", build)
+    with pytest.raises(Stop):
+        cli._main(["--ask", "q"])
+    assert seen == {"server": "payments", "session": "payments", "closed": True}
+
+
+def _ask_through_main(monkeypatch, stop: str) -> int:
+    from src.agent import cli, mcp_client
+
+    class Server:
+        def __init__(self, team): ...
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc): ...
+
+    class Session:
+        def ask(self, _question):
+            return TurnResult(
+                answer="text",
+                stop=stop,
+                partial=stop != "answer",
+                state=LoopState(0.0),
+                last_text="",
+            )
+
+        def close(self): ...
+
+    monkeypatch.setattr(mcp_client, "McpTools", Server)
+    monkeypatch.setattr(cli, "_build_session", lambda *a: Session())
+    return cli._main(["--ask", "q"])
+
+
+def test_ask_exit_code_follows_the_stop(monkeypatch):
+    """Review of patch 25.1: a dead API used to be a traceback and a non-zero exit of `make agent-ask`."""
+    assert _ask_through_main(monkeypatch, "answer") == 0
+    assert (
+        _ask_through_main(monkeypatch, "max_steps") == 0
+    )  # a limit is an answer of its own
+    assert _ask_through_main(monkeypatch, "error") == 1
+
+
+def test_schema_version_error_is_one_line_not_a_traceback(monkeypatch, capsys):
+    from src.agent import cli
+    from src.agent.store import SchemaVersionError
+
+    def refuse(_argv):
+        raise SchemaVersionError("var/agent.db has schema version 2, this code needs 1")
+
+    monkeypatch.setattr(cli, "_main", refuse)
+    assert cli.main([]) == 1
+    assert (
+        capsys.readouterr().err
+        == "var/agent.db has schema version 2, this code needs 1\n"
+    )

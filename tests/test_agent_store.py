@@ -131,3 +131,72 @@ def test_fact_survives_new_session():
     store.set_fact("answer_style", "short")
     store.new_session("data-platform")
     assert store.facts() == {"answer_style": "short"}
+
+
+# --- schema version (patch 25.1) -----------------------------------------------------------------
+
+
+def _user_version(path) -> int:
+    import sqlite3
+
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_new_database_is_stamped_with_the_schema_version(tmp_path):
+    from src.agent.store import SCHEMA_VERSION
+
+    path = tmp_path / "agent.db"
+    Store(path).close()
+    assert SCHEMA_VERSION == 1
+    assert _user_version(path) == 1
+
+
+def test_database_of_before_the_stamp_is_adopted_with_its_rows(tmp_path):
+    """A var/agent.db written before patch 25.1 has version 0 and the same tables."""
+    import sqlite3
+
+    from src.agent.store import DDL
+
+    path = tmp_path / "agent.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(DDL)
+    conn.close()
+    assert _user_version(path) == 0
+    store = Store(path)
+    store.insert_or_reopen_finding(_finding())
+    store.close()
+    assert _user_version(path) == 1
+    assert len(Store(path).findings()) == 1
+
+
+def test_database_of_another_schema_version_is_refused_untouched(tmp_path):
+    import sqlite3
+
+    import pytest
+
+    from src.agent.store import SchemaVersionError
+
+    path = tmp_path / "agent.db"
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA user_version = 2")
+    conn.close()
+    with pytest.raises(SchemaVersionError, match="schema version 2") as raised:
+        Store(path)
+    assert str(path) in str(raised.value)
+    assert _user_version(path) == 2
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+    conn.close()
+
+
+def test_opening_a_stamped_database_does_not_write_to_it(tmp_path):
+    """Review of patch 25.1: `make findings` must not rewrite the file header on every open."""
+    path = tmp_path / "agent.db"
+    Store(path).close()
+    before = path.read_bytes()
+    Store(path).close()
+    assert path.read_bytes() == before
