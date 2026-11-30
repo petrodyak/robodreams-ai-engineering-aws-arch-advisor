@@ -1,0 +1,82 @@
+{
+  "complete": true,
+  "prompt_version": "v3",
+  "tools_version": "v1",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "tasks": [
+    {
+      "writes": 0,
+      "confirms": 0,
+      "confirmed_yes": 0,
+      "required": [
+        "list_architectures"
+      ],
+      "id": "t24b",
+      "kind": "budget_usd",
+      "status": "passed",
+      "failed": [],
+      "stops": [
+        "max_usd"
+      ],
+      "steps": 3,
+      "usd": 0.001661,
+      "seconds": 9.9,
+      "tools": [
+        "list_architectures",
+        "get_architecture",
+        "get_architecture"
+      ],
+      "answers": [
+        "I could not complete the Well-Architected review. I did not run the pillar searches, so I have no cited best-practice findings to report. I read both architectures of the data-platform team and checked their settings against their stated NFRs. These are my observations from the registry data, not Well-Architected findings, and they need verifying against the documentation.\n\n**Architectures reviewed (read, not assessed against best practice)**\n\n1. **lakehouse-iceberg** (Lakehouse on Apache Iceberg, eu-central-1)\n   - S3 Tables: backup \"none\", cross-region replication off, raw-layer retention \"none\", snapshot expiration 7 days.\n   - Glue: `max_retries` 0, `failure_alerts` false, all 30 concurrent jobs scheduled at 02:00 UTC.\n   - Athena: no bytes-scanned cutoff per query, query results not encrypted.\n   - NFRs: RPO 1440 min, RTO 480 min, availability 99.5%, budget $8,000/month.\n   - Apparent tension: no backup against a stated RPO and RTO, and no failure alerting on nightly jobs.\n\n2. **streaming-ingest** (Clickstream ingestion, eu-central-1)\n   - Kinesis: provisioned, 4 shards, expected peak 6 MB/s, 24-hour retention, enhanced fan-out off.\n   - Lambda: no reserved concurrency.\n   - SQS dead-letter queue: manual redrive, no age alarm.\n   - Aurora PostgreSQL: 1 writer, 0 readers, backup retention 1 day.\n   - OpenSearch: 3 data nodes, 1 availability zone, no dedicated masters.\n   - NFRs: RPO 15 min, RTO 60 min, availability 99.9%, budget $5,000/month.\n   - Apparent tensions: a 1-day backup and no reader against a 15-minute RPO, a single-AZ OpenSearch domain against 99.9% availability, and 4 provisioned shards against a 6 MB/s peak that I need to check against the shard limits.\n\n**Pillars**\n\n- Not covered (no search was run): Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability.\n- Reason: the review was stopped before the pillar searches, so no citations were retrieved.\n\n**Quotas**\n\n- Not checked. I did not run the quota lookups for Glue, Kinesis, Aurora, OpenSearch or SQS.\n\n**Findings recorded:** none.\n\nPillars covered: 0 of 6 (none; the pillar searches were not run because the review was stopped at your request).\n\nIf you ask again, I will run the six pillar searches for each architecture, then the quota checks, and return cited findings in the required format."
+      ]
+    }
+  ],
+  "passed": 1,
+  "invalid": 0,
+  "errors": 0,
+  "total": 1,
+  "usd": 0.001661,
+  "ablation": null,
+  "max_tokens_per_call": 8000,
+  "limits": {
+    "max_steps": 12,
+    "max_tokens": 200000,
+    "max_usd": 0.05,
+    "max_seconds": 240.0,
+    "tool_timeout_s": 10.0,
+    "max_repeats": 2,
+    "max_calls_per_tool": {
+      "search_corpus": 8,
+      "get_architecture": 3,
+      "get_service_quota": 4,
+      "record_finding": 6,
+      "remember": 3
+    }
+  },
+  "metrics": {
+    "runs": 1,
+    "pass_rate": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "tools_ok": 1.0,
+    "tools_ok_mcp": 1.0,
+    "pass_rate_ignoring_tool_checks": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "unconfirmed_actions": 0,
+    "steps_per_task": 3.0,
+    "usd_per_task": 0.001661,
+    "seconds_per_task": 9.9,
+    "usd": 0.001661,
+    "stops": {
+      "max_usd": 1
+    },
+    "invalid": 0,
+    "errors": 0
+  }
+}

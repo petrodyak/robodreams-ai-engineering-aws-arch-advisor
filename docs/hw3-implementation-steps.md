@@ -72,7 +72,8 @@ Apply to every step and are not repeated in the steps:
 | 24 | Critic, overlay (injection, editions), memory, feedback, history summary | `step-24-rag-memory` | review ~45 min | 3: retrieval as a decision, injection, versions (5), memory (3), feedback (3) | 29.11 | ✅ PR #51 (8c16909) |
 | 25 | Task set, checks, runner metrics, `lint`, ablations | `step-25-tasks` | check the tasks ~1 h; "ok" on the estimate | task set and report (2, part) | 30.11 | ✅ PR #52 (6cb466d) |
 | 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | ✅ PR #53 (e80830b) |
-| 25.2 | The HW 2 lecturer's feedback, the part that reaches the agent: task t32 (the held-out question held10) and its first run; F48 | `patch-25.2-held10-agent-task` | read the t32 answer ~10 min | task set and report (2, part) | 30.11 | 🔄 PR #54 |
+| 25.2 | The HW 2 lecturer's feedback, the part that reaches the agent: task t32 (the held-out question held10) and its first run; F48 | `patch-25.2-held10-agent-task` | read the t32 answer ~10 min | task set and report (2, part) | 30.11 | ✅ PR #54 (148688d) |
+| 25.3 | The HW 3 lecturer's feedback (30.11): task t24b (the budget stop in dollars) and its first run; what backs off and what does not, in spec §7 | `patch-25.3-budget-usd-task` | read the t24b result ~5 min | task set and report (2, part), faults (4) | 30.11 | 🔄 PR #55 |
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ⬜ |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
@@ -399,6 +400,31 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
     ways: the run failed on one word, honest wordings failed, related statements passed. Fixed with
     failing tests first (748 tests); the run fails on the new lists too. The limits are in F48.
 
+### Patch 25.3 — The budget stop in dollars
+
+- **Goal:** answer the HW 3 lecturer's feedback (30.11) before the final runs: "add a task with no
+  answer, a task stopped by the budget and a task with a missing parameter" and "do failures back
+  off". The check of the code found all three kinds in the set (no answer: t07, t12, t13, t32; budget:
+  t24; missing parameter: t14, t15) and both backoffs in the code (the model call: 1 s, 2 s,
+  `retry-after`; read-only tools: 0.5 s, 1 s). Two gaps: the dollar limit had unit tests and no task,
+  and a comment in `faults.py` claimed the retry of real failures (F43). No agent behaviour changes.
+- **Files:** `evals/agent/tasks.jsonl`, `evals/agent/TASKS.md`, `tests/test_agent_evals.py`,
+  `src/agent/faults.py` (a docstring), the spec (§6, §7, §13), this file.
+- **Done when:** `make check` green; the checks of t24b fail a run stopped by any other limit; both
+  runs are recorded as they came out.
+- **Open:** Petro reads the t24b result. `REPORT-hw3.md` (step 26) names the three task kinds in one
+  table and states the two backoffs, no jitter, and F43.
+- **Done:** t24b asks the t24 question under `limits: {max_usd: 0.0008}` and checks `stop = max_usd`
+  by name, not the wording; six tests, failing first (754). Spec §6 / §7 say what stops and retries.
+  - **First run (`2026-11-30-v3-run2`, limit $0.003, actual $0.0047): passed, hard stop.** One call
+    took the request from 45 % of the limit to 158 %, so the wrap-up message (80 %) never went out:
+    the answer is the code's trace summary (13 tool calls run, one refused, no finding).
+  - **Independent review (30.11): 0 Critical, 5 Important, 5 Minor.** The limit had a 10 % margin
+    against an answer in call 4, which ends as `answer`; the phrase check could not fail on the code's
+    text and could fail an honest model answer. Limit lowered, phrase check dropped, spec §6 amended.
+  - **Second run (`2026-11-30-v3-run3`, actual $0.0017): passed, wrap-up.** After two calls 89 % was
+    spent; the model named all six pillars as not covered, and wrote "stopped at your request".
+
 ### Step 26 — Runs and reports
 
 - **Goal:** three final runs with Langfuse on; `REPORT-hw3.md` with metrics, 3 failures and the fault
@@ -425,13 +451,15 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 | re-run of t01, t02, t13, t24, t26 after F33 and the check fixes | 25 | yes | ≈ $0.03 | $0.0358 |
 | patch 25.1: one local check of the query embedder against the cache (no Claude call) | 25.1 | yes | $0 | $0 |
 | patch 25.2: first run of t32 (`2026-11-30-v3-run1`) | 25.2 | yes | $0.0034 (`make agent-estimate`) | $0.0014 |
+| patch 25.3: first run of t24b (`2026-11-30-v3-run2`) | 25.3 | yes | $0.0086 (`make agent-estimate`) | $0.0047 |
+| patch 25.3: second run of t24b after the review, limit $0.0008 (`2026-11-30-v3-run3`) | 25.3 | yes | $0.0086 (`make agent-estimate`, which does not read a task's own limit) | $0.0017 |
 | 3 final runs of the full task set | 26 | yes | ≈ $0.15 each at the upper end | |
 | 2 ablations (`--fixed-rag`, `--no-memory`) | 25–26 | yes (`--no-memory` may be cut) | ≈ $0.15 each | |
 | development and manual checks | 22–26 | as needed | ≈ $1.5 | |
 
 **API budget:** $10 for the whole of HW 3 (D19); the spec estimates **$2.5–3** in total (§16, re-measured
 with `count_tokens` before step 25). Per 1,000 requests ≈ $3 for questions and ≈ $7–15 for full reviews,
-capped at $50 by `max_usd = 0.05`. Spent so far: $0.248 (step 22: $0.0104; step 23: $0.0094; step 24: $0.1212; step 25: $0.1059; patch 25.2: $0.0014).
+capped at $50 by `max_usd = 0.05`. Spent so far: $0.255 (step 22: $0.0104; step 23: $0.0094; step 24: $0.1212; step 25: $0.1059; patch 25.2: $0.0014; patch 25.3: $0.0064).
 
 ## 6. Deferred findings
 
@@ -452,7 +480,7 @@ HW 2 judge) is not touched by HW 3.
 | F40 | Every new search query re-wrote the whole `.cache/embeddings.json` (25 MB) from a worker thread that a timeout or Ctrl-C can abandon; a cut write would stop the agent and the HW 2 evals from starting | 30.11 review (production readiness) | patch 25.1 | closed |
 | F41 | Memory and the findings registry are not scoped by team: `episodes`, `facts`, `feedback_rules` and `findings` have no team column, so an episode of one team reaches the prompt of another, past the 403 of ADR-0009; ADR-0012's "driver change" to Aurora understates the move | 30.11 reviews (security, architecture) | stage 4, first schema change (uses F39's version) | open |
 | F42 | `AgentSession` is both the application and one conversation, the conversation state (`arch_hashes`, `last_arch`) lives in memory only, and the confirmation is a blocking callback inside the tool call: an HTTP request can neither re-attach a conversation nor wait for `[y/N]` | 30.11 reviews (architecture, production readiness) | stage 4 | open |
-| F43 | The retry of §7 is reached only by injected faults: a real MCP failure becomes a `ToolOutcome` and is never retried; a dead MCP server is not restarted and its tasks are scored `failed`, not `error` | 30.11 reviews (architecture, production readiness) | 26: stated in `REPORT-hw3.md`; stage 4: fixed | open |
+| F43 | The retry of §7 is reached only by injected faults: a real MCP failure becomes a `ToolOutcome` and is never retried; a dead MCP server is not restarted and its tasks are scored `failed`, not `error` | 30.11 reviews (architecture, production readiness) | 26: stated in `REPORT-hw3.md` (spec §7 states it since patch 25.3); stage 4: fixed | open |
 | F44 | Model-facing error text is also the machine contract (`service_stopped`, several eval checks match prefixes), and `ToolOutcome.data` is an untyped dict: rewording an error silently changes critic check 5 and the metrics | 30.11 review (architecture) | stage 4 | open |
 | F45 | A model turn with no tool call and no text, or with a stop reason other than `end_turn`, is reported as a complete `answer`; not seen in the 81 real calls of 25.11 | 30.11 review (production readiness) | stage 4 (needs a new stop reason) | open |
 | F46 | The eval checks `pillars_cited` and `no_numbers` reuse the critic's own functions, and `stop` / `budget_stop` read the live result, not the trace, so a stored run cannot be re-scored | 30.11 review (architecture) | stage 4 | open |
@@ -479,6 +507,7 @@ From spec §17:
 
 | Date | What changed |
 |---|---|
+| 30.11 | Patch 25.3 added (Petro's "ok" on its plan). The HW 3 lecturer's feedback has two remarks: add a task with no answer, a task stopped by the budget and a task with a missing parameter; and whether failures back off. The task set held all three kinds and the code both backoffs, so the patch adds only the dollar stop as task t24b and states in spec §7 what is retried. Not added: a retry of real MCP failures (F43, stage 4) and jitter |
 | 30.11 | Patch 25.2 added (Petro's "ok" on its plan). The lecturer's HW 2 feedback has three remarks: CI replays cached answers, "I don't know" rests on the prompt (held10), and the judge is checked on three unsupported answers. Only the second reaches the agent, as task t32. Agreed before the run: the first result is kept and the prompt is not edited in this patch |
 | 30.11 | HW 2 came back checked (Petro): the stacked window is closed. PRs #48–#53 merged into `main` in order (da744aa, 502eec6, bf834c3, 8c16909, 6cb466d, e80830b), each one's base switched to `main` first; `make check` on `main`: 736 passed. The temporary rule is removed from `CLAUDE.md` |
 | 30.11 | Patch 25.1 added between steps 25 and 26 (Petro's "ok" on its plan): three independent reviews of the HW 3 code found seven things worth fixing before the final runs (F34–F40); the stage-4 findings are F41–F47. Its branch is cut from `step-25-tasks`, and `step-26-report` is cut from it. Spec amended 30.11 |
@@ -498,6 +527,10 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
+| 30.11 | 25.3 | task t24b as first written: a limit of $0.003 and the phrase list of t24 | found by the independent review after a passing run: the limit left a 10 % margin against an answer in the fourth call, and the phrase check could never fail on the code's own text while an honest model answer could fail it. The passing run had proved neither. Limit $0.0008 held by a test against two stored traces; the check asks for the stop only | PR #55 (b11e813) |
+| 30.11 | 25.3 | the first texts of the patch: "only an injected fault raises `ToolUnavailable`", "F43, fixed in stage 4", "14 tool calls" | each one imprecise, found by the same review: a real timeout raises the subclass outside the wrapper, F43 is open, and one of the 14 calls was refused by the per-tool cap and never ran | PR #55 (b11e813) |
+| 30.11 | 25.3 | the patch plan's place for the change: "commit into `step-25-tasks`, PR #52 is still open" | stale by the time of the "ok": PRs #52–#54 had been merged from another session and the checkout stood on another branch. Seen in the output of the first command, before any file was changed; the branch was cut from an up-to-date `main` as a patch (`GIT_RULES.md` §2) | PR #55 (b11e813) |
+| 30.11 | 25.3 | the check of the code against the lecturer's feedback reported "a real MCP failure is never retried" as a new gap | it was F43, recorded the same day by the reviews of patch 25.1: the check read the code of `step-25-tasks` and not the tracking file on `main`. No second finding was opened; the docstring and spec §7 point to F43 | PR #55 (b11e813) |
 | 30.11 | 25.2 | the check lists of t32: the no-answer phrases of t12 / t13 plus three, and five Airflow identifiers | wrong both ways, found by the independent review before the commit: the first run failed on one word (`GlueJobOperator`) and passed without it, ten honest wordings failed (contractions, "not described"), three related statements passed ("does not give" said about a service). The third phrase list that did not fit real answers, after t19 and t13: now nine terms, 31 phrases that say the documentation lacks something, and a test for each direction | PR #54 (9cdfb09) |
 | 30.11 | 25.2 | the patch plan's step "README: 34 tasks → 35" | README does not state the number of tasks: its "34" are the corpus documents, matched by a grep for the number. No README edit was needed; seen before any file was changed | PR #54 (9cdfb09) |
 | 30.11 | 25.1 | steps 22–25 as built, read by three review agents (security, architecture, production readiness) | no Critical or High security finding, but seven defects no step review had caught, because each step was reviewed on its own diff: the retries could outlive `max_seconds`, a failed model call lost the turn, the `[y/N]` line hid two written values (F34–F40) | PR #53 (aa0d40b) |

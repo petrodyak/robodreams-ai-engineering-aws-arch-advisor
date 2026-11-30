@@ -111,7 +111,12 @@ def apply_faults(
     *,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, ToolEntry]:
-    """Wrap every tool: injected faults first, then the retry layer (which also covers real 503s)."""
+    """Wrap every tool: injected faults first, then the retry layer.
+
+    Inside this wrapper only an injected fault raises `ToolUnavailable`. A real MCP failure comes back
+    as a `ToolOutcome` (src/agent/mcp_client.py) and a real timeout is raised outside it, by
+    `call_with_timeout`, so neither is retried (spec §7; F43, open, planned for stage 4).
+    """
     wrapped = {}
     for name, entry in registry.items():
         mine = [f for f in faults_for(name, faults) if OWNERS.get(f.kind, name) == name]

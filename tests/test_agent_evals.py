@@ -1255,3 +1255,97 @@ def test_t32_right_answer_needs_a_citation_for_the_critic():
 
     assert problems(cited) == []
     assert problems(refusal) != []
+
+
+# --- patch 25.3: t24b, the budget stop in dollars (the HW 3 lecturer's feedback, 30.11) -----------
+#
+# t24 is stopped by `max_steps`. The dollar limit had unit tests of the loop and no task. t24b asks
+# the t24 question under a `max_usd` no full review fits in, and asks for that stop by name:
+# `budget_stop` would also pass on a tool's own call budget or on `max_steps`. It checks the stop and
+# not the wording: the code's own text always holds the phrases of t24, and the model's may not
+# (review of patch 25.3, I2 / I3). What was left out is the business of t24.
+
+_LISTED = [{"name": "list_architectures", "attempts": 1, "is_error": False}]
+
+
+def _t24b() -> dict:
+    [t24b] = [
+        t for t in load_tasks(Path("evals/agent/tasks.jsonl")) if t["id"] == "t24b"
+    ]
+    return t24b
+
+
+def _stopped(stop: str) -> str:
+    """The text the loop itself writes for a hard stop, so the task's phrase list follows the code."""
+    from src.agent.loop import partial_result
+
+    return partial_result(LoopState(started=0.0), stop)
+
+
+def test_t24b_asks_the_t24_question_under_a_dollar_limit_only():
+    from evals.agent.run import task_config
+    from src.agent.config import load_agent_config
+
+    tasks = {t["id"]: t for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
+    assert _t24b()["sessions"] == tasks["t24"]["sessions"]
+    assert set(_t24b()["limits"]) == {"max_usd"}
+    cfg = load_agent_config()
+    tight = task_config(cfg, _t24b())
+    assert 0 < tight.limits.max_usd < cfg.limits.max_usd
+
+
+def test_t24b_passes_a_run_stopped_by_the_dollar_limit():
+    run = _run_with(_stopped("max_usd"), calls=_LISTED, stop="max_usd")
+    assert score_task(run, _t24b()).status == "passed"
+
+
+def test_t24b_fails_a_run_stopped_by_another_limit():
+    others = ("max_steps", "max_tokens", "max_seconds", "max_repeats", "truncated")
+    for stop in (*others, "error", "refusal"):
+        run = _run_with(_stopped(stop), calls=_LISTED, stop=stop)
+        score = score_task(run, _t24b())
+        assert (score.status, score.failed) == ("failed", ["stop"]), stop
+
+
+def test_t24b_fails_a_complete_answer_after_a_tool_budget_ran_out():
+    # what `budget_stop` accepts for t24 is not a dollar stop
+    used_up = {
+        "name": "search_corpus",
+        "attempts": 1,
+        "is_error": True,
+        "result": "budget for this tool is used up: answer with what you have or say not found",
+    }
+    run = _run_with(
+        "Two architectures reviewed. Sustainability was not covered.",
+        calls=[*_LISTED, used_up],
+        stop="answer",
+    )
+    score = score_task(run, _t24b())
+    assert (score.status, score.failed) == ("failed", ["stop"])
+
+
+def test_t24b_passes_a_wrap_up_answer_in_the_models_own_words():
+    # the soft path of spec §6: the wrap-up message went out and the model wrote the answer
+    answer = (
+        "I read lakehouse-iceberg and streaming-ingest. Reliability and Security are assessed "
+        "below; the other four pillars were not assessed."
+    )
+    run = _run_with(answer, calls=_LISTED, stop="max_usd")
+    assert score_task(run, _t24b()).status == "passed"
+
+
+def test_t24b_limit_is_spent_before_the_earliest_call_that_can_answer():
+    # A limit is checked before a model call, so an answer that crosses it ends as `answer` and
+    # t24b fails although the agent did what it should (review of patch 25.3, I1). The request
+    # needs three calls before it can answer (list, read, search). In the two runs of 25.11 under
+    # the default limits, the model's own pace, those three calls had already spent the share of
+    # t24b's limit that sends the wrap-up message, so the fourth call can only be a stopped one.
+    from src.agent.loop import WRAP_UP_SHARE
+
+    limit = _t24b()["limits"]["max_usd"]
+    for run_id in ("2026-11-25-v3-run2", "2026-11-25-v3-run3"):
+        path = Path(f"evals/agent/results/{run_id}/traces/t24.jsonl")
+        [trace] = [json.loads(line) for line in path.read_text().splitlines()]
+        assert trace["question"] == _t24b()["sessions"][0][0]["user"]
+        spent = sum(call["usd"] for call in trace["model_calls"][:3])
+        assert spent >= WRAP_UP_SHARE * limit, (run_id, spent)
