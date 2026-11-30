@@ -121,3 +121,70 @@ def test_the_target_the_workflow_calls_is_the_live_run():
     # a recipe changed back to the replay would leave the workflow green and asking nobody
     assert _recipe("eval-live") == ["uv run python -m evals.run live"]
     assert _recipe("eval-ci") == ["uv run python -m evals.run ci"]
+
+
+# --- patch 20.9: the weekly run waits for Petro's approval (30.11) -----------------------------------
+#
+# A scheduled run pays for about 64 Claude calls with nobody watching. It goes through a job bound
+# to the `weekly-evals` environment, whose required reviewer is set in the repository settings: the
+# run waits, unpaid, until it is approved. A pull request and a manual start are not gated: the
+# first is a change somebody pushed, the second is the approval itself.
+
+
+def test_only_the_scheduled_run_goes_through_the_approval_job():
+    gate = _load("evals.yml")["jobs"]["approve"]
+    assert gate["if"] == "github.event_name == 'schedule'"
+    assert gate["environment"] == "weekly-evals"
+
+
+def test_the_approval_job_asks_no_model_and_reads_no_key():
+    gate = _load("evals.yml")["jobs"]["approve"]
+    assert "ANTHROPIC_API_KEY" not in yaml.safe_dump(gate)
+    assert all(
+        "uses" not in step for step in gate["steps"]
+    )  # no checkout: it has nothing to read
+
+
+# The whole condition, not parts of it: with `||` for one `&&`, or with one more clause, the parts
+# are all still there and the gate is gone (review of patch 20.9, I2). `${{ }}` is the form the
+# GitHub documentation names for an expression that starts with `!`.
+_EVALS_CONDITION = (
+    "${{ !cancelled()"
+    " && (needs.approve.result == 'success' || needs.approve.result == 'skipped')"
+    " && (github.event_name != 'pull_request'"
+    " || github.event.pull_request.head.repo.full_name == github.repository) }}"
+)
+
+
+def test_the_evals_run_after_an_approval_or_when_none_was_needed():
+    # a skipped needed job skips its dependants unless the condition says otherwise (GitHub docs,
+    # `jobs.<job_id>.needs`); `!cancelled()` is that override, and it keeps a cancelled run
+    # stopped. A rejected approval is a `failure`, which neither clause accepts.
+    evals = _load("evals.yml")["jobs"]["evals"]
+    assert evals["needs"] == "approve"
+    assert " ".join(evals["if"].split()) == _EVALS_CONDITION
+
+
+def test_a_pull_request_and_a_manual_start_wait_for_nobody():
+    # the approval is asked by `approve` alone, which they skip; an environment on `evals` itself
+    # would make every run wait
+    assert "environment" not in _load("evals.yml")["jobs"]["evals"]
+
+
+def test_no_other_event_starts_the_paid_run():
+    # the gate names `schedule`: a new automatic trigger would pay with no approval
+    assert set(_load("evals.yml")["on"]) == {
+        "pull_request",
+        "schedule",
+        "workflow_dispatch",
+    }
+
+
+def test_the_paid_step_is_only_in_the_evals_job():
+    jobs = _load("evals.yml")["jobs"]
+    paying = [
+        name
+        for name, job in jobs.items()
+        if any(s.get("run") == "make eval-live" for s in job["steps"])
+    ]
+    assert paying == ["evals"] and set(jobs) == {"approve", "evals"}

@@ -1,9 +1,10 @@
 # HW 2 evals, live (spec §8, ADR-0014): `make eval-live` asks Claude for every answer and every
 # judge verdict and checks them against config/eval_thresholds.yaml. Nothing is replayed from
-# evals/cache/, so a model that got worse turns the run red. One run is about 64 calls, ≈ $0.23.
+# evals/cache/, so a model that got worse turns the run red. One run is about 64 calls, ≈ $0.24.
 #
-# It runs when a pull request changes what the gate measures (the paths below), every Monday (the
-# model can change under the same id with no change in this repository), and on demand. A pull
+# It runs when a pull request changes what the gate measures (the paths below), every Monday after
+# an approval (the model can change under the same id with no change in this repository; job
+# `approve` below), and on demand. A pull
 # request that touches none of the paths runs check.yml only and pays nothing. GitHub reads the
 # filter against the whole diff of the pull request, so once one path is touched every later push
 # to that pull request pays for a run, a documentation commit included.
@@ -26,7 +27,7 @@ on:
       - 'uv.lock'
       - '.github/workflows/evals.yml'
   schedule:
-    - cron: '0 6 * * 1'  # Mondays 06:00 UTC, on main
+    - cron: '0 6 * * 1'  # Mondays 06:00 UTC, on main; waits for an approval (job `approve`)
   workflow_dispatch:
 
 permissions:
@@ -37,11 +38,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The weekly run is the only one that nobody started, by a push or by hand, so it waits here for
+  # an approval before anything is paid (Petro, 30.11). The `weekly-evals` environment names him as
+  # its required reviewer in the repository settings; without that rule GitHub lets the job through.
+  # A run that is rejected, or never approved, calls no model.
+  approve:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    environment: weekly-evals
+    steps:
+      - run: echo "weekly live evals approved"
+
   evals:
+    needs: approve
+    # After an approval, or when none was needed: on a pull request and on a manual start `approve`
+    # is skipped. A skipped job skips the jobs that need it unless their condition says otherwise;
+    # `!cancelled()` is that override. A rejected approval is a failure, which no clause accepts.
     # A pull request from a fork has no ANTHROPIC_API_KEY: the job is skipped, check.yml still runs.
+    # `${{ }}` because the expression starts with `!`. No `environment` on this job: it would make
+    # pull requests and manual starts wait too.
     if: >-
-      github.event_name != 'pull_request'
-      || github.event.pull_request.head.repo.full_name == github.repository
+      ${{ !cancelled()
+      && (needs.approve.result == 'success' || needs.approve.result == 'skipped')
+      && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     # a cold run embeds 2,869 chunks on the runner's CPU (no .cache/ yet); warm runs take minutes
     timeout-minutes: 45
@@ -57,8 +77,8 @@ jobs:
 
       # fastembed models (~150 MB) and the embedding cache: restored when the chunks and the
       # retrieval config are unchanged; a partial match still restores the models. This cache holds
-      # vectors, which code computes; no answer of a model is in it. The weekly run on main saves
-      # it under main, the one scope every pull request can restore from.
+      # vectors, which code computes; no answer of a model is in it. An approved weekly run on main
+      # saves it under main, the one scope every pull request can restore from.
       - id: rag-cache
         uses: actions/cache/restore@v6
         with:
