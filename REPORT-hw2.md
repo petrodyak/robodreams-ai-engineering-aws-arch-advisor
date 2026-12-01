@@ -284,7 +284,8 @@ says little about how well the judge catches an unsupported claim.
 > **Note of 30.11 (patch 20.8, after the lecturer's feedback).** This section describes the gate as
 > submitted on 20.11: a replay of `evals/cache/`, which asks nobody on unchanged inputs and so cannot
 > see a model that got worse. Since patch 20.8 CI runs `make eval-live`: every answer and every
-> verdict is asked anew when a pull request changes the RAG, every Monday and on demand (ADR-0014).
+> verdict is asked anew when a pull request changes the RAG, every Monday after an approval and on
+> demand (ADR-0014).
 > The first live run ([46477652233](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/46477652233), its files in `evals/results/live/2026-11-30-run1/`) made
 > 64 new calls for $0.24 and passed all six thresholds: faithfulness 0.97 and judge pass rate 0.85,
 > against 0.99 and 0.80 in the replay; the other four metrics are equal.

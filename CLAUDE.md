@@ -116,7 +116,7 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 ├── var/                         # HW 3: agent.db (SQLite state), traces/ (chat traces); not in Git
 ├── .github/workflows/
 │   ├── check.yml                # make check on every PR and on main; no model call
-│   └── evals.yml                # HW 2: live evals when a PR changes the RAG, weekly, on demand
+│   └── evals.yml                # HW 2: live evals when a PR changes the RAG, weekly after an approval, on demand
 ├── tests/
 └── docs/
     ├── GIT_RULES.md             # branches, commits, PRs, gates (make check)

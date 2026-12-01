@@ -201,7 +201,7 @@ the fastembed models (~150 MB) into `.cache/`.
   - Deterministic scorers.
   - Two Claude Sonnet 5.5 judges (correctness, faithfulness), calibrated on 17 hand-labelled answers.
   - `.github/workflows/evals.yml` runs them live (`make eval-live`, no cached answer) against
-    `config/eval_thresholds.yaml` when a pull request changes the RAG, every Monday and on demand;
+    `config/eval_thresholds.yaml` when a pull request changes the RAG, every Monday after an approval and on demand;
     `.github/workflows/check.yml` runs `make check` on every pull request and every push to `main`
     (ADR-0014).
 - **Prompts.** Versioned in `prompts/rag_v*.txt` and `prompts/judge_*.txt` with

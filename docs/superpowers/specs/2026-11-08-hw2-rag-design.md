@@ -304,6 +304,7 @@ two workflows. `.github/workflows/check.yml` runs `uv sync` and `make check` on 
 on `main`, with no model call and no key. `.github/workflows/evals.yml` runs `make eval-live` when a
 pull request changes what the gate measures (the RAG code, the RAG and judge prompts, `config/rag.yaml`,
 the thresholds, the eval code, the testset, the chunks, `uv.lock`, the workflow), every Monday on `main`
+after Petro's approval (patch 20.9: job `approve`, environment `weekly-evals`)
 and on demand: the gate of step 3 below with every answer and every verdict asked anew, no cache file
 read, a cost guard of 80 calls (64 measured), and the run's files uploaded as an artifact (the run a
 report cites is committed under `evals/results/live/`, as step 7 says). A pull
