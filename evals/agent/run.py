@@ -390,7 +390,8 @@ def _session_factory(
             confirm=confirm,
             faults=parse_faults(task["faults"]),
             rag_cfg=rag_cfg,
-            # the backoff of injected faults never waits in an eval (§7)
+            # the backoff of injected tool faults never waits in an eval (§7); the waits of a
+            # fault on the model call (429:model) are real, they are what t22d measures
             sleep=lambda _: None,
             run_id=run_id,
             # an eval's /down rows stay in its run directory, never in the repo's file (review I1)

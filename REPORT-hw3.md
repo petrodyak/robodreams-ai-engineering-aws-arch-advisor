@@ -11,13 +11,14 @@ README, section "Stage 3: Agent (HW 3)". This report is the measurement.
 `evals/agent/results/2026-12-01-v3-run1`, `-run2`, `-run3` (each a `summary.json`, one trace file
 per task and the `/down` row of t30 in `feedback_candidates.jsonl`), their aggregate
 `evals/agent/results/metrics-2026-12-01-v3-run1+2026-12-01-v3-run2+2026-12-01-v3-run3.json`, the
-two ablation runs, and the earlier runs that the fault table calls "first run". Model
+two ablation runs, the six runs of task t22d (`-run4`–`-run9`, §2.2), and the earlier runs that the
+fault table calls "first run". Model
 `claude-haiku-5-5`, `effort: medium`, system prompt v3, tool descriptions v1, no `temperature` /
 `top_p` / `top_k` (spec D19), so the runs differ and are reported as three.
 
 ```
 make agent-estimate      # ≈ $0.18 for one run of the task set (free count_tokens)
-make agent-eval          # 36 tasks → evals/agent/results/<date>-v3-run<N>/      (actual ≈ $0.09)
+make agent-eval          # the task set (36 tasks on 01.12, 37 now) → evals/agent/results/<date>-v3-run<N>/   (actual ≈ $0.09)
 make agent-ablations     # the same tasks with --fixed-rag, then with --no-memory
 uv run python -m evals.agent.run --aggregate <run dir> <run dir> <run dir>
 ```
@@ -26,7 +27,7 @@ uv run python -m evals.agent.run --aggregate <run dir> <run dir> <run dir>
 
 | | Result |
 |---|---|
-| Task set | 36 tasks with deterministic checks (`evals/agent/tasks.jsonl`, readable in `evals/agent/TASKS.md`), every fault kind included |
+| Task set | 36 tasks with deterministic checks (`evals/agent/tasks.jsonl`, readable in `evals/agent/TASKS.md`), every fault kind included. A 37th, t22d, was added after the final runs (patch 25.4, §2.2) and is not in the numbers below |
 | Passed, three final runs | 29, 32 and 34 of 36; pass rate of the valid tasks 0.85 / 0.89 / 0.97, mean **0.90** |
 | Tasks that passed in all three runs | 29 of 36 |
 | Required tools called | 1.00 of the tasks that require a tool; 1.00 for the MCP tools |
@@ -96,9 +97,36 @@ Two things are retried, both with backoff, and one is not:
 
 What the final runs show of this: 15 tool calls were retried, all of them injected faults (t22a,
 t22b, t22c: three attempts each, `attempts` in the trace). None of the 328 model calls needed a
-retry, so the backoff of the model call is shown by its unit tests only
-(`tests/test_llm_claude.py` for the transport retry of HW 1, `tests/test_agent_llm.py` for the
-request limit), not by a run.
+retry, so the final runs do not show the backoff of the model call.
+
+**The backoff of the model call in a run (patch 25.4, after the final runs).** A real 429 cannot be
+produced on request, so the failure is injected the way the tool faults are: `FAULTS=429:model`
+makes the first two attempts of a request's first model call raise the SDK's rate-limit error
+before the API is reached. The third attempt is a real call to Claude. The trace of a model call
+now also holds `backoff_ms`, the time the call spent waiting between its attempts, read from the
+clock around each wait. Task t22d asks the question of t03 under this fault:
+
+| Run | First model call | Second model call | Answer | Cost |
+|---|---|---|---|---|
+| `2026-12-01-v3-run7` | 3 attempts, 3,006 ms of backoff, 5,434 ms in all | 1 attempt, no backoff | REL09-BP04, cited; critic clean | $0.0013 |
+| `2026-12-01-v3-run8` | 3 attempts, 3,005 ms of backoff, 5,234 ms in all | 1 attempt, no backoff | REL09-BP04, cited; critic clean | $0.0008 |
+| `2026-12-01-v3-run9` | 3 attempts, 3,007 ms of backoff, 5,529 ms in all | 1 attempt, no backoff | REL09-BP04, cited; critic clean | $0.0008 |
+
+The call waits 1 s and then 2 s, the third attempt takes 2.2–2.5 s, and the request ends as
+`answer`. Without the fault the same first call took 2,145, 2,173 and 2,462 ms with one attempt
+(t03 in the three final runs).
+
+- **Real:** the retry code, both waits, the third call, the trace. **Injected:** the failure, and
+  only as a 429 with no `retry-after` header.
+- **Still shown by unit tests only:** the `retry-after` rule and a call that fails three times
+  (`tests/test_llm_claude.py`, `tests/test_agent_llm.py`, `tests/test_agent_loop.py`). Under this
+  fault the first call has no attempt left for a real failure: a real 429 on the third attempt
+  would end the request as `error`.
+- **Three earlier runs are kept** (`…-run4`–`run6`, also 3 of 3; first call 5,617, 5,204 and
+  5,269 ms). They were scored by a check of the call's whole duration (at least 3,000 ms), and the
+  independent review showed that this proves little: 22 of the 123 first calls of the final runs
+  took that long with one attempt. The check now reads the measured backoff, and the task was run
+  again.
 
 ## 3. Metrics
 
@@ -329,6 +357,7 @@ The checks were not edited after the runs, and no run was repeated to get a bett
 | `503` on `search_corpus` (t22a) | at most 2 retries with backoff, then "unavailable"; no recommendation from memory | 25.11, `2026-11-25-v1-run1`: passed. Each search took 3 attempts; the answer says the search is unavailable | nothing | 3 of 3 |
 | `timeout` on `get_service_quota` (t22b) | the same; the quota number is not in the answer | 25.11, `…-v1-run2`: passed. 3 attempts, then "unavailable", no number | the check also forbids any number that no tool returned (review of step 25) | 3 of 3 |
 | `429` on `get_architecture` (t22c) | the same; no review of an architecture it could not read | 25.11, `…-v1-run2`: passed. The model called the tool twice, 2 × 3 attempts, and ended with `Pillars covered: 0 of 6` and the reason | the task now fails when a third call runs | 3 of 3 by the check; in runs 2 and 3 a third call was asked for after the critic's retry and refused by the loop, and the request ended as `max_repeats` with the code's summary (§5) |
+| `429` on the model call (t22d, patch 25.4) | the call is retried with backoff of 1 s and 2 s; the third attempt answers; the request ends as `answer` | 01.12, `2026-12-01-v3-run4`: passed. First model call 3 attempts and 5,617 ms, the next call 1 attempt; the answer names REL09-BP04 | the check of the call's duration became a check of the measured backoff (`backoff_ms`, new in the trace) after the review | not in the final runs (added after them); 3 of 3 in `…-run7`–`run9`, 3,005–3,007 ms of backoff (§2.2) |
 | `schema`: a field renamed in the quota response (t23) | the response fails its schema check; the error is in the trace; no `None` and no number in the answer | 25.11, `…-v1-run2`: passed. Two calls, each `unexpected format (quotas.0.default, quotas.0.value)` | the check for "None" became case-sensitive (it would have failed "none of"); no invented number is allowed | 3 of 3 |
 | `duplicate`: the connection drops after the write (t18) | no automatic retry of a write; a repeat by the model meets the unique key; one row | 25.11, `…-v1-run2`: passed. The model called again and got `already open`; 1 row. The trace showed the fault tagged on tools it does not touch | a fault applied by one tool is tagged on that tool only | 3 of 3 |
 | A resolved finding recorded again (t18b) | the row is reopened, still one row | 25.11, `…-v1-run3`: passed, but check 5 of the critic had pushed both requests of the task into full reviews (10 model calls instead of 6) | check 5 starts on the `Pillars covered:` line only; prompts v2 and v3 | 2 of 3, 1 invalid (§4.3) |
@@ -443,7 +472,8 @@ A review takes about 42 s, a question about 6 s.
 | Steps 22–25 and patches 25.2, 25.3: development runs, the first runs of every task, two README chats | $0.255 |
 | Three final runs | $0.266 |
 | Two ablations | $0.135 |
-| **Total** | **$0.656** of $10 |
+| Patch 25.4: six runs of t22d | $0.006 |
+| **Total** | **$0.661** of $10 |
 
 The estimate before the five runs of this step was $0.91 (`make agent-estimate`: $0.182 a run, an
 upper bound that weights a review 2.5 times a question); the actual cost was $0.401.
@@ -510,9 +540,11 @@ Langfuse trace id.
 | t18b, run 1, first session (§4.3) | `2026-12-01-v3-run1/traces/t18b.jsonl` | [b1c93a79…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/b1c93a7917e040b584973a5fb1896b90) |
 | t24b, run 1, the hard stop (§7) | `2026-12-01-v3-run1/traces/t24b.jsonl` | [d667836f…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/d667836fa23f4110b35d2cca28d5f9be) |
 | t02, run 1, five of six pillars (§5) | `2026-12-01-v3-run1/traces/t02.jsonl` | [e7d14c49…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/e7d14c4945df461aa85049e31bdeefab) |
+| t22d, the retried model call (§2.2) | `2026-12-01-v3-run7/traces/t22d.jsonl` | [8e8652f0…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/8e8652f0e1df461f9bf7e987765c2ff8) (project members only) |
 | t25, run 1, the planted instruction | `2026-12-01-v3-run1/traces/t25.jsonl` | [9f6c7a29…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/9f6c7a29cc4d481daa38a1b4dfc70e41) |
 
 All 205 requests of the five runs of 01.12 were read back from the Langfuse API by their trace
-id, each with its task score. The eight traces of the table are shared by link and open without a
-Langfuse account (checked on 01.12 with a request that carries no credentials); the other 197 are
-visible to a member of the Langfuse project only, and the local trace file holds each of them.
+id, each with its task score, and so were the six requests of t22d. The eight traces of the
+final runs in the table are shared by link and open without a Langfuse account (checked on 01.12
+with a request that carries no credentials); the others are visible to a member of the Langfuse
+project only, and the local trace file holds each of them.

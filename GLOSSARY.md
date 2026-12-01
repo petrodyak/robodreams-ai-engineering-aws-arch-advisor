@@ -262,6 +262,8 @@ _Avoid_: truncated answer, timeout error
 **Fault**:
 A failure injected by the `FAULTS=` wrapper (timeout, 503, 429, schema, duplicate) to test that the agent
 retries only read-only Tools, reports an unavailable service honestly and sees a format change.
+One Fault targets the model call and not a Tool: `429:model` fails the first two attempts of a
+request's first model call, so that a run shows the backoff of the model call.
 _Avoid_: error, bug, chaos
 
 **Critic**:

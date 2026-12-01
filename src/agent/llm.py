@@ -14,6 +14,9 @@
   at most the time that is left, a backoff is cut to it, and once it is gone the call raises
   `DeadlineExceeded` and does not try again. Without it three attempts of 120 s could run on a request
   limited to 240 s.
+- `before_attempt` runs at the start of every attempt, before the API is reached (patch 25.4). It is
+  how `FAULTS=429:model` fails an attempt (src/agent/faults.py): what it raises is retried, counted
+  and timed by the same code as an error the API raised.
 """
 
 import time
@@ -60,6 +63,9 @@ class Turn(BaseModel):
     cost_usd: float
     latency_ms: int
     attempts: int
+    # the time spent waiting between the attempts, read from the clock around each wait
+    # (patch 25.4): 0 for a call that needed no retry, and 0 when the sleep does not wait
+    backoff_ms: int = 0
 
 
 class PriceTierExceeded(ValueError):
@@ -123,8 +129,12 @@ class ToolUseLLM:
         *,
         timeout_s: float | None = None,
         deadline_s: float | None = None,
+        before_attempt: Callable[[], None] | None = None,
     ) -> Turn:
-        """One model call. `timeout_s` bounds one attempt, `deadline_s` all of them with their waits."""
+        """One model call. `timeout_s` bounds one attempt, `deadline_s` all of them with their waits.
+
+        `before_attempt`, when given, is called inside every attempt and may raise to fail it.
+        """
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -152,13 +162,20 @@ class ToolUseLLM:
                         f"no time left for the model call ({deadline_s:.0f} s given)"
                     )
                 kwargs["timeout"] = max(1.0, min(timeout_s or TIMEOUT_S, remaining))
+            if before_attempt is not None:
+                before_attempt()
             return self._client.messages.create(**kwargs)
 
+        waited = 0.0
+
         def wait(seconds: float) -> None:
+            nonlocal waited
             remaining = left()
+            before = self._clock()
             self._sleep(
                 seconds if remaining is None else max(0.0, min(seconds, remaining))
             )
+            waited += self._clock() - before
 
         try:
             response, attempts = call_with_retry(
@@ -210,6 +227,7 @@ class ToolUseLLM:
             ),
             latency_ms=round((self._clock() - started) * 1000),
             attempts=attempts,
+            backoff_ms=round(waited * 1000),
         )
         if over_tier:
             # One agent call is a few thousand tokens; this many means a bug upstream. The call

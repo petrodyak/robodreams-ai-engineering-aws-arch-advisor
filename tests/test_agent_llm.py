@@ -318,3 +318,130 @@ def test_last_attempt_that_uses_up_the_time_is_a_deadline_not_an_error():
         model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=120, deadline_s=100)
     assert len(client.timeouts) == 3
     assert clock.now - 500.0 == pytest.approx(100)
+
+
+# --- a fault on the model call itself (patch 25.4) ----------------------------------------------
+
+
+def rate_limit():
+    from src.agent.faults import rate_limited
+
+    return (
+        rate_limited()
+    )  # the error the fault itself raises, built on the SDK's own HTTP library
+
+
+def test_before_attempt_failure_is_an_attempt_of_the_call():
+    # a failure the hook raises is retried by call_with_retry like one the API raised: two waits
+    # (1 s, 2 s), three attempts, and the API is reached once, by the attempt that passed the hook
+    waits = []
+    failures = [rate_limit(), rate_limit()]
+
+    def fail_twice():
+        if failures:
+            raise failures.pop(0)
+
+    client = FakeClient([message([TEXT])])
+    model = ToolUseLLM(
+        "claude-haiku-5-5", "medium", 4000, client=client, sleep=waits.append
+    )
+    turn = model.call(SYSTEM, TOOLS, MESSAGES, before_attempt=fail_twice)
+    assert turn.attempts == 3
+    assert waits == [1.0, 2.0]
+    assert len(client.messages.requests) == 1
+    assert turn.text == "I will search the corpus."
+
+
+def test_before_attempt_failures_stay_inside_the_deadline():
+    # the injected failures and their backoff count against the request's time like real ones
+    from src.agent.llm import DeadlineExceeded
+
+    clock = FakeClock()
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        clock.sleep(seconds)
+
+    def always_fail():
+        raise rate_limit()
+
+    client = FakeClient([message([TEXT])])
+    model = ToolUseLLM(
+        "claude-haiku-5-5", "medium", 4000, client=client, sleep=sleep, clock=clock
+    )
+    with pytest.raises(DeadlineExceeded):
+        model.call(SYSTEM, TOOLS, MESSAGES, deadline_s=2.0, before_attempt=always_fail)
+    assert waits == [
+        1.0,
+        1.0,
+    ]  # the second backoff of 2 s is cut to the second that is left
+    assert client.messages.requests == []
+
+
+def test_model_fault_costs_the_first_call_two_attempts():
+    from src.agent.faults import model_with_faults, parse_faults
+
+    waits = []
+    client = FakeClient([message([TEXT]), message([TEXT])])
+    real = ToolUseLLM(
+        "claude-haiku-5-5", "medium", 4000, client=client, sleep=waits.append
+    )
+    faulty = model_with_faults(real, parse_faults("429:model"))
+    first = faulty.call(SYSTEM, TOOLS, MESSAGES, timeout_s=30.0, deadline_s=200.0)
+    second = faulty.call(SYSTEM, TOOLS, MESSAGES, timeout_s=30.0, deadline_s=200.0)
+    assert (first.attempts, second.attempts) == (3, 1)
+    assert waits == [1.0, 2.0]
+    assert (
+        len(client.messages.requests) == 2
+    )  # the two failed attempts never reached the API
+
+
+def test_no_model_fault_keeps_the_client_as_it_is():
+    from src.agent.faults import model_with_faults, parse_faults
+
+    real = llm(message([TEXT]))
+    assert model_with_faults(real, []) is real
+    assert model_with_faults(real, parse_faults("503:search_corpus,duplicate")) is real
+    # the kind does not decide it, the target does: t22c runs with 429:get_architecture
+    assert model_with_faults(real, parse_faults("429:get_architecture")) is real
+    assert model_with_faults(real, parse_faults("429")) is real
+
+
+def _retried_twice(sleep, clock):
+    failures = [rate_limit(), rate_limit()]
+
+    def fail_twice():
+        if failures:
+            raise failures.pop(0)
+
+    model = ToolUseLLM(
+        "claude-haiku-5-5",
+        "medium",
+        4000,
+        client=FakeClient([message([TEXT])]),
+        sleep=sleep,
+        clock=clock,
+    )
+    return model.call(SYSTEM, TOOLS, MESSAGES, before_attempt=fail_twice)
+
+
+def test_backoff_ms_is_the_time_the_call_spent_waiting():
+    clock = FakeClock()
+    turn = _retried_twice(clock.sleep, clock)
+    assert turn.attempts == 3
+    assert turn.backoff_ms == 3000  # 1 s + 2 s, read from the clock around each wait
+    assert turn.latency_ms == 3000  # the fake API answers in no time
+
+
+def test_backoff_ms_is_measured_not_requested():
+    # a sleep that does not wait (the evals pass one to the tool wrapper) leaves nothing to
+    # measure: three attempts alone must not read as a backoff that happened
+    clock = FakeClock()
+    turn = _retried_twice(lambda _: None, clock)
+    assert turn.attempts == 3
+    assert turn.backoff_ms == 0
+
+
+def test_backoff_ms_is_zero_without_a_retry():
+    assert llm(message([TEXT])).call(SYSTEM, TOOLS, MESSAGES).backoff_ms == 0

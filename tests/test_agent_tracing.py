@@ -356,3 +356,25 @@ def test_tool_result_keeps_its_end(tmp_path: Path):
     result = _lines(path)[0]["tool_calls"][0]["result"]
     assert len(result) <= 500
     assert result.endswith("REL09-BP01")
+
+
+def test_backoff_of_a_model_call_is_in_the_trace_and_in_langfuse(tmp_path: Path):
+    # patch 25.4: the time a model call spent waiting between its attempts, next to `attempts`
+    from src.agent.tracing import LangfuseSink
+
+    client = FakeLangfuse()
+    sink = LangfuseSink(client, propagate=fake_propagate(client.log))
+    path = tmp_path / "chat.jsonl"
+    retried = turn("The answer [S1].").model_copy(
+        update={"attempts": 3, "backoff_ms": 3000}
+    )
+    with Tracer(path, langfuse=sink).request(7, "q", META) as t:
+        t.model_call(retried)
+        t.model_call(turn("Again."))
+        t.end(_result())
+    [line] = _lines(path)
+    assert [c["backoff_ms"] for c in line["model_calls"]] == [3000, 0]
+    generations = [
+        s for s in client.log if s[0] == "start" and s[2].get("as_type") == "generation"
+    ]
+    assert [g[2]["metadata"]["backoff_ms"] for g in generations] == [3000, 0]
