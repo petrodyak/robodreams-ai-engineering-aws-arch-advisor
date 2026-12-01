@@ -19,7 +19,7 @@ from typing import Any
 from src.agent.config import AgentConfig
 from src.agent.context import build_messages, episode_text, make_remember, memory_block
 from src.agent.critic import critic
-from src.agent.faults import Fault, apply_faults
+from src.agent.faults import Fault, apply_faults, model_with_faults
 from src.agent.findings import (
     BP_PATTERN,
     Confirm,
@@ -389,7 +389,8 @@ class AgentSession:
                 )
 
             result = run_turn(
-                self.llm,
+                # a fault on the model call is per request: its first call fails twice (patch 25.4)
+                model_with_faults(self.llm, self.faults),
                 self.system,
                 self.tools,
                 messages,

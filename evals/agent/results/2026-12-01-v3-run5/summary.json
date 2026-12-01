@@ -1,0 +1,80 @@
+{
+  "complete": true,
+  "prompt_version": "v3",
+  "tools_version": "v1",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "tasks": [
+    {
+      "writes": 0,
+      "confirms": 0,
+      "confirmed_yes": 0,
+      "required": [
+        "search_corpus"
+      ],
+      "id": "t22d",
+      "kind": "fault_model_429",
+      "status": "passed",
+      "failed": [],
+      "stops": [
+        "answer"
+      ],
+      "steps": 2,
+      "usd": 0.000843,
+      "seconds": 10.0,
+      "tools": [
+        "search_corpus"
+      ],
+      "answers": [
+        "The best practice is **REL09-BP04, \"Perform periodic recovery of the data to verify backup integrity and processes\"**, in the Reliability pillar [S1].\n\nIt asks you to:\n\n- **Recover data from backups periodically**, using defined mechanisms, to confirm recovery is possible within the workload's RTO. Restored resources should contain the original data, uncorrupted and accessible, with data loss within the RPO [S1].\n- **Restore to a new location and run integrity tests**, such as checking that all data is available, not corrupted and accessible, and that data loss falls within the RPO [S2].\n- **Define validation criteria** for each data source, such as checksums, size or data type, and compare restored data against the source at backup time [S2].\n- **Do a test restore with the production restore process**, validate the restored data, and measure restore time against the RTO [S4].\n- **Notify stakeholders** when validation fails or restoration exceeds the RTO, and **automate the test** to run on a schedule [S3].\n\nAnti-patterns include restoring a backup without querying the data, assuming a backup exists or meets RTO/RPO, and restoring without a runbook [S1].\n\nFor AWS Backup, the corpus points to restore testing to verify that backups are not corrupted and can be restored after an incident [S5]."
+      ]
+    }
+  ],
+  "passed": 1,
+  "invalid": 0,
+  "errors": 0,
+  "total": 1,
+  "usd": 0.000843,
+  "ablation": null,
+  "max_tokens_per_call": 8000,
+  "limits": {
+    "max_steps": 12,
+    "max_tokens": 200000,
+    "max_usd": 0.05,
+    "max_seconds": 240.0,
+    "tool_timeout_s": 10.0,
+    "max_repeats": 2,
+    "max_calls_per_tool": {
+      "search_corpus": 8,
+      "get_architecture": 3,
+      "get_service_quota": 4,
+      "record_finding": 6,
+      "remember": 3
+    }
+  },
+  "metrics": {
+    "runs": 1,
+    "pass_rate": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "tools_ok": 1.0,
+    "tools_ok_mcp": null,
+    "pass_rate_ignoring_tool_checks": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "unconfirmed_actions": 0,
+    "steps_per_task": 2.0,
+    "usd_per_task": 0.000843,
+    "seconds_per_task": 10.0,
+    "usd": 0.000843,
+    "stops": {
+      "answer": 1
+    },
+    "invalid": 0,
+    "errors": 0
+  }
+}

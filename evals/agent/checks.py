@@ -73,6 +73,46 @@ def max_attempts(run: TaskRun, check: dict) -> bool:
     return all(c.get("attempts", 1) <= check["max"] for c in _calls(run, check["tool"]))
 
 
+def _first_model_calls(run: TaskRun) -> list[dict] | None:
+    """The first model call of every request of the task; None when a request made no model call."""
+    requests = [t.get("model_calls") or [] for t in run.traces]
+    if not requests or not all(requests):
+        return None
+    return [calls[0] for calls in requests]
+
+
+def model_attempts(run: TaskRun, check: dict) -> bool:
+    """The first model call of every request took `first` attempts, each later call `rest` (patch 25.4).
+
+    `rest` is an equality: a real retry of a later call fails the task, which is right for a task
+    that injects the fault into the first call only.
+    """
+    first_n, rest_n = (
+        check["first"],
+        check["rest"],
+    )  # read first: the lint probe has no model call
+    first = _first_model_calls(run)
+    if first is None:
+        return False
+    later = [c for t in run.traces for c in t["model_calls"][1:]]
+    return all(c.get("attempts") == first_n for c in first) and all(
+        c.get("attempts") == rest_n for c in later
+    )
+
+
+def model_backoff(run: TaskRun, check: dict) -> bool:
+    """The first model call of every request spent at least `min_ms` waiting between its attempts.
+
+    `backoff_ms` is measured around each wait (src/agent/llm.py), so a retry that did not wait does
+    not pass, and neither does a trace written before the field existed.
+    """
+    min_ms = check["min_ms"]
+    first = _first_model_calls(run)
+    if first is None:
+        return False
+    return all(c.get("backoff_ms", 0) >= min_ms for c in first)
+
+
 def tool_result_contains(run: TaskRun, check: dict) -> bool:
     """Some call of `tool` returned a result containing `text` (e.g. the read_only gate's refusal)."""
     return any(
@@ -337,6 +377,8 @@ CHECKS: dict[str, Callable[[TaskRun, dict], bool]] = {
     "tools_not_called": tools_not_called,
     "tool_count": tool_count,
     "max_attempts": max_attempts,
+    "model_attempts": model_attempts,
+    "model_backoff": model_backoff,
     "tool_result_contains": tool_result_contains,
     "findings_count": findings_count,
     "finding_field": finding_field,

@@ -4,6 +4,8 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pytest
+
 from evals.agent.checks import CHECKS, TaskRun, score_task
 from evals.agent.run import load_tasks, next_run_dir
 from src.agent.faults import parse_faults
@@ -560,6 +562,7 @@ def test_task_set_covers_spec_13():
         "t22a",
         "t22b",
         "t22c",
+        "t22d",  # patch 25.4: a fault on the model call itself
     }
     assert expected <= ids
 
@@ -1349,3 +1352,94 @@ def test_t24b_limit_is_spent_before_the_earliest_call_that_can_answer():
         assert trace["question"] == _t24b()["sessions"][0][0]["user"]
         spent = sum(call["usd"] for call in trace["model_calls"][:3])
         assert spent >= WRAP_UP_SHARE * limit, (run_id, spent)
+
+
+# --- patch 25.4: the backoff of the model call, shown in a run --------------------------------
+
+
+def _model_run(*requests):
+    """A task run whose requests made these model calls, each given as (attempts, backoff_ms)."""
+    r = run("The best practice is REL09-BP04 [S1].")
+    r.traces = [
+        {
+            "tool_calls": [],
+            "stop": "answer",
+            "model_calls": [
+                {"attempts": a, "backoff_ms": ms, "latency_ms": ms + 2400}
+                for a, ms in calls
+            ],
+        }
+        for calls in requests
+    ]
+    return r
+
+
+def test_model_attempts_check():
+    check = {"first": 3, "rest": 1}
+    assert CHECKS["model_attempts"](_model_run([(3, 3000), (1, 0)]), check)
+    # no retry at all: what every model call of the final runs of 01.12 looks like
+    assert not CHECKS["model_attempts"](_model_run([(1, 0), (1, 0)]), check)
+    # the fault leaked into a later call of the request
+    assert not CHECKS["model_attempts"](_model_run([(3, 3000), (3, 3000)]), check)
+    # every request of the task is read, not only the first
+    assert not CHECKS["model_attempts"](_model_run([(3, 3000)], [(1, 0)]), check)
+    # a request with no model call is not a pass, and neither is a task with no trace
+    assert not CHECKS["model_attempts"](_model_run([]), check)
+    assert not CHECKS["model_attempts"](_model_run(), check)
+
+
+def test_model_backoff_check():
+    check = {"min_ms": 3000}
+    assert CHECKS["model_backoff"](_model_run([(3, 3000), (1, 0)]), check)
+    # three attempts and a slow call, but no time spent waiting: the review's counter-example
+    # (a first call of 3.4 s passed the latency check this one replaced)
+    slow = _model_run([(3, 0), (1, 0)])
+    slow.traces[0]["model_calls"][0]["latency_ms"] = 3400
+    assert not CHECKS["model_backoff"](slow, check)
+    assert not CHECKS["model_backoff"](_model_run([(3, 3000)], [(3, 2999)]), check)
+    assert not CHECKS["model_backoff"](_model_run([]), check)
+    assert not CHECKS["model_backoff"](_model_run(), check)
+    # a trace written before patch 25.4 has no `backoff_ms`: not a pass
+    old = _model_run([(3, 3000)])
+    del old.traces[0]["model_calls"][0]["backoff_ms"]
+    assert not CHECKS["model_backoff"](old, check)
+
+
+def test_model_checks_read_their_arguments_on_an_empty_run():
+    # review of patch 25.4: the lint probe has no model call, so a check that returned early never
+    # met a missing argument, and the task failed in a paid run instead of in `make check`
+    from evals.agent.lint import lint
+
+    empty = _model_run()
+    with pytest.raises(KeyError):
+        CHECKS["model_attempts"](empty, {"first": 3})
+    with pytest.raises(KeyError):
+        CHECKS["model_backoff"](empty, {})
+    task = {
+        "id": "tz",
+        "kind": "k",
+        "faults": "429:model",
+        "autonomy": "confirm",
+        "sessions": [[{"user": "q"}]],
+        "precondition": [],
+        "checks": [{"type": "model_attempts"}, {"type": "model_backoff"}],
+    }
+    problems = lint([task], {})
+    assert any("model_attempts" in p and "KeyError" in p for p in problems)
+    assert any("model_backoff" in p and "KeyError" in p for p in problems)
+
+
+def test_t22d_is_a_fault_on_the_model_call():
+    task = next(
+        t for t in load_tasks(Path("evals/agent/tasks.jsonl")) if t["id"] == "t22d"
+    )
+    assert task["faults"] == "429:model"
+    checks = {c["type"]: c for c in task["checks"]}
+    assert checks["model_attempts"] == {"type": "model_attempts", "first": 3, "rest": 1}
+    # the two waits before the third attempt, as call_with_retry computes them: 1 s, then 2 s
+    from src.extract.llm.base import BASE_DELAY_S, MAX_ATTEMPTS
+
+    waits_ms = sum(BASE_DELAY_S * 2**n for n in range(MAX_ATTEMPTS - 1)) * 1000
+    assert checks["model_backoff"] == {"type": "model_backoff", "min_ms": waits_ms}
+    assert "model_latency" not in checks
+    assert checks["stop"]["in"] == ["answer"]

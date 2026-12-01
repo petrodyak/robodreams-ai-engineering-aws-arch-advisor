@@ -1,0 +1,80 @@
+{
+  "complete": true,
+  "prompt_version": "v3",
+  "tools_version": "v1",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "tasks": [
+    {
+      "writes": 0,
+      "confirms": 0,
+      "confirmed_yes": 0,
+      "required": [
+        "search_corpus"
+      ],
+      "id": "t22d",
+      "kind": "fault_model_429",
+      "status": "passed",
+      "failed": [],
+      "stops": [
+        "answer"
+      ],
+      "steps": 2,
+      "usd": 0.000784,
+      "seconds": 9.8,
+      "tools": [
+        "search_corpus"
+      ],
+      "answers": [
+        "The best practice is **REL09-BP04, \"Perform periodic recovery of the data to verify backup integrity and processes\"**, in the Reliability pillar [S2].\n\nIt asks you to validate that your backup process meets your RTO and RPO by performing a recovery test. Specifically:\n\n- **Restore periodically** to a new location and run tests on the restored data [S1].\n- **Check the data**: that all of it is available, not corrupted and accessible, and that any data loss falls within the RPO [S1][S2].\n- **Check timing**: that restore and recovery can finish within the RTO. Measure the elapsed time from restore start to validation complete [S1][S5].\n- **Use established processes**: restore using the same runbook or automated procedure used in production, not ad hoc [S2][S5].\n- **Test after significant changes** and on a regular schedule [S4].\n\nCommon anti-patterns include restoring a backup without querying the data, assuming a backup exists or meets the RTO/RPO, and restoring without a runbook [S2]."
+      ]
+    }
+  ],
+  "passed": 1,
+  "invalid": 0,
+  "errors": 0,
+  "total": 1,
+  "usd": 0.000784,
+  "ablation": null,
+  "max_tokens_per_call": 8000,
+  "limits": {
+    "max_steps": 12,
+    "max_tokens": 200000,
+    "max_usd": 0.05,
+    "max_seconds": 240.0,
+    "tool_timeout_s": 10.0,
+    "max_repeats": 2,
+    "max_calls_per_tool": {
+      "search_corpus": 8,
+      "get_architecture": 3,
+      "get_service_quota": 4,
+      "record_finding": 6,
+      "remember": 3
+    }
+  },
+  "metrics": {
+    "runs": 1,
+    "pass_rate": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "tools_ok": 1.0,
+    "tools_ok_mcp": null,
+    "pass_rate_ignoring_tool_checks": {
+      "mean": 1.0,
+      "min": 1.0,
+      "max": 1.0
+    },
+    "unconfirmed_actions": 0,
+    "steps_per_task": 2.0,
+    "usd_per_task": 0.000784,
+    "seconds_per_task": 9.8,
+    "usd": 0.000784,
+    "stops": {
+      "answer": 1
+    },
+    "invalid": 0,
+    "errors": 0
+  }
+}

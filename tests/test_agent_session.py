@@ -605,3 +605,47 @@ def test_model_failure_after_a_tool_call_leaves_a_consistent_session(tmp_path: P
     assert [c["name"] for c in line["tool_calls"]] == ["search_corpus"]
     assert s.last_result is result
     assert s.questions == ["How do I back up a data lake?"]
+
+
+# --- a fault on the model call itself (patch 25.4) ----------------------------------------------
+
+
+def test_model_fault_hits_the_first_call_of_every_request(tmp_path: Path):
+    # FAULTS=429:model: two attempts of the first model call fail before the API is reached, the
+    # third is real, and the trace says so; a later call of the same request is not touched
+    from src.agent.faults import parse_faults
+    from src.agent.llm import ToolUseLLM
+    from tests.test_agent_llm import TEXT, TOOL_USE, FakeClient, message
+
+    waits: list[float] = []
+    search = message([TOOL_USE], stop_reason="tool_use")
+    client = FakeClient([search, message([TEXT]), search, message([TEXT])])
+    s = AgentSession(
+        CFG,
+        llm=ToolUseLLM(
+            CFG.model,
+            CFG.effort,
+            CFG.max_tokens_per_call,
+            client=client,
+            sleep=waits.append,
+        ),
+        index=Index(CHUNKS, embed_fn=fake_embed, rerank_fn=fake_rerank),
+        store=Store(":memory:"),
+        tracer=Tracer(tmp_path / "trace.jsonl"),
+        team="data-platform",
+        confirm=lambda *_: False,
+        faults=parse_faults("429:model"),
+        sleep=lambda _: None,
+    )
+    s.ask("Hello!")
+    s.ask("And again?")
+    lines = [
+        json.loads(line)
+        for line in (tmp_path / "trace.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(lines) == 2
+    for line in lines:
+        # two model calls per request: the one that asks for a search, then the answer
+        assert [call["attempts"] for call in line["model_calls"]] == [3, 1]
+        assert line["faults"] == ["429:model"]
+    assert waits == [1.0, 2.0, 1.0, 2.0]

@@ -303,7 +303,7 @@ make mcp-inspect                     # the MCP server alone: its three tools ($0
 make mcp-inspect TOOL=get_architecture ARGS='{"architecture_id": "payments-core"}'   # the 403
 make findings                        # the findings registry
 make agent-estimate                  # cost of the task set, free count_tokens
-make agent-eval                      # the 36 tasks → evals/agent/results/<date>-<prompt>-run<N>/
+make agent-eval                      # the 37 tasks → evals/agent/results/<date>-<prompt>-run<N>/
 make agent-ablations                 # the same tasks with a fixed search, then without memory
 make langfuse-check                  # one test trace, no model call ($0)
 make check                           # ruff + pytest + the lint of prompts and tasks
@@ -316,7 +316,8 @@ downloads the search models (~150 MB) into `.cache/`.
 
 In the chat: `/up`, `/down <comment>`, `/reject <best practice id> <reason>`, `/forget <key>`, `/new`
 (a new session), `/quit`. `TEAM=payments make agent` runs the agent as another team (default
-`data-platform`). `make agent FAULTS=503:search_corpus` switches a fault on, and
+`data-platform`). `make agent FAULTS=503:search_corpus` switches a fault on a tool,
+`FAULTS=429:model` on the model call, and
 `make agent OVERLAY=adversarial` adds the planted document to the corpus (it is always in the evals).
 
 ### The tools
@@ -347,7 +348,8 @@ per tool call, a cap per tool and on repeated calls. The stop reason is in every
 the agent is told to answer with what it has; past it, the code builds the partial result from the
 trace. **Faults** (`FAULTS=timeout,503,429,schema,duplicate`): a read-only tool is retried twice with
 backoff and then reported as unavailable, a response in a changed format is refused by a schema
-check, and a repeated `record_finding` meets a unique key. **Side effects:** the `[y/N]` question is
+check, and a repeated `record_finding` meets a unique key. `FAULTS=429:model` fails the first two
+attempts of the first model call of each request, so its backoff (1 s, 2 s) can be seen in a run. **Side effects:** the `[y/N]` question is
 asked by the code, not by the model (ADR-0010).
 
 ### Why MCP for the registry and the quotas
@@ -464,6 +466,9 @@ Without the keys the agent works and logs one warning (ADR-0013: the local trace
 | per task | 3.0 model calls, $0.0025, 12 s |
 | one fixed search in place of the search tool | 18 of 36 |
 | cost | ≈ $0.8 per 1,000 questions, ≈ $11 per 1,000 full reviews |
+
+Task t22d (a rate-limit fault on the model call, patch 25.4) was added after these runs and has
+runs of its own: 3 of 3, with three attempts and 3.0 s of measured backoff in each trace.
 
 The three failures, the fault table, the ablations and the limits: [`REPORT-hw3.md`](REPORT-hw3.md).
 How the agent was built with a coding agent: [`REFLECTION.md`](REFLECTION.md).

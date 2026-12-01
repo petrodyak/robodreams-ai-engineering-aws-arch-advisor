@@ -137,3 +137,43 @@ def test_owner_faults_tag_only_their_tool():
     assert execute("search_corpus", {}, wrapped, timeout=1.0).faults == []
     assert execute("record_finding", {}, wrapped, timeout=1.0).faults == ["duplicate"]
     assert execute("get_service_quota", {}, wrapped, timeout=1.0).faults == ["schema"]
+
+
+# --- a fault on the model call itself (patch 25.4) ----------------------------------------------
+
+
+def test_a_429_may_target_the_model_call():
+    assert parse_faults("429:model") == [Fault(kind="429", tool="model")]
+
+
+@pytest.mark.parametrize("kind", ["timeout", "503", "schema", "duplicate"])
+def test_only_a_429_targets_the_model_call(kind):
+    with pytest.raises(ValueError, match="model"):
+        parse_faults(f"{kind}:model")
+
+
+def test_model_fault_leaves_every_tool_alone():
+    search, record = Spy(), Spy()
+    registry = {
+        "search_corpus": ToolEntry(fn=search, args_model=NoArgs, read_only=True),
+        "record_finding": ToolEntry(fn=record, args_model=NoArgs, read_only=False),
+    }
+    wrapped = apply_faults(registry, parse_faults("429:model"), sleep=lambda _: None)
+    for name in registry:
+        outcome = execute(name, {}, wrapped, timeout=1.0)
+        assert not outcome.is_error
+        assert outcome.faults == []
+    assert (search.calls, record.calls) == (1, 1)
+
+
+def test_injected_model_error_is_one_the_retry_layer_retries():
+    import anthropic
+
+    from src.agent.faults import rate_limited
+    from src.extract.llm.claude import is_transient, retry_after
+
+    error = rate_limited()
+    assert isinstance(error, anthropic.RateLimitError)
+    assert error.status_code == 429
+    assert is_transient(error)
+    assert retry_after(error) is None  # no header: the exponential backoff applies

@@ -69,6 +69,9 @@ def _model_call(t: Turn) -> dict:
         "usd": t.cost_usd,
         "latency_ms": t.latency_ms,
         "attempts": t.attempts,
+        # added by patch 25.4 without a schema bump (no key renamed or removed): a line written
+        # before it has no `backoff_ms`, so a reader takes a missing value as unknown, not as 0
+        "backoff_ms": t.backoff_ms,
         "tool_uses": [u.name for u in t.tool_uses],
         "text": t.text[:RESULT_CHARS],
     }
@@ -289,6 +292,7 @@ class LangfuseSink:
                 "stop_reason": entry["stop_reason"],
                 "latency_ms": entry["latency_ms"],
                 "attempts": entry["attempts"],
+                "backoff_ms": entry["backoff_ms"],
                 "tool_uses": entry["tool_uses"],
             },
         ).end()
