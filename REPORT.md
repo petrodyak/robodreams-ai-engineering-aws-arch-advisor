@@ -1,3 +1,11 @@
+> **Reports of the course project** (one system, built over the homeworks):
+>
+> | Homework | Report |
+> |---|---|
+> | HW 1, structured extraction | this file |
+> | HW 2, RAG with sources and evals in CI | [`REPORT-hw2.md`](REPORT-hw2.md) |
+> | HW 3, agent system | [`REPORT-hw3.md`](REPORT-hw3.md), with the reflection on the AI-first workflow in [`REFLECTION.md`](REFLECTION.md) |
+
 # HW 1 — Structured extraction: Claude Haiku 4.5 vs qwen2.5:7b
 
 **Snapshot of 2026-10-27** (third edition; the first, of 24.10, preceded the lecturer's

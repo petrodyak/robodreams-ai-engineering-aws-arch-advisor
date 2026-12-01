@@ -1,10 +1,11 @@
 # Coding agent memory — copy of the standing rules
 
 Copied on **25.11** (step 21) from Claude Code's auto-memory for this project, which lives outside the
-repository (`~/.claude/projects/<project>/memory/`). The HW 3 brief wants the instructions the coding
-agent worked with in the repository; most of them are in [`CLAUDE.md`](../CLAUDE.md) and
-[`GIT_RULES.md`](GIT_RULES.md), and these are the rest. Step 26 refreshes the copy, and `REFLECTION.md`
-names this file.
+repository (`~/.claude/projects/<project>/memory/`), and refreshed on **01.12** (step 26: rule 7 is
+new, rules 1–6 are unchanged there). The HW 3 brief wants the instructions the coding agent worked
+with in the repository; most of them are in [`CLAUDE.md`](../CLAUDE.md) and
+[`GIT_RULES.md`](GIT_RULES.md), and these are the rest. [`REFLECTION.md`](../REFLECTION.md) names this
+file.
 
 Each rule is one memory file there. The text is carried over lightly edited: file pointers and dates
 brought up to date (rules 3, 6), notes that were only about the memory itself left out (rules 4, 5), and
@@ -84,3 +85,18 @@ README and one row in `CLAUDE.md` "Read before you work on…".
   D7 ("written after HW 2, not inside it").
 - **How to apply:** in any session after 20.11, if it is not done yet, remind Petro and show the section
   outline first; write nothing until his "ok". The memory is deleted once the file is merged.
+
+## 7. Parallel sessions share the checkout (project, 30.11)
+
+Petro sometimes runs two Claude sessions at once in the same working directory of this repository, with
+no separate worktrees. Seen twice on 30.11: a commit on `patch-25.1-review-hardening` that the session
+had not made, and a second session that created `patch-25.3-budget-usd-task` 25 seconds before the first
+ran `git switch`, which moved the shared HEAD under it. Nothing was lost (no commits yet, disjoint
+files), but the other session worked on the wrong branch until HEAD was put back.
+
+- **Why:** a `git switch` in a shared checkout moves HEAD for every session in it, and the uncommitted
+  changes of the other session ride along silently; `git status -sb | head -2` hid them.
+- **How to apply** (the agent's own reading, not a rule Petro stated): right before any `git switch`,
+  `git pull`, stash or commit, run a full `git status --short` and `git reflog -5`. A branch or a
+  modified file the session did not create means another session is live: do not switch, tell Petro, and
+  offer a separate worktree or to wait. Stage files by path, never `git add -A`.

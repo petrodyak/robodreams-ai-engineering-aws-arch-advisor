@@ -1,7 +1,8 @@
 # AWS Quotas & Architecture Advisor
 
 Course project for the AI Engineering course (RobotDreams).
-Reports: HW 1 (extraction) [`REPORT.md`](REPORT.md) · HW 2 (RAG) [`REPORT-hw2.md`](REPORT-hw2.md).
+Reports: HW 1 (extraction) [`REPORT.md`](REPORT.md) · HW 2 (RAG) [`REPORT-hw2.md`](REPORT-hw2.md) ·
+HW 3 (agent) [`REPORT-hw3.md`](REPORT-hw3.md) and [`REFLECTION.md`](REFLECTION.md).
 
 **Problem.** AWS best practices and service limits are spread across thousands of
 documentation pages. An architect reviewing a design has to read them by hand.
@@ -16,7 +17,7 @@ Well-Architected lenses for retrieval.
 |---|---|---|
 | 1. Extraction | Extracts endpoint and quota tables from per-service PDFs; compares a paid model vs a local model against a gold set | HW 1 done — [`REPORT.md`](REPORT.md) |
 | 2. RAG | Answers architecture questions with a citation to a document and section for every claim, or "I don't know" | HW 2 done — [`REPORT-hw2.md`](REPORT-hw2.md) |
-| 3. Agent | Reviews a described architecture against best practices and limits | — |
+| 3. Agent | Reviews a described architecture against best practices and limits: a loop with limits, six narrow tools (three behind its own MCP server), memory and feedback | HW 3 — [`REPORT-hw3.md`](REPORT-hw3.md) |
 | 4. Service | API with auth, logging, monitoring and per-request cost | — |
 
 ## Data layout
@@ -81,7 +82,9 @@ from `uv.lock`; `make data` runs steps 2–3 and `make text` runs step 4.
 Copy `.env.example` to `.env` (git-ignored) and fill it in. Stage 1 needs `ANTHROPIC_API_KEY`
 (paid model) and a local Ollama (`OLLAMA_HOST`). `OPENROUTER_API_KEY` is optional: it serves
 the course exercises only and no stage-1 step reads it (see `docs/adr/0004`). Stage 2 needs only
-`ANTHROPIC_API_KEY`; in CI the same name is a GitHub repository secret. No key is in the code.
+`ANTHROPIC_API_KEY`; in CI the same name is a GitHub repository secret. Stage 3 needs
+`ANTHROPIC_API_KEY` and, for tracing, the three `LANGFUSE_*` values (without them the agent works and
+writes the local trace only). No key is in the code.
 
 ## Stage 1: run the extraction
 
@@ -271,11 +274,119 @@ stable URL. That is why `make rag` starts from the committed chunks, and why `ma
 a separate command. A rebuild on the new edition would need new hashes, new relevant-chunk labels and
 a new paid answer and judge run.
 
-## Stage 3: Agent (HW 3) — draft
+## Stage 3: Agent (HW 3)
 
-*Draft written in step 24; step 26 completes this section (tools, how to run the agent and the MCP
-server, why MCP, memory).* The design is in
-[`docs/superpowers/specs/2026-11-24-hw3-agent-design.md`](docs/superpowers/specs/2026-11-24-hw3-agent-design.md).
+**Problem.** A review of an AWS architecture against the Well-Architected Framework is a multi-step
+job: read the architecture, look up the best practices of six pillars, check a number against a
+service quota, and write down what was found. The agent does these steps itself and decides when to
+search, when to call a tool and when to answer. It cites a source for every statement, stops at its
+limits with a partial result, and writes nothing without a person's yes.
+
+```
+question → agent loop (claude-haiku-5-5, limits)
+             ├─ search_corpus          the HW 2 corpus, hybrid search + rerank      (function calling)
+             ├─ record_finding         one row in the findings registry, after [y/N] (function calling)
+             ├─ remember               a fact about the user                         (function calling)
+             └─ MCP client ── stdio ──▶ MCP server (its own process, env: TEAM and PATH only)
+                                          ├─ list_architectures   the caller's team only
+                                          ├─ get_architecture     architectures/<team>/<id>.json
+                                          └─ get_service_quota    the HW 1 quota tables (data/gold/)
+           → critic (five checks, one retry) → answer with sources
+           → SQLite var/agent.db (history, memory, findings) · local trace · Langfuse
+```
+
+```bash
+make install                         # .venv from uv.lock
+make agent                           # the chat; starts the MCP server itself, over stdio
+make agent-ask Q="What does REL09-BP01 ask for?"   # one question; every [y/N] is answered no
+make mcp-inspect                     # the MCP server alone: its three tools ($0, no model)
+make mcp-inspect TOOL=get_architecture ARGS='{"architecture_id": "payments-core"}'   # the 403
+make findings                        # the findings registry
+make agent-estimate                  # cost of the task set, free count_tokens
+make agent-eval                      # the 36 tasks → evals/agent/results/<date>-<prompt>-run<N>/
+make agent-ablations                 # the same tasks with a fixed search, then without memory
+make langfuse-check                  # one test trace, no model call ($0)
+make check                           # ruff + pytest + the lint of prompts and tasks
+```
+
+`make agent` is the one command: the agent starts the MCP server as a subprocess and closes it on
+exit. The server never runs on a port. A model call costs money: a question that needs a search is
+about $0.001, a full review about $0.011 ([`REPORT-hw3.md`](REPORT-hw3.md), §9). The first run
+downloads the search models (~150 MB) into `.cache/`.
+
+In the chat: `/up`, `/down <comment>`, `/reject <best practice id> <reason>`, `/forget <key>`, `/new`
+(a new session), `/quit`. `TEAM=payments make agent` runs the agent as another team (default
+`data-platform`). `make agent FAULTS=503:search_corpus` switches a fault on, and
+`make agent OVERLAY=adversarial` adds the planted document to the corpus (it is always in the evals).
+
+### The tools
+
+Six narrow tools; there is no "review" tool, the review is the agent's own work. The descriptions
+(when to call, when not, the argument format, what comes back) are in
+[`prompts/agent_tools_v1.json`](prompts/agent_tools_v1.json), apart from the code and versioned in
+[`prompts/CHANGELOG.md`](prompts/CHANGELOG.md) like the system prompt
+([`prompts/agent_system_v3.txt`](prompts/agent_system_v3.txt)). The argument schemas are Pydantic
+models; Claude gets them with `strict: true`, and the code validates the arguments again.
+
+| Tool | Where | What it does | Side effect |
+|---|---|---|---|
+| `search_corpus` | agent | up to 5 chunks of the HW 2 corpus for a query, each with a label `[Sn]`, a relevance band and an edition note | none |
+| `list_architectures` | MCP | ids and names of the caller's team's architectures | none |
+| `get_architecture` | MCP | one architecture JSON; another team's is `access denied (403)` | none |
+| `get_service_quota` | MCP | default quotas of a service from the HW 1 gold data | none |
+| `record_finding` | agent | one finding (architecture, best practice, severity, summary, source) in the registry | **a row is written**, only after a `[y/N]` yes |
+| `remember` | agent | a fact about the user (`region`, `focus_pillars`, `answer_style`) | a memory row, only for a value the user typed in this turn |
+
+A finding can be recorded only under a Well-Architected best-practice id that occurs in the corpus
+(`REL09-BP01`, about 470 ids). A gap that only a guide without such ids supports (the Data Analytics
+Lens, Prescriptive Guidance, the Athena, Glue and S3 guides) is reported in the answer and cannot be
+recorded.
+
+**Control** (`config/agent.yaml`): 12 model calls, 200,000 tokens, $0.05 and 240 s per request, 10 s
+per tool call, a cap per tool and on repeated calls. The stop reason is in every trace. Near a limit
+the agent is told to answer with what it has; past it, the code builds the partial result from the
+trace. **Faults** (`FAULTS=timeout,503,429,schema,duplicate`): a read-only tool is retried twice with
+backoff and then reported as unavailable, a response in a changed format is refused by a schema
+check, and a repeated `record_finding` meets a unique key. **Side effects:** the `[y/N]` question is
+asked by the code, not by the model (ADR-0010).
+
+### Why MCP for the registry and the quotas
+
+The architecture registry belongs to teams, and who may read which architecture is a rule. Behind
+an MCP server that rule is enforced in one place instead of in every client (ADR-0009):
+
+- **Who else uses it.** The same server plugs into Claude Code or Claude Desktop while an architect
+  designs, and into the stage-4 API. None of them has to repeat the access check.
+- **What it gives.** The server runs in its own process and gets only `TEAM` and `PATH`: no Anthropic
+  or Langfuse key reaches it. `TEAM` comes from the launcher, never from a tool argument, so the model
+  cannot ask for another team. The server is read-only: no SQL, no shell, no generic file read, no
+  write tool; the path is built by code and checked to lie inside `architectures/<TEAM>/`; the service
+  is in an allow-list. It is versioned and tested on its own (`tests/test_mcp_*.py`).
+- **The denial.** Another team's architecture is `access denied (403)`: the agent learns that the id
+  exists, never its content, and explains this instead of looking for another way (tasks t20, t21).
+- **What stays function calling.** `search_corpus`: the corpus is public, only this agent searches
+  it, and the citation check works on chunk objects inside the process.
+
+### Memory
+
+Everything is in SQLite, `var/agent.db` (not in Git; ADR-0012).
+
+| What | Written when | How it ages |
+|---|---|---|
+| Messages of a session (question and final answer) | after every turn | sessions older than 30 days are deleted at start-up |
+| Facts about the user (`region`, `focus_pillars`, `answer_style`) | the model calls `remember` with a value the user typed in this turn | a new value replaces the old one; `/forget <key>` deletes one |
+| Rules from feedback | `/down <comment>` | at most 5, no duplicates, the oldest goes first |
+| Rejected findings | `/reject <id> <reason>` | void when the architecture JSON changes (its hash differs) |
+| Session summaries | `/new`, `/quit` | at most 20 |
+| Findings | `record_finding` after a yes | never deleted; a repeat of a resolved finding reopens its row |
+
+- **Short-term:** the history of the session goes into each request as whole question–answer pairs,
+  from the newest back, while it fits 6,000 tokens. Older pairs are replaced by a summary built by
+  code from the turn metadata, with no model call.
+- **Long-term:** the facts, the feedback rules and the last three session summaries go in front of
+  the first message, marked as data about the user and not instructions.
+- **Poisoning:** `remember` takes three keys only and refuses a value the user did not type in this
+  turn, so a sentence in a retrieved document cannot plant a fact (tasks t25, t28).
 
 ### How feedback changes the next answer
 
@@ -334,6 +445,28 @@ data about the user. `/down` also records a score of 0 for the rated answer (Lan
 question, the answer and the comment to `evals/agent/feedback_candidates.jsonl`, from which new eval
 tasks can be written. The eval task t30 checks the effect: the answer after `/down` is at most 60 % as
 long as the rated one.
+
+### Tracing
+
+Every request writes one JSON line to the local trace (`var/traces/`, or the run directory in the
+evals): the model calls with tokens and cost, the tool calls with arguments, attempts and faults, the
+critic's verdicts and the stop reason. The same trace goes to Langfuse when `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` are in `.env`; `make langfuse-check` verifies them.
+Without the keys the agent works and logs one warning (ADR-0013: the local trace is the record).
+
+**Result** (prompt v3, three runs of the 36 tasks on 01.12):
+
+| Measure | Value |
+|---|---|
+| tasks passed | 29, 32 and 34 of 36; pass rate of the valid tasks 0.90 (0.85–0.97) |
+| required tools called, MCP tools included | 1.00 |
+| actions without permission | 0 |
+| per task | 3.0 model calls, $0.0025, 12 s |
+| one fixed search in place of the search tool | 18 of 36 |
+| cost | ≈ $0.8 per 1,000 questions, ≈ $11 per 1,000 full reviews |
+
+The three failures, the fault table, the ablations and the limits: [`REPORT-hw3.md`](REPORT-hw3.md).
+How the agent was built with a coding agent: [`REFLECTION.md`](REFLECTION.md).
 
 ## Known limits (stage 1)
 
