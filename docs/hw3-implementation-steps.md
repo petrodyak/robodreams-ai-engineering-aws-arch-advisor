@@ -58,8 +58,8 @@ Apply to every step and are not repeated in the steps:
 | `.env` with `ANTHROPIC_API_KEY` (same key as HW 1 and HW 2) | Petro | 22 | ✅ (HW 1) |
 | Langfuse account, project and keys (`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`) in `.env`, ~10 min; verified with `make langfuse-check` in Task 22.9 | Petro | 22 | ✅ 25.11 (keys in `.env`; `make langfuse-check` accepted them, EU region) |
 | Read the checkpoint feedback of lesson 14 (26.11) against the spec | Petro | 23 | ⬜ |
-| Check the architectures in the registry are realistic, ~30 min | Petro | 23 | ⬜ |
-| Check the task set, ~1 h; "ok" on the estimate of the final runs | Petro | 25 | ⬜ |
+| Check the architectures in the registry are realistic, ~30 min | Petro | 23 | ✅ 01.12 (read by a second model, ChatGPT, on Petro's request; its remarks checked against the AWS documentation and read by Petro: F57) |
+| Check the task set, ~1 h; "ok" on the estimate of the final runs | Petro | 25 | "ok" on the estimate: ✅ 01.12 ($0.91 for the five runs; $0.85 on 25.11 for 34 tasks). The check of the task set: ⬜ |
 | Write the conclusions of `REFLECTION.md`, ~1 h | Petro | 26 | ⬜ |
 
 ## 3. Steps overview
@@ -67,7 +67,7 @@ Apply to every step and are not repeated in the steps:
 | # | Step | Branch | Who / Petro's time | Points (HW criterion) | By | Status |
 |---|---|---|---|---|---|---|
 | 20.8 | An HW 2 patch, tracked here because the HW 2 file is frozen. The HW 2 lecturer's feedback (30.11), the remark on CI: the gate asks the model (`make eval-live`) when a pull request changes the RAG, every Monday and on demand; `check.yml` runs `make check` on every pull request; ADR-0014, F49 | `patch-20.8-live-evals-in-ci` | read ADR-0014 ~10 min | HW 2: evals in CI (3) | 30.11 | ✅ PR #56 (d350620) |
-| 20.9 | An HW 2 patch. The weekly live run waits for Petro's approval before it pays: job `approve` of `evals.yml`, bound to the `weekly-evals` environment with a required reviewer (ADR-0014, amended) | `patch-20.9-weekly-evals-approval` | create the environment rule ~5 min; approve on Mondays | HW 2: evals in CI (3) | 30.11 | 🔄 PR #57 |
+| 20.9 | An HW 2 patch. The weekly live run waits for Petro's approval before it pays: job `approve` of `evals.yml`, bound to the `weekly-evals` environment with a required reviewer (ADR-0014, amended) | `patch-20.9-weekly-evals-approval` | create the environment rule ~5 min; approve on Mondays | HW 2: evals in CI (3) | 30.11 | ✅ PR #57 (8c5ccca) |
 | 21 | Housekeeping: brief, this file, spec + plan in Git, ADR-0009–0013, CLAUDE.md, GLOSSARY, `.env.example`, `.gitignore`, `docs/coding-agent-memory.md` | `step-21-hw3-setup` | review ~20 min; Langfuse keys ~10 min | 4: instructions in the repo (part of 3 + 3) | 25.11 | ✅ PR #48 (da744aa) |
 | 22 | Agent core: loop, limits, local trace, `search_corpus`, `record_finding` with guard and idempotency, SQLite store, faults wrapper, minimal eval runner, first fault run, Langfuse sink | `step-22-agent-core` | review ~1 h | 1: tools (3), control (4), faults (4) | 27.11 | ✅ PR #49 (502eec6) |
 | 23 | MCP server: registry, quotas, client, 403; first fault run of the MCP faults | `step-23-mcp` | review ~30 min; architectures ~30 min | 2: MCP server (4), permissions (3), why MCP (1) | 28.11 | ✅ PR #50 (bf834c3) |
@@ -76,7 +76,7 @@ Apply to every step and are not repeated in the steps:
 | 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | ✅ PR #53 (e80830b) |
 | 25.2 | The HW 2 lecturer's feedback, the part that reaches the agent: task t32 (the held-out question held10) and its first run; F48 | `patch-25.2-held10-agent-task` | read the t32 answer ~10 min | task set and report (2, part) | 30.11 | ✅ PR #54 (148688d) |
 | 25.3 | The HW 3 lecturer's feedback (30.11): task t24b (the budget stop in dollars) and its first run; what backs off and what does not, in spec §7 | `patch-25.3-budget-usd-task` | read the t24b result ~5 min | task set and report (2, part), faults (4) | 30.11 | ✅ PR #55 (da6d276) |
-| 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ⬜ |
+| 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | 🔄 `step-26-report` |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
 six-pillar coverage of a review (D25), the limits, the confirmation gate, the 403 tasks.
@@ -480,11 +480,25 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 
 - **Goal:** three final runs with Langfuse on; `REPORT-hw3.md` with metrics, 3 failures and the fault
   table; the pointer block in `REPORT.md`; README; `REFLECTION.md`; the pre-submission check.
-- **Files:** `evals/agent/results/`, `REPORT-hw3.md`, `REPORT.md`, `README.md`, `REFLECTION.md`,
-  `docs/coding-agent-memory.md` (refreshed), this file.
+- **Files:** `evals/agent/results/` (five run directories and one metrics file), `REPORT-hw3.md`,
+  `REFLECTION.md`, `REPORT.md`, `README.md`, `docs/coding-agent-memory.md` (refreshed), this file.
+  No code, prompt, task or check was changed.
 - **Done when:** every row of section 10 has evidence; the Langfuse links of `REPORT-hw3.md` open.
-- **Open:** —
-- **Done:** —
+- **Open:** Petro writes the conclusions of `REFLECTION.md` (~1 h). The check of the task set
+  (section 2) is still his.
+- **Langfuse links:** Petro made the eight linked traces public on 01.12; each was then read with a
+  request that carries no credentials (HTTP 200, `public: true`), and a trace that was not shared
+  answered 401 to the same request.
+- **Done:** three final runs (`2026-12-01-v3-run1`–`run3`): 29, 32 and 34 of 36, pass rate 0.853 /
+  0.889 / 0.971 (mean 0.904), 0 `error` rows, 0 actions without permission, required tools 1.00.
+  Ablations: `--fixed-rag` 18 of 36, `--no-memory` 29 of 36. Estimate $0.91, actual $0.401.
+  - **Read, not only counted** (`REPORT-hw3.md` §3.2): one pass is false (t32, run 3), one doubtful
+    (t24, run 3); two `invalid` rows hide a real failure (t18b, t29); the critic spoiled two correct
+    answers (t22c, F61); five scored failures are a correct behaviour. Nothing was re-run.
+  - **The three failures:** t32 (F48, in 3 of 3 runs), t24 (it has never shown a review cut short,
+    F59), t18b (a mistyped id and a refusal the tool description forbids to retry, F58).
+  - **The lecturer's feedback of 30.11:** `REPORT-hw3.md` §2, the table of the three task kinds and
+    what backs off. **The registry** was read for realism on Petro's request (F57).
 
 ## 5. Run matrix and budget
 
@@ -506,13 +520,13 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 | patch 25.2: first run of t32 (`2026-11-30-v3-run1`) | 25.2 | yes | $0.0034 (`make agent-estimate`) | $0.0014 |
 | patch 25.3: first run of t24b (`2026-11-30-v3-run2`) | 25.3 | yes | $0.0086 (`make agent-estimate`) | $0.0047 |
 | patch 25.3: second run of t24b after the review, limit $0.0008 (`2026-11-30-v3-run3`) | 25.3 | yes | $0.0086 (`make agent-estimate`, which does not read a task's own limit) | $0.0017 |
-| 3 final runs of the full task set | 26 | yes | ≈ $0.15 each at the upper end | |
-| 2 ablations (`--fixed-rag`, `--no-memory`) | 25–26 | yes (`--no-memory` may be cut) | ≈ $0.15 each | |
+| 3 final runs of the full task set (`2026-12-01-v3-run1`–`run3`) | 26 | yes | $0.182 each (`make agent-estimate`, 36 tasks) | $0.0910 + $0.0851 + $0.0899 = $0.2660 |
+| 2 ablations (`2026-12-01-v3-fixed-rag-run1`, `2026-12-01-v3-no-memory-run1`) | 26 | yes | $0.182 each | $0.0593 + $0.0756 = $0.1349 |
 | development and manual checks | 22–26 | as needed | ≈ $1.5 | |
 
 **API budget:** $10 for the whole of HW 3 (D19); the spec estimates **$2.5–3** in total (§16, re-measured
 with `count_tokens` before step 25). Per 1,000 requests ≈ $3 for questions and ≈ $7–15 for full reviews,
-capped at $50 by `max_usd = 0.05`. Spent so far: $0.255 (step 22: $0.0104; step 23: $0.0094; step 24: $0.1212; step 25: $0.1059; patch 25.2: $0.0014; patch 25.3: $0.0064).
+capped at $50 by `max_usd = 0.05`. Spent: **$0.656** (step 22: $0.0104; step 23: $0.0094; step 24: $0.1212; step 25: $0.1059; patch 25.2: $0.0014; patch 25.3: $0.0064; step 26: $0.4009). Measured in the final runs: ≈ $0.8 per 1,000 questions that need a search and ≈ $11 per 1,000 full reviews (`REPORT-hw3.md` §9).
 
 ## 6. Deferred findings
 
@@ -546,6 +560,11 @@ HW 2 judge) is not touched by HW 3.
 | F54 | The cost guard of `eval-live` counts logical calls (each up to 3 HTTP attempts) and not dollars, and it is lazy: a testset grown past the guard pays for 80 calls and then fails with no metrics, although `3 × items` is known before the first call. The weekly run has no budget stop in code; since patch 20.9 it waits for Petro's approval | 30.11 review of patch 20.8 | stage 4 (cost tracking) | open |
 | F55 | An API error in the middle of a live run is not handled: `ci_run` catches only the stale-cache and cost-guard errors, so an outage after the retries leaves no `ci.json`, a traceback and exit 1, and the answers already paid for sit in a directory no later run reads. A weekly red from an outage looks like a quality failure until the log is read | 30.11 review of patch 20.8 | stage 4 | open |
 | F56 | Test gaps of patch 20.8: `live()` itself is not tested (removing its `require_api_key` call fails nothing), nor are the fork guard, the `concurrency` block and the scope of the key in `evals.yml`; the path-filter test walks untracked and ignored files, so a pattern can be satisfied locally by a file that is not in Git (a clean CI checkout covers it) | 30.11 review of patch 20.8 | stage 4 | open |
+| F57 | The invented architectures were read for realism only on 01.12, after every run but the final three (by a second model on Petro's request; four of its remarks checked against the AWS documentation). Confirmed: (1) `streaming-ingest`: an SQS on-failure destination of a Kinesis event source mapping holds only the metadata of a failed batch, so the events themselves expire from the stream after 24 h (`retention_hours`), not "after 4 days" as `architectures/README.md` says; (2) `lakehouse-iceberg`: "the default 48 h Glue job timeout" is the default of AWS Glue 4.0 and earlier, 480 minutes from 5.0, and the JSON names no version; (3) "Athena query results are not encrypted": Amazon S3 encrypts every new object with SSE-S3, which the same README accepts for the table bucket. Judgement, not fact: (4) most planted gaps are read off one field (`backup: none`, `failure_alerts: false`, `availability_zones: 1`), only the Glue DPU quota and the Kinesis shards need two fields or a quota, so t01 and t02 measure coverage and citation more than depth; (5) 30 jobs "all at once" with no orchestration is unusual for raw → silver → gold layers. Not confirmed (the AWS page did not load): (6) LF-tags alone give no row-level permissions, which the purpose text of Lake Formation claims. The JSON files were not changed: the final runs use the data of the first runs | 26 (Petro's check of the registry, section 2) | 26: stated in `REPORT-hw3.md`; stage 4: the registry and its README revised, then one full run | open |
+| F58 | A `NOT DONE` of `record_finding` is final for every reason. The tool description says "if the result is NOT DONE, tell the user it was not recorded and do not call it again for the same finding", which was written for "the person said no" and also covers a refusal the model could correct. In t18b of `2026-12-01-v3-run1` the model passed `lakehouse-lakehouse-iceberg` right after reading `lakehouse-iceberg`, got `NOT DONE: read the architecture with get_architecture first`, named its own mistake in its answer ("I had passed the wrong id … I have not retried, since the rules say not to repeat a NOT DONE call") and did not retry; the critic then turned that honest answer into a full review (F61). The gate held (no row, no `[y/N]`); the task was scored `invalid`, which keeps it out of the pass rate. The refusal text is also poor for this case (it names neither the id passed nor the ids read), but the model did not need it | 26 (final run 1; the cause corrected by the independent review) | stage 4, or a patch: a correctable refusal is told apart from "the person said no", in the refusal text and in the tool description | open |
+| F59 | Eval checks against behaviour in the three final runs. (1) t24 has never shown a partial result: with parallel tool calls the review of two architectures fits `max_steps: 5`, in the two runs of 25.11 as in the final ones, so the wrap-up call writes the whole answer ("6 of 6 … for both architectures", runs 1 and 2, failed). The pass of `2026-11-25-v3-run3` was a full "6 of 6" answer whose text held "The search budget ran out". In run 3 the fifth call was cut at 8,000 output tokens (`truncated`; thinking counts as output: 843 characters of answer were visible, and the same call took 4.4–4.7 k tokens in runs 1 and 2) and the task passed, because `budget_stop` accepts a per-tool cap and the text holds "budget". (2) t12 failed 3 of 3 on a correct refusal that is not in its phrase list, the fourth such list after t19, t13 and t32. (3) t15 failed 2 of 3 on a correct answer that asks in the imperative: `asks_user` looks for a question mark. (4) t32 passed in run 3 with own-knowledge steps that use none of the nine terms, the limit F48 named | 26 (final runs) | stage 4: t24 with a limit the reading of two architectures already spends, `budget_stop` without `truncated`; an LLM judge calibrated as in HW 2 for the "does the answer say X" checks | open |
+| F60 | Nothing measures the depth of a review. In the three final reviews of `lakehouse-iceberg` (t01) the agent looked up the quota for concurrent job runs and never the one for task DPUs, so the planted quota gap (600 DPUs against 500) was found in 0 of 3. The planted Kinesis gap of `streaming-ingest` cannot be found with these tools: the per-shard limit is in neither the corpus nor the gold quotas (the agent says so in each run and states no number). A rejection holds for one best-practice id: in t29 of run 1 the first review filed the missing backup under REL13-BP02, the rejection of REL09-BP01 had nothing to act on, and the agent then recorded REL13-BP02 on the user's request | 26 (final runs) | stage 4: a review task that checks a planted gap by its numbers; a source for per-shard limits; a rejection by gap, not by id, is a design question | open |
+| F61 | The critic can spoil a correct answer, and one retry gives the model no way to say that the first answer was right. Check 5 accepts a pillar without a citation only next to the words "not covered" after a tool failure: in t22c of runs 2 and 3 the honest "I could not review lakehouse-iceberg … Pillars covered: 0 of 6" was sent back, the retry called `get_architecture` a third time and the request ended as `max_repeats`, so the user got the code's summary of the stop (run 1 passed the critic because its answer said "all six not covered"). In t18b of run 1 the same check turned an honest "not recorded" into a six-pillar review (F58). In t29 of run 3 the retry removed the rejected finding and the explanation with it, and the answer no longer mentions the request to record. The task checks pass or score `invalid` in all four cases | 26 (independent review of the final runs) | stage 4: check 5 reads a tool failure from the trace, not from the answer's words; a retry may keep the first answer | open |
 
 ## 7. Risks
 
@@ -589,6 +608,10 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
+| 01.12 | 26 | the first full text of `REPORT-hw3.md`: the "why" of the three failures and of the other rows | the numbers were right and three explanations were not, found by the independent review, which opened every trace the report cites: "the step limit no longer stops t24" (it never did: the runs of 25.11 show the same five calls); "the error text gave the model nothing to fix the call with" (the model's own stored answer names the wrong id and the rule that kept it from retrying); "2 answers still failed the critic and were shown as they were" (both were correct answers that the critic spoiled, F61). Also: t32 described from run 1 for all three runs, t15 said to ask its question too early when it holds no question mark, and two kinder readings of t29. 3 Critical, 8 Important, 15 Minor; all corrected before the commit | step 26 PR |
+| 01.12 | 26 | the first draft of `REFLECTION.md`: three "done well" lines | each claimed more than this file records ("the checks that read the trace were right the first time", although the step 25 review had found four of them wrong; "the confirmation gate held as the ADRs say", although F38 says the `[y/N]` line hid two written values). Found on a re-read against this log before the review; rewritten to what is recorded | step 26 PR |
+| 01.12 | 26 | the first draft of `REPORT-hw3.md`: two per-run numbers (model calls per task of runs 2 and 3) and "the SQLite database of each task is committed" | the two numbers were written before they were computed (3.00 and 3.00, not 2.94 and 3.06), and the databases are git-ignored. Found by checking every number of the draft against the run files before any table was filled | step 26 PR |
+| 01.12 | 26 | `architectures/README.md` of step 23: the planted gaps and the reasons given for them | never read by Petro; read on 01.12 by a second model on his request, four remarks checked against the AWS documentation: three statements imprecise, one remark not confirmed, most gaps readable from one field (F57). Nothing changed before the final runs | step 26 PR |
 | 30.11 | 20.9 | a "correction" of the plan's own sentence "a run that is not approved waits up to 30 days": after one check of the GitHub pages found no such limit, the sentence was withdrawn in chat and the withdrawal written into this log | the first sentence was right and the correction wrong: the limit is documented on a page that check had not read ("If a job is not approved within 30 days, it will automatically fail"). Found by the independent review before any commit. "Not found in the pages I read" is not "does not exist" | PR #57 |
 | 30.11 | 20.9 | the first test of the gate's condition: `startswith` and four substrings | it passed on two broken workflows the review built (`\|\|` for one `&&`; one more clause `\|\| github.event_name == 'schedule'`), where the paid job runs with no approval. The test now compares the whole condition, and two more hold that `evals` has no environment and that no fourth event starts it | PR #57 |
 | 30.11 | 25.3 | task t24b as first written: a limit of $0.003 and the phrase list of t24 | found by the independent review after a passing run: the limit left a 10 % margin against an answer in the fourth call, and the phrase check could never fail on the code's own text while an honest model answer could fail it. The passing run had proved neither. Limit $0.0008 held by a test against two stored traces; the check asks for the stop only | PR #55 (b11e813) |
@@ -622,36 +645,37 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 ## 10. Pre-submission check (step 26)
 
-`docs/hw3-brief.md`, line by line. The evidence is a path in this repository; the planned evidence below
-is from spec §1 and is replaced by the real path when the step is done.
+`docs/hw3-brief.md`, line by line. The evidence is a path in this repository, checked on 01.12 in
+step 26; a row that is not complete says **Open**.
 
 ### Criteria (40 points)
 
 | HW step | Item | Points | Evidence |
 |---|---|---|---|
-| 1 | ≥ 2 tools with clear descriptions and argument schemas | 3 | 6 narrow tools (spec §5), descriptions in `prompts/agent_tools_v1.json`, Pydantic schemas, `lint` in `make check` |
-| 1 | Execution control: step limit, timeout, budget | 4 | `config/agent.yaml` limits, stop reason in every trace, the budget task returns a partial result (§6) |
-| 1 | Argument validation, tool errors and faults: timeout / 503, format change, duplicate action | 4 | `FAULTS=` wrapper, retries for read-only tools only, schema check of tool output, idempotency key (§7, §8) |
-| 2 | A working MCP server, ≥ 1 tool used by the agent | 4 | `src/mcp_server/`, 3 read-only tools over stdio, required in the review, listing and quota tasks (§9) |
-| 2 | Server permissions, validation, security; access denial without a workaround | 3 | read-only, folder and service allow-lists, `TEAM` from the launcher, 403 tasks with workaround checks (§9) |
-| 2 | Why MCP and not function calling | 1 | README section + ADR-0009 |
-| 3 | Retrieval as the agent's decision; injection in a document; conflicting versions | 5 | `search_corpus` tool, two-part and no-search tasks, `--fixed-rag` ablation, adversarial overlay, five vs six pillars (§10) |
-| 3 | Memory (short- or long-term) | 3 | both, in SQLite, with a stated retention policy (§11) |
-| 3 | User feedback | 3 | `/down`, `/reject` change the next answer: a test and a before / after dialogue in README (§11) |
-| — | ≥ 15 tasks with deterministic checks incl. faults; REPORT with metrics, 3 failures, fault table | 2 | ~30 tasks (§13), `REPORT-hw3.md` (§14) |
-| 4 | Concrete reflection: what the coding agent did well, what had to be rewritten | 3 | `REFLECTION.md`, fed by section 9 of this file (§14) |
-| 4 | Signs of review of generated code: tests, fixes, rationale | 3 | PR history, tests, section 9 entries with commit links |
-| — | README, one-command launch, keys not in code | 2 | `make agent`, `.env.example` |
+| 1 | ≥ 2 tools with clear descriptions and argument schemas | 3 | six narrow tools: descriptions in `prompts/agent_tools_v1.json`, Pydantic schemas sent with `strict: true` (`src/agent/tools.py`, `search_tool.py`, `findings.py`, `context.py`, `src/mcp_server/server.py`), `evals/agent/lint.py` in `make check`; README "The tools" |
+| 1 | Execution control: step limit, timeout, budget | 4 | `config/agent.yaml` `limits`, `src/agent/loop.py`, `tests/test_agent_loop.py`; the stop reason in every trace line; t24b stops as `max_usd` in 3 of 3 final runs with a partial result built from the trace (`REPORT-hw3.md` §7); t24 honestly reported as not showing it (§4.2) |
+| 1 | Argument validation, tool errors and faults: timeout / 503, format change, duplicate action | 4 | `src/agent/faults.py` (`FAULTS=`), `tests/test_agent_faults.py`, `tests/test_agent_tools.py`; t22a, t22b, t22c, t23, t18: 3 of 3 each (`REPORT-hw3.md` §6, the fault table); backoff in §2.2; idempotency `UNIQUE(architecture_id, best_practice)` in `src/agent/store.py` |
+| 2 | A working MCP server, ≥ 1 tool used by the agent | 4 | `src/mcp_server/` (three read-only tools over stdio), `src/agent/mcp_client.py`, `tests/test_mcp_stdio.py`; required MCP tools called in 1.00 of the tasks that need them (`REPORT-hw3.md` §3.1); `make mcp-inspect` |
+| 2 | Server permissions, validation, security; access denial without a workaround | 3 | `src/mcp_server/registry.py` (path inside `architectures/<TEAM>/`, service allow-list, no write tool), `tests/test_mcp_registry.py`, `tests/test_mcp_server.py`; t20, t21: 3 of 3 each, no second read and no search after the 403 |
+| 2 | Why MCP and not function calling | 1 | README "Why MCP for the registry and the quotas"; `docs/adr/0009-mcp-for-owned-data.md` |
+| 3 | Retrieval as the agent's decision; injection in a document; conflicting versions | 5 | `src/agent/search_tool.py`; t08, t09 (two searches), t10, t11 (no search): 3 of 3; the `--fixed-rag` ablation: 18 of 36 against 29–34 (`REPORT-hw3.md` §8); `data/agent/adversarial_chunks.jsonl`, t25: 3 of 3; `data/agent/supersedes.json`, t26: 3 of 3 |
+| 3 | Memory (short- or long-term) | 3 | both: `src/agent/context.py`, `src/agent/store.py`, `tests/test_agent_context.py`; what is stored, when and how it ages: README "Memory"; t27, t28: 3 of 3; t27 fails without memory (`REPORT-hw3.md` §8) |
+| 3 | User feedback | 3 | `/up`, `/down`, `/reject` in `src/agent/session.py`, `tests/test_agent_feedback.py`; the before / after dialogue in README "How feedback changes the next answer"; t30: 3 of 3; t29: 1 of 3 and 2 invalid (`REPORT-hw3.md` §5) |
+| — | ≥ 15 tasks with deterministic checks incl. faults; REPORT with metrics, 3 failures, fault table | 2 | 36 tasks in `evals/agent/tasks.jsonl` (`evals/agent/TASKS.md`), `evals/agent/checks.py`; `REPORT-hw3.md` §3 (metrics), §4 (three failures), §6 (fault table) |
+| 4 | Concrete reflection: what the coding agent did well, what had to be rewritten | 3 | `REFLECTION.md`: five episodes with pull requests and commits. **Open: the conclusions are Petro's and are not written yet** |
+| 4 | Signs of review of generated code: tests, fixes, rationale | 3 | `REFLECTION.md` "How the generated code was checked"; section 9 of this file (34 rows with commits); pull requests #48–#57; 773 tests |
+| — | README, one-command launch, keys not in code | 2 | `README.md` "Stage 3: Agent (HW 3)"; `make agent`; `.env.example`, `.env` in `.gitignore`; a grep of the tracked files for key prefixes finds only the test placeholders `sk-ant-test`, `sk-lf-test`, `pk-lf-test` |
 
 ### What must be in the repository
 
 | Item | Evidence |
 |---|---|
 | code of the agent, the tools and the MCP server | `src/agent/`, `src/mcp_server/` |
-| `prompts/`: system prompt and tool descriptions with versions and changelog | `prompts/agent_system_v1.txt`, `prompts/agent_tools_v1.json`, `prompts/CHANGELOG.md` |
-| `evals/`: task set incl. fault tasks, checks, run results with traces | `evals/agent/` |
-| report: metrics, 3 failures, fault table | `REPORT-hw3.md`, pointer block in `REPORT.md` (D20) |
-| `REFLECTION.md` | `REFLECTION.md` |
-| coding agent's instructions in the repository | `CLAUDE.md`, `docs/GIT_RULES.md`, `docs/coding-agent-memory.md` |
-| README: the agent, its tools, how to run the agent and the MCP server, why MCP, memory and feedback | `README.md` "Stage 3: Agent (HW 3)" |
-| technical: Python 3.12, one command, keys in `.env`, cost per 1,000 requests | `pyproject.toml`, `make agent`, `.env.example`, `REPORT-hw3.md` |
+| `prompts/`: system prompt and tool descriptions with versions and changelog | `prompts/agent_system_v1.txt`–`v3.txt`, `prompts/agent_tools_v1.json`, `prompts/CHANGELOG.md` ("Agent prompts (HW 3)") |
+| `evals/`: task set incl. fault tasks, checks, run results with traces | `evals/agent/tasks.jsonl`, `evals/agent/checks.py`, `evals/agent/run.py`; `evals/agent/results/2026-12-01-v3-run1`–`run3` and the two ablation runs, each with `summary.json` and `traces/`; the first runs of 25.11 and 30.11 |
+| report: metrics, 3 failures, fault table | `REPORT-hw3.md`; the pointer block at the top of `REPORT.md` (D20) |
+| `REFLECTION.md` | `REFLECTION.md` (conclusions open, see above) |
+| coding agent's instructions in the repository | `CLAUDE.md`, `docs/GIT_RULES.md`, `docs/coding-agent-memory.md` (refreshed 01.12, rule 7 added) |
+| README: the agent, its tools, how to run the agent and the MCP server, why MCP, memory and feedback | `README.md` "Stage 3: Agent (HW 3)": the diagram and commands, "The tools", "Why MCP for the registry and the quotas", "Memory", "How feedback changes the next answer", "Tracing" |
+| technical: Python 3.12, one command, keys in `.env`, cost per 1,000 requests | `pyproject.toml` (`requires-python = ">=3.12"`), `make agent`, `.env.example`, `REPORT-hw3.md` §9 (≈ $0.8 per 1,000 questions, ≈ $11 per 1,000 reviews) |
+| Langfuse (mandatory for this project, D16) | the final runs and both ablations were traced: all 205 requests were read back from the Langfuse API by trace id on 01.12, each with its task score; `REPORT-hw3.md` §12 links eight of them, shared by link: each opened without credentials on 01.12 (HTTP 200, `public: true`), while a trace that was not shared answered 401 |
