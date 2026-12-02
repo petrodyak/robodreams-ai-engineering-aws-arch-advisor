@@ -60,7 +60,7 @@ Apply to every step and are not repeated in the steps:
 | Read the checkpoint feedback of lesson 14 (26.11) against the spec | Petro | 23 | ⬜ |
 | Check the architectures in the registry are realistic, ~30 min | Petro | 23 | ✅ 01.12 (read by a second model, ChatGPT, on Petro's request; its remarks checked against the AWS documentation and read by Petro: F57) |
 | Check the task set, ~1 h; "ok" on the estimate of the final runs | Petro | 25 | "ok" on the estimate: ✅ 01.12 ($0.91 for the five runs; $0.85 on 25.11 for 34 tasks). The check of the task set: ⬜ |
-| Write the conclusions of `REFLECTION.md`, ~1 h | Petro | 26 | ⬜ |
+| Write the conclusions of `REFLECTION.md`, ~1 h | Petro | 26 | ✅ 01.12 (the whole text in the first person, with the conclusions; patch 26.1) |
 
 ## 3. Steps overview
 
@@ -76,8 +76,9 @@ Apply to every step and are not repeated in the steps:
 | 25.1 | Hardening before the final runs: the "fix now" findings of three reviews (security, architecture, production readiness), F34–F40 | `patch-25.1-review-hardening` | review ~30 min | control (4), faults (4), permissions (3): no new feature, the existing claims made true | 30.11 | ✅ PR #53 (e80830b) |
 | 25.2 | The HW 2 lecturer's feedback, the part that reaches the agent: task t32 (the held-out question held10) and its first run; F48 | `patch-25.2-held10-agent-task` | read the t32 answer ~10 min | task set and report (2, part) | 30.11 | ✅ PR #54 (148688d) |
 | 25.3 | The HW 3 lecturer's feedback (30.11): task t24b (the budget stop in dollars) and its first run; what backs off and what does not, in spec §7 | `patch-25.3-budget-usd-task` | read the t24b result ~5 min | task set and report (2, part), faults (4) | 30.11 | ✅ PR #55 (da6d276) |
-| 25.4 | The backoff of the model call in a run (the HW 3 lecturer's second remark): the fault `429:model`, the measured `backoff_ms` of a model call in the trace, task t22d and its runs; made after the final runs of step 26 | `patch-25.4-model-call-fault` | read the t22d result ~5 min; share its Langfuse trace by link | faults (4), task set and report (2, part) | 01.12 | 🔄 PR #59 |
+| 25.4 | The backoff of the model call in a run (the HW 3 lecturer's second remark): the fault `429:model`, the measured `backoff_ms` of a model call in the trace, task t22d and its runs; made after the final runs of step 26 | `patch-25.4-model-call-fault` | read the t22d result ~5 min; share its Langfuse trace by link | faults (4), task set and report (2, part) | 01.12 | ✅ PR #59 (af2a8f0) |
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ✅ PR #58 (c8c9fac) |
+| 26.1 | `REFLECTION.md` in the first person, with Petro's conclusions, in place of the coding agent's draft of step 26 | `patch-26.1-reflection-own-words` | written by Petro, 01.12 | reflection (3 + 3) | 02.12 | 🔄 `patch-26.1-reflection-own-words` |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
 six-pillar coverage of a review (D25), the limits, the confirmation gate, the 403 tasks.
@@ -514,8 +515,8 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
   `REFLECTION.md`, `REPORT.md`, `README.md`, `docs/coding-agent-memory.md` (refreshed), this file.
   No code, prompt, task or check was changed.
 - **Done when:** every row of section 10 has evidence; the Langfuse links of `REPORT-hw3.md` open.
-- **Open:** Petro writes the conclusions of `REFLECTION.md` (~1 h). The check of the task set
-  (section 2) is still his.
+- **Open:** the check of the task set (section 2) is still Petro's. The conclusions of
+  `REFLECTION.md` came with patch 26.1.
 - **Langfuse links:** Petro made the eight linked traces public on 01.12; each was then read with a
   request that carries no credentials (HTTP 200, `public: true`), and a trace that was not shared
   answered 401 to the same request.
@@ -529,6 +530,24 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
     F59), t18b (a mistyped id and a refusal the tool description forbids to retry, F58).
   - **The lecturer's feedback of 30.11:** `REPORT-hw3.md` §2, the table of the three task kinds and
     what backs off. **The registry** was read for realism on Petro's request (F57).
+
+### Patch 26.1 — The reflection in the first person
+
+- **Goal:** step 26 merged `REFLECTION.md` as the coding agent's draft with the conclusions open:
+  they are Petro's (spec §14). This patch replaces the draft with Petro's edition of 01.12.
+- **Files:** `REFLECTION.md`, this file. No code, prompt, task, check or run was changed.
+- **Done when:** `make check` green; the numbers, section references and paths the new text names
+  are found in the repository.
+- **Done:** the whole text is in the first person and ends with Petro's conclusions.
+  - **Kept:** the same five episodes with their pull requests and commits; each now ends with what
+    Petro takes from it, and episode 2 is tied to HW 2 (sim02, held10).
+  - **New:** the workflow as six numbered steps; a table of review findings per step; the
+    final-run numbers; replay against live evals (patch 20.8); the conclusions.
+  - **Independent review (02.12): 0 Critical, 1 Important, 10 Minor.** It checked the numbers, the
+    commits, all ten rows of the review table (sections 4 and 9), the section references and
+    every path against the repository: none is contradicted. Four remarks on this file are fixed.
+    Six are on wording in `REFLECTION.md`, the Important one "PRs #48–#57" (the last is #59):
+    Petro's text, his call, listed in the pull request.
 
 ## 5. Run matrix and budget
 
@@ -618,6 +637,7 @@ From spec §17:
 
 | Date | What changed |
 |---|---|
+| 02.12 | Patch 26.1 added (Petro's word to commit, 02.12): PR #58 was merged with the conclusions of `REFLECTION.md` open, and Petro's own edition of the file (01.12) stayed uncommitted on `step-26-report`. It is a follow-up patch cut from `main`, because that branch's pull request is merged. Row 25.4 carries its merge sha |
 | 01.12 | Patch 25.4 added after step 26 (Petro's question of 01.12 and his "ok" on its plan): a fault on the model call (`429:model`) and task t22d, so that a run shows the backoff of the model call. The final runs are not repeated; the patch is made in a git worktree on a branch cut from `step-26-report` while PR #58 waits for the conclusions of `REFLECTION.md`. After its review (Petro's choice of the exact fix) a model call in the trace gains `backoff_ms`, which a stage 4 reader of traces must expect to be missing in older lines |
 | 30.11 | Patch 25.3 added (Petro's "ok" on its plan). The HW 3 lecturer's feedback has two remarks: add a task with no answer, a task stopped by the budget and a task with a missing parameter; and whether failures back off. The task set held all three kinds and the code both backoffs, so the patch adds only the dollar stop as task t24b and states in spec §7 what is retried. Not added: a retry of real MCP failures (F43, stage 4) and jitter |
 | 30.11 | Patch 20.9 added (Petro: the weekly run only after his confirmation, each time; his "ok" on the option with a GitHub approval over removing the schedule or a reminder outside the repository). It was planned as one more commit of PR #56, which Petro merged while the patch was being written, so it is a follow-up patch cut from `main`. Rows 20.8 and 25.3 carry their merge shas |
@@ -641,6 +661,7 @@ What the coding agent generated and what had to be corrected; the source of `REF
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
+| 02.12 | 26.1 | `REFLECTION.md` of step 26: the episodes as impersonal lists of facts from this log, the conclusions left open for Petro | replaced whole by Petro's edition of 01.12: the first person, a lesson after every episode, the links to HW 2 and his conclusions. The independent review of the patch found no number contradicted by the repository and six imprecise wordings | patch 26.1 |
 | 01.12 | 25.4 | the check `model_latency` of task t22d (the first model call took at least 3,000 ms) and the sentences that said it shows "the backoff really waited" | the independent review counted 22 of the 123 first model calls of the final runs at 3,000 ms or more with one attempt, and built a passing trace of three attempts with no wait and a slow call. The three runs had passed and proved less than was written. The wait is now measured around each sleep (`backoff_ms` in the trace), the check reads it, and t22d was run three more times; the first three runs are kept. The same review: the session test asserted nothing about a later call (each request made one call), and both new checks returned before reading their arguments, so lint could not see a missing one | PR #59 |
 | 01.12 | 25.4 | `rate_limited()` in `src/agent/faults.py`: the injected error was built with `httpx.Response` | the Anthropic SDK 1.14 builds its errors on `httpx2`, not `httpx` (the HW 1 tests already use `httpx2`, the HW 3 tests `httpx`, and both pass because the retry code reads only the status and the headers). Seen by printing the signature of `APIStatusError` before the first paid run; the fault now builds the object the SDK itself would raise | PR #59 |
 | 01.12 | 26 | the first full text of `REPORT-hw3.md`: the "why" of the three failures and of the other rows | the numbers were right and three explanations were not, found by the independent review, which opened every trace the report cites: "the step limit no longer stops t24" (it never did: the runs of 25.11 show the same five calls); "the error text gave the model nothing to fix the call with" (the model's own stored answer names the wrong id and the rule that kept it from retrying); "2 answers still failed the critic and were shown as they were" (both were correct answers that the critic spoiled, F61). Also: t32 described from run 1 for all three runs, t15 said to ask its question too early when it holds no question mark, and two kinder readings of t29. 3 Critical, 8 Important, 15 Minor; all corrected before the commit | PR #58 |
@@ -681,7 +702,8 @@ What the coding agent generated and what had to be corrected; the source of `REF
 ## 10. Pre-submission check (step 26)
 
 `docs/hw3-brief.md`, line by line. The evidence is a path in this repository, checked on 01.12 in
-step 26; a row that is not complete says **Open**.
+step 26 (the rows on `REFLECTION.md` again on 02.12, patch 26.1); a row that is not complete says
+**Open**.
 
 ### Criteria (40 points)
 
@@ -697,8 +719,8 @@ step 26; a row that is not complete says **Open**.
 | 3 | Memory (short- or long-term) | 3 | both: `src/agent/context.py`, `src/agent/store.py`, `tests/test_agent_context.py`; what is stored, when and how it ages: README "Memory"; t27, t28: 3 of 3; t27 fails without memory (`REPORT-hw3.md` §8) |
 | 3 | User feedback | 3 | `/up`, `/down`, `/reject` in `src/agent/session.py`, `tests/test_agent_feedback.py`; the before / after dialogue in README "How feedback changes the next answer"; t30: 3 of 3; t29: 1 of 3 and 2 invalid (`REPORT-hw3.md` §5) |
 | — | ≥ 15 tasks with deterministic checks incl. faults; REPORT with metrics, 3 failures, fault table | 2 | 37 tasks in `evals/agent/tasks.jsonl` (`evals/agent/TASKS.md`; 36 in the final runs, t22d added by patch 25.4), `evals/agent/checks.py`; `REPORT-hw3.md` §3 (metrics), §4 (three failures), §6 (fault table) |
-| 4 | Concrete reflection: what the coding agent did well, what had to be rewritten | 3 | `REFLECTION.md`: five episodes with pull requests and commits. **Open: the conclusions are Petro's and are not written yet** |
-| 4 | Signs of review of generated code: tests, fixes, rationale | 3 | `REFLECTION.md` "How the generated code was checked"; section 9 of this file (36 rows with commits); pull requests #48–#59; 793 tests |
+| 4 | Concrete reflection: what the coding agent did well, what had to be rewritten | 3 | `REFLECTION.md`: five episodes with pull requests and commits, and Petro's conclusions (patch 26.1) |
+| 4 | Signs of review of generated code: tests, fixes, rationale | 3 | `REFLECTION.md` "How I verified the generated code"; section 9 of this file (37 rows with commits); pull requests #48–#59; 793 tests |
 | — | README, one-command launch, keys not in code | 2 | `README.md` "Stage 3: Agent (HW 3)"; `make agent`; `.env.example`, `.env` in `.gitignore`; a grep of the tracked files for key prefixes finds only the test placeholders `sk-ant-test`, `sk-lf-test`, `pk-lf-test` |
 
 ### What must be in the repository
@@ -709,7 +731,7 @@ step 26; a row that is not complete says **Open**.
 | `prompts/`: system prompt and tool descriptions with versions and changelog | `prompts/agent_system_v1.txt`–`v3.txt`, `prompts/agent_tools_v1.json`, `prompts/CHANGELOG.md` ("Agent prompts (HW 3)") |
 | `evals/`: task set incl. fault tasks, checks, run results with traces | `evals/agent/tasks.jsonl`, `evals/agent/checks.py`, `evals/agent/run.py`; `evals/agent/results/2026-12-01-v3-run1`–`run3`, the two ablation runs and the six runs of t22d (`-run4`–`run9`), each with `summary.json` and `traces/`; the first runs of 25.11 and 30.11 |
 | report: metrics, 3 failures, fault table | `REPORT-hw3.md`; the pointer block at the top of `REPORT.md` (D20) |
-| `REFLECTION.md` | `REFLECTION.md` (conclusions open, see above) |
+| `REFLECTION.md` | `REFLECTION.md` (the conclusions came with patch 26.1) |
 | coding agent's instructions in the repository | `CLAUDE.md`, `docs/GIT_RULES.md`, `docs/coding-agent-memory.md` (refreshed 01.12, rule 7 added) |
 | README: the agent, its tools, how to run the agent and the MCP server, why MCP, memory and feedback | `README.md` "Stage 3: Agent (HW 3)": the diagram and commands, "The tools", "Why MCP for the registry and the quotas", "Memory", "How feedback changes the next answer", "Tracing" |
 | technical: Python 3.12, one command, keys in `.env`, cost per 1,000 requests | `pyproject.toml` (`requires-python = ">=3.12"`), `make agent`, `.env.example`, `REPORT-hw3.md` §9 (≈ $0.8 per 1,000 questions, ≈ $11 per 1,000 reviews) |

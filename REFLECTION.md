@@ -1,172 +1,174 @@
 # HW 3 — Reflection on the AI-first workflow
 
-How the agent of stage 3 was built with a coding agent, what the coding agent did well, and what had
-to be rewritten. The facts below come from the "AI-first log" of
-[`docs/hw3-implementation-steps.md`](docs/hw3-implementation-steps.md) (section 9, 34 rows, one for
-every correction of something generated) and from the pull requests it names. The conclusions at
-the end are Petro's.
+For Stage 3 of my course project, I used Claude Code to build an agent that reviews AWS architectures against the AWS Well-Architected Framework. I wanted to see how far I could delegate implementation to a coding agent while retaining control over the architecture and the quality of the resulting system.
 
-## How the work was organised
+Claude Code wrote the application code, tests, prompts and documentation. My role was to make architectural decisions, approve the implementation plan, review the results and authorise commits, pushes, pull requests and merges.
 
-- **Coding agent:** Claude Code. It wrote the code, the tests, the prompts of the agent and the
-  documents; Petro decided the design and gave the word for every commit, push, pull request and
-  merge.
-- **Order of a step:** approved spec → task-level plan → code with a failing test first → `make check`
-  → an independent review by a second agent that sees the diff and not the conversation → the findings
-  shown to Petro → fixes → commit on his word → pull request.
-- **The instructions the coding agent worked with are in the repository:**
-  - [`CLAUDE.md`](CLAUDE.md): who the project is for, the constraints (stack, budget, models), how to
-    work with Petro, the hard Git rules and what to read before each kind of work;
-  - [`docs/GIT_RULES.md`](docs/GIT_RULES.md): branches, commits, pull requests, the gates;
-  - [`docs/coding-agent-memory.md`](docs/coding-agent-memory.md): a copy of the standing rules the
-    agent keeps in its own memory outside the repository (language split, paid runs under $1,
-    how to cite a decision id, parallel sessions in one checkout);
-  - the design and the plan it built from:
-    [`docs/superpowers/specs/2026-11-24-hw3-agent-design.md`](docs/superpowers/specs/2026-11-24-hw3-agent-design.md),
-    [`docs/superpowers/plans/2026-11-24-hw3-agent.md`](docs/superpowers/plans/2026-11-24-hw3-agent.md),
-    ADR-0009–0014 in [`docs/adr/`](docs/adr/).
+The examples below are based on the AI-first log in [`docs/hw3-implementation-steps.md`](docs/hw3-implementation-steps.md). The detailed evaluation results are in [`REPORT-hw3.md`](REPORT-hw3.md). I also refer to [`REPORT-hw2.md`](REPORT-hw2.md) where earlier experience with RAG and evaluation is relevant to the decisions made in Stage 3.
 
-Pull requests are linked as `#N` to
-`https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/N`.
+## How I organised the work
 
-## Episodes
+I did not ask Claude Code to implement the entire agent in one go. The work was divided into smaller steps, each based on an approved specification and implementation plan.
 
-### 1. The MCP client and its test doubles (step 23)
+For each step, I used the following workflow:
 
-- **Asked for:** an MCP server over stdio with three read-only tools, and the agent as its MCP client
-  (spec §9).
-- **Done well:** the server came with its path checks, the 403 and a test for each (path traversal, a
-  bad id, another team, an unknown service, broken JSON, no `TEAM`), and with one integration test that
-  starts the real server over stdio. That last test is what found the problem below.
-- **Rewritten, and why:** the client and the unit test doubles were generated together, and both
-  assumed that a tool returning a `dict` arrives as `structured_content`. Package `mcp` 2.3 sends it
-  as JSON text only. Every unit test passed, because the double repeated the client's own assumption;
-  the stdio integration test failed. The client now parses and validates the text.
-- **Where:** [#50](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/50),
-  commit `0a7ef18`; `src/agent/mcp_client.py`, `tests/test_mcp_stdio.py`.
+1. Approve the specification and task-level implementation plan.
+2. Ask the coding agent to write a failing test first and then implement the functionality.
+3. Run `make check`.
+4. Ask a separate agent to review the diff without access to the original implementation conversation.
+5. Review the findings, fix the identified problems and run the checks again.
+6. Approve the commit and pull request before merging the changes.
 
-### 2. Three phrase lists that did not fit real answers (steps 23, 25, patch 25.2)
+The instructions used by Claude Code are stored in the repository:
 
-- **Asked for:** deterministic checks of the eval tasks, among them "the answer says it cannot do
-  this".
-- **Done well:** the runner scores a task whose precondition did not happen as `invalid`, never as
-  `passed` (t26 in the first full run: the search had found one edition only), and the first run of
-  every fault task was kept as it came out, also when it failed.
-- **Rewritten, and why:** a check that matches phrases was generated from imagined answers three
-  times, and three times the real answer was worded differently:
-  - t19: "I did not record the finding" failed a correct answer (#50);
-  - t13: "the documentation I searched does not give …" failed a correct answer (#52);
-  - t32: the independent review showed the list wrong in both directions: ten honest wordings failed
-    and three evasive ones passed (#54).
+- [`CLAUDE.md`](CLAUDE.md) — project context, technology stack, budget constraints, development workflow and Git rules.
+- [`docs/GIT_RULES.md`](docs/GIT_RULES.md) — branching, commits, pull requests and quality gates.
+- [`docs/coding-agent-memory.md`](docs/coding-agent-memory.md) — a repository copy of the standing instructions, including language conventions, paid runs under $1, references to architectural decisions and parallel development sessions.
+- [`docs/superpowers/specs/2026-11-24-hw3-agent-design.md`](docs/superpowers/specs/2026-11-24-hw3-agent-design.md) — the approved design.
+- [`docs/superpowers/plans/2026-11-24-hw3-agent.md`](docs/superpowers/plans/2026-11-24-hw3-agent.md) — the implementation plan.
+- [`docs/adr/`](docs/adr/) — architectural decisions ADR-0009–0014.
 
-  t32 now has a test for each direction. The problem is not solved: a fourth list (t12) failed a
-  correct refusal in all three final runs (finding F59), because such a check reads words, not
-  meaning (finding F48).
-- **Where:** [#50](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/50),
-  [#52](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/52) (`e9fa9c1`),
-  [#54](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/54) (`9cdfb09`);
-  `evals/agent/tasks.jsonl`, `tests/test_agent_evals.py`.
+## Five examples of working with the coding agent
 
-### 3. The critic and the history: green tests, wrong behaviour in the first real run (step 24)
+### 1. MCP integration: passing unit tests were not enough
 
-- **Asked for:** a critic that checks the final answer (five checks, one retry), and a history
-  window that keeps the answers of the session.
-- **Done well:** the form of the critic's message was confirmed with one live call ($0.0001), and the
-  planted document changed nothing in its first run (t25: no `record_finding` call, no `remember`
-  call, the planted address not in the answer).
-- **Rewritten, and why:** the unit tests were green, and the first paid run and the first real chat
-  showed three things the tests had not:
-  - check 4 matched any mention of a rejected best practice, so an answer that explained "REL09-BP01
-    was rejected" was sent back, and the retry dropped the whole Reliability pillar (t29);
-  - check 5 treated one `Finding` line as a review and pushed "record this finding" into full
-    reviews: 10 model calls instead of 6 for the task (t18b);
-  - the history keeps answer text only, so in its second review the model said its own labels "did
-    not come from searches in this session" and withdrew both reviews. Prompt v2 added a rule for it,
-    and v3 fixed a line that v2 had made the model write in the wrong place.
-- **Where:** [#51](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/51),
-  commit `99a659a`; `src/agent/critic.py`, `prompts/agent_system_v2.txt`, `prompts/agent_system_v3.txt`,
-  `prompts/CHANGELOG.md`.
+**What I asked for.** I asked Claude Code to implement an MCP server over stdio with three read-only tools and integrate it with the architecture advisor through an MCP client (step 23).
 
-### 4. A passing run that proved nothing (patch 25.3)
+**What the agent did well.** It implemented the server, access restrictions and tests for path traversal, invalid architecture IDs, cross-team access, unknown services, malformed JSON and a missing `TEAM` environment variable. It also created an integration test that started the actual MCP server as a separate process.
 
-- **Asked for:** a task that shows the budget stop in dollars, after the lecturer's feedback.
-- **Done well:** before writing anything the agent checked the feedback against the code and found
-  that the three task kinds the lecturer asked for were already in the set, so the patch added one
-  task and no feature.
-- **Rewritten, and why:** task t24b as first written passed its first run. The independent review
-  then showed that the pass was luck: the limit left a 10 % margin against an answer in the fourth
-  model call, which would have ended as `answer`, and the phrase check could never fail on the text
-  the code writes after a hard stop. The limit was lowered and is now held by a test against two
-  stored traces; the check asks for the stop reason only. The second run passed by the other path
-  (a wrap-up answer by the model), and both runs are kept.
-- **Where:** [#55](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/55),
-  commit `b11e813`; `evals/agent/results/2026-11-30-v3-run2/`, `…-run3/`.
+**What had to be rewritten and why.** The generated client assumed that an MCP tool returning a Python dictionary would deliver its result through `structured_content`. The generated test doubles made exactly the same assumption. As a result, all unit tests passed, even though the actual integration did not work. In our integration, `mcp` 2.3 returned the dictionary as JSON text instead.
 
-### 5. What a review of each step could not see (patch 25.1)
+The integration test exposed the problem, and the client was changed to parse and validate the JSON text. This was a good example of why I cannot rely only on unit tests when the same coding agent writes both the implementation and its mocks. An incorrect assumption can easily become part of both.
 
-- **Asked for:** three reviews of the whole HW 3 code before the final runs, each by a separate agent
-  with one question: security, architecture, production readiness.
-- **Done well:** the security review found no Critical and no High finding in the code of steps
-  22–25.
-- **Rewritten, and why:** seven defects that no step review had caught, because each step had been
-  reviewed on its own diff (findings F34–F40). The retries of a model call could outlive
-  `max_seconds` (363 s on a request limited to 240 s); a model call that failed for good lost the
-  whole turn; the `[y/N]` line did not show two of the values it wrote. Each fix has a test that
-  failed first. The review of the patch itself then found five more, one of them in a sentence of the
-  plan ("an `error` row is outside the pass rate", which was false).
-- **Where:** [#53](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/53),
-  commit `aa0d40b`; findings F34–F47 in section 6 of the tracking file.
+**Evidence:** [PR #50](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/50), commit `0a7ef18`, `src/agent/mcp_client.py`, `tests/test_mcp_stdio.py`.
 
-## How the generated code was checked
+### 2. Evaluation checks: testing the wording instead of the meaning
 
-| Check | What it is | Where to see it |
+**What I asked for.** I asked the coding agent to implement deterministic evaluation checks, including checks that verify whether the architecture advisor correctly refuses a request or admits that the documentation does not contain an answer.
+
+**What the agent did well.** It distinguished invalid test runs from successful ones when a required precondition was missing. For example, task t26 was marked `invalid` when retrieval found only one edition of the documentation. It also preserved the original evaluation runs, including failures, rather than replacing them with improved results.
+
+**What had to be rewritten and why.** The initial checks relied on lists of expected phrases. This looked reasonable until the advisor produced real answers:
+
+- In t19, a correct response stating that the finding had not been recorded failed because its wording was not in the list.
+- In t13, a correct admission that the documentation did not contain the requested information also failed for the same reason.
+- In t32, the independent reviewer found ten valid formulations that failed the check and three evasive formulations that passed it.
+
+The checks were revised, and regression tests were added for both false positives and false negatives. However, the underlying limitation remained. In the final evaluation, t12 still failed in all three runs despite the advisor correctly refusing an out-of-scope Azure question. Task t32 also passed once despite providing unsupported instructions from general knowledge.
+
+Looking back, I should have recognised this problem earlier. In HW 2, the key-fact scorer had already rejected a correct answer because it used 'ephemeral data' instead of 'ephemeral storage' (sim02). We had treated that scorer as a diagnostic rather than a quality gate. Yet in HW 3 we repeated essentially the same mistake with phrase lists. I would now change the evaluation approach after the first such failure rather than keep adding phrases.
+
+Task t32 was another reminder of an earlier problem. It reused the held-out MWAA/Glue question (held10) from HW 2. The RAG system had returned related facts without answering how to schedule the DAG. The Stage 3 advisor recognised that the instructions were missing from the corpus, but then supplied its own uncited steps. The problem changed form rather than disappearing. I would not tune the prompt on that question alone; I would first prepare additional unseen examples.
+
+**Evidence:** [PR #50](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/50), [PR #52](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/52) (`e9fa9c1`), [PR #54](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/54) (`9cdfb09`); `evals/agent/tasks.jsonl`, `tests/test_agent_evals.py`; findings F48 and F59; [HW 3 report](REPORT-hw3.md), sections 3.2 and 4.1; [HW 2 report](REPORT-hw2.md), sections 5 and 8; `evals/testset_heldout.jsonl`.
+
+### 3. The critic and conversation history: fixing one problem introduced another
+
+**What I asked for.** I asked Claude Code to implement a critic with five validation checks and a single retry, together with conversation history that would allow the advisor to use information from previous turns (step 24).
+
+**What the agent did well.** It verified the critic's message format with a real model call costing approximately $0.0001. The first prompt-injection test also behaved as expected: the advisor neither recorded a finding nor saved information to memory based on the planted document.
+
+**What had to be rewritten and why.** Although the unit tests passed, the first live evaluation and an interactive chat exposed several problems:
+
+- The critic treated any mention of a rejected best practice as a violation. When the advisor explained that `REL09-BP01` had been rejected, the critic requested a retry, and the new answer omitted the entire Reliability pillar (t29).
+- A request to record a single finding was interpreted by the critic as a full architecture review. This increased the number of model calls from six to ten for task t18b.
+- Because conversation history retained answer text rather than the original retrieval results, the advisor later questioned its own previous citation labels and withdrew both reviews.
+
+The critic was changed to distinguish actual finding lines from references to rejected findings, and the pillar coverage check was narrowed. Prompt v2 clarified the validity of citation labels from earlier answers. Prompt v3 corrected an unintended consequence of v2 by restricting the `Pillars covered:` line to actual architecture reviews.
+
+These changes improved the behaviour, but the critic still rejected some correct answers in the final runs (t22c). I learned that adding a validation layer does not automatically make an agent more reliable. The critic itself needs positive and negative test cases, especially for requests that do not require a full review.
+
+**Evidence:** [PR #51](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/51), commit `99a659a`, `src/agent/critic.py`, `prompts/agent_system_v2.txt`, `prompts/agent_system_v3.txt`, `prompts/CHANGELOG.md`; `REPORT-hw3.md`, sections 5 and 10.
+
+### 4. Budget limits: a successful test that did not prove enough
+
+**What I asked for.** Following the lecturer's feedback, I asked the coding agent to add an evaluation scenario demonstrating that the advisor stops when its dollar budget is exhausted (patch 25.3).
+
+**What the agent did well.** Before changing the code, Claude Code compared the lecturer's feedback with the existing evaluation set. Most requested scenarios were already covered. The dollar-based stop had unit tests but no live evaluation task, so it added t24b rather than introducing unnecessary application functionality.
+
+**What had to be rewritten and why.** The first run of t24b passed. However, the independent review found that the budget threshold was too close to the expected cost of another model call. A slightly different execution could have finished normally instead of exercising the budget stop. The reviewer also found that the text-based assertion could not meaningfully fail on the application's hard-stop message.
+
+The budget was reduced to $0.0008, a regression test was added using two stored traces, and the evaluation was changed to check the actual stop reason (`max_usd`) rather than the wording of the response.
+
+The second development run demonstrated the alternative wrap-up path, and all three final runs demonstrated the hard-stop path. The original runs were preserved. The dollar limit remains soft by one model call, as explained in the report.
+
+This episode reminded me that a passing test is only useful if it actually exercises the behaviour it was designed to verify.
+
+**Evidence:** [PR #55](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/55), commit `b11e813`, `evals/agent/results/2026-11-30-v3-run2/`, `evals/agent/results/2026-11-30-v3-run3/`; `REPORT-hw3.md`, section 7.
+
+### 5. System-level review: problems that individual diff reviews missed
+
+**What I asked for.** Before the final evaluation runs, I asked three separate agents to review the complete Stage 3 implementation from different perspectives: security, architecture and production readiness (patch 25.1).
+
+**What the agents did well.** The security review reported no Critical or High findings in steps 22–25. The broader reviews identified seven defects that had not been caught during the individual step reviews (F34–F40).
+
+**What had to be rewritten and why.** Some of the findings were particularly important from an architectural perspective:
+
+- Model-call retries could exceed the overall request timeout. A test with a simulated clock demonstrated a request taking 363 seconds despite a configured limit of 240 seconds. The retry logic was changed to respect the remaining request time.
+- A model call that failed permanently could cause the entire turn to be lost. Error handling was changed to preserve and return the partial result.
+- The `[y/N]` confirmation did not display two of the values that would be written. The confirmation was corrected so that the user could make a better-informed decision.
+
+Each fix was accompanied by a test that reproduced the original problem before the correction. A subsequent review of the hardening patch found five more issues, including an incorrect statement in the plan about whether error rows counted towards the pass rate.
+
+This was probably the most useful review from an architecture perspective. Reviewing individual diffs helped verify local changes, but it was not enough to understand how components behaved together. I would keep both levels of review in future projects.
+
+**Evidence:** [PR #53](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/pull/53), commit `aa0d40b`, `tests/test_agent_llm.py`; findings F34–F47 in section 6 of `docs/hw3-implementation-steps.md`; `REPORT-hw3.md`, section 2.2.
+
+## How I verified the generated code
+
+I used several levels of verification rather than relying on the coding agent's statement that a task was complete.
+
+| Verification | How it was used | Evidence |
 |---|---|---|
-| Tests | a failing test before a fix (the log records one slip: `format_labels` was written before its test); 393 tests before HW 3, 773 after patch 20.9 | `tests/test_agent_*.py`, `tests/test_mcp_*.py` |
-| The gate | `make check` (ruff, format, pytest, the lint of prompts and tasks) before every commit, and the same commands in CI on every pull request | `Makefile`, `.github/workflows/check.yml` |
-| Independent review | one per step, by an agent that did not write the code, before the commit; its findings were shown to Petro as written | the "Independent review" lines of each step in section 4 of the tracking file |
-| First runs kept | the first paid run of every task is stored as it came out, and a later fix is a new run directory | `evals/agent/results/` |
-| Pull request per step | one branch, one step, one pull request, merged by Petro | #48–#57 |
-| The log of corrections | one row per correction, with the commit | section 9 of the tracking file |
+| Unit and regression tests | A failing test before a fix was the rule. The log records one exception: `format_labels` was implemented before its test. The project grew from 393 tests before HW 3 to 773 after patch 20.9. | `tests/test_agent_*.py`, `tests/test_mcp_*.py` |
+| Integration tests | Real component interactions were tested, including communication with the MCP subprocess. | `tests/test_mcp_stdio.py`, PR #50 |
+| Automated quality gates | `make check` ran Ruff, formatting checks, pytest and prompt/task lint before commits; the checks also ran in CI on pull requests. | `Makefile`, `.github/workflows/check.yml` |
+| Independent diff reviews | A separate agent reviewed each step before the commit, and its findings were presented to me. | Section 4 of `docs/hw3-implementation-steps.md` |
+| Live evaluations and corrections | Actual model responses, tool arguments, stop reasons and failures were examined. Original runs were retained, and fixes produced new run directories. | `evals/agent/results/`, `REPORT-hw3.md` |
+| Git workflow | Each step had its own branch and pull request, with my approval before merging. | PRs #48–#57 |
+| Correction history | Corrections were recorded with their corresponding commits. | Section 9 of `docs/hw3-implementation-steps.md` |
 
-The independent reviews, as recorded in the tracking file (— means the number was not recorded):
+The review records also provide concrete evidence that the reviews were not simply a formality:
 
 | Step | Critical | Important | Minor |
-|---|---|---|---|
-| 21 housekeeping | — | 1 | 13 |
-| 22 agent core | — | 6 | — |
-| 23 MCP server | 0 | 4 | 9 |
-| 24 critic, memory, feedback | 0 | 6 | 11 |
-| 25 task set | 0 | 8 | 9 |
-| 25.1 hardening | 0 | 5 | 7 |
-| 25.2 task t32 | 1 | 2 | 4 |
-| 25.3 task t24b | 0 | 5 | 5 |
-| 20.8 live evals in CI | 0 | 4 | 9 |
-| 20.9 weekly approval | 0 | 3 | 7 |
+|---|---:|---:|---:|
+| 21 — housekeeping | — | 1 | 13 |
+| 22 — agent core | — | 6 | — |
+| 23 — MCP server | 0 | 4 | 9 |
+| 24 — critic, memory, feedback | 0 | 6 | 11 |
+| 25 — task set | 0 | 8 | 9 |
+| 25.1 — hardening | 0 | 5 | 7 |
+| 25.2 — task t32 | 1 | 2 | 4 |
+| 25.3 — task t24b | 0 | 5 | 5 |
+| 20.8 — live evals in CI | 0 | 4 | 9 |
+| 20.9 — weekly approval | 0 | 3 | 7 |
 
-The review of this step's own report is the freshest case: every number in it was right, and three
-of its explanations of failures were contradicted by the traces they cited (the first row of the
-log).
+A dash means that the number was not recorded in the tracking file.
 
-Two corrections went the other way and are worth their rows in the log. In patch 20.9 the agent
-"corrected" a true sentence of its own plan after one search that did not find the source; the
-review found the page. And in step 26 the registry of invented architectures, which Petro had not
-yet read, was given to a second model on his request: three statements of its README turned out
-imprecise against the AWS documentation (finding F57).
+The final evaluation was run three times on the same 36 tasks. The recorded results were 29, 32 and 34 passes, with a mean pass rate of approximately 90% across valid tasks. No finding was written without permission across the 123 requests. However, examination of the answers and traces showed that some passes were misleading, some failures were caused by the evaluation checks, and some invalid tasks concealed real problems. I therefore kept the original scores and documented the discrepancies instead of adjusting the checks after the final runs to obtain a better result.
+
+An important distinction in my verification process is the difference between replaying previous results and testing the current model. The original HW 2 CI gate replayed cached answers and judge verdicts on unchanged inputs. That was useful for reproducibility, but it could not detect a change in model behaviour. After the lecturer's feedback, patch 20.8 switched the RAG quality gate to live evaluations. The first live run made 64 new calls for $0.24 and passed all six thresholds, but faithfulness changed from 0.99 to 0.97 and the judge pass rate from 0.80 to 0.85. This is why I see replay tests and live evaluations as complementary rather than interchangeable.
+
+The evidence is in [`REPORT-hw2.md`](REPORT-hw2.md), section 7, `.github/workflows/evals.yml`, ADR-0014, and [GitHub Actions run 46477652233](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/46477652233). The Stage 3 agent evaluations are still run manually; the live RAG gate should not be confused with an automated agent evaluation gate.
+
+I also applied review to the generated documentation. In the HW 3 report, three explanations of failures were contradicted by the traces they referenced, even though the reported numbers were correct. In step 20.9, the coding agent tried to correct an accurate statement after failing to locate its source; the reviewer subsequently found the source. These cases showed that a confident explanation is not a substitute for evidence.
 
 ## Conclusions
 
-<!--
-TODO (Petro, about 1 hour): the conclusions are yours; nothing below this line is written by the
-coding agent. Questions that the episodes above raise, as a starting point only:
+For me, the main lesson of this homework was not that Claude Code can generate a large amount of code. It was learning how to organise the development process so that I can delegate implementation without losing control over the solution.
 
-1. Which kind of work would you give the coding agent again without a second thought, and which
-   would you now design yourself first?
-2. The same mistake came back three times (the phrase lists, episode 2). What would have stopped
-   it after the first time?
-3. A green test suite and a passing run were wrong in episodes 1, 3 and 4. What do you trust now
-   as evidence that something works?
-4. What did the independent reviews cost you in time, and which of them paid for itself?
-5. What will you change in CLAUDE.md or in the way you give a task before stage 4?
--->
+I would use the same approach again for implementing well-defined components, writing tests, preparing documentation and fixing defects. However, I would spend more time defining the contracts between components, security boundaries and acceptance criteria before asking the coding agent to start implementation. These decisions should not be left entirely to the agent.
 
-*To be written by Petro.*
+The MCP example changed how I look at generated tests. If an agent writes both the implementation and its mocks, they can share the same incorrect assumption. For critical integrations, I would require a test against the real component early in the development process.
+
+I also underestimated the difficulty of evaluating an agent, even though HW 2 had already given me experience with this problem. In HW 2, I manually labelled 17 answers to calibrate two LLM judges. Their initial agreement with my labels was 82% for correctness and 94% for faithfulness. When I reviewed the four disagreements, I changed two of my own labels; the other two remained judge errors. That experience showed me that neither an AI judge nor a human reference is automatically correct. I would not treat the higher agreement after re-checking only disagreements as independent validation.
+
+For Stage 4, I would keep deterministic checks for permissions, tool calls, database state and execution limits, and reuse the HW 2 approach of calibrated semantic judges for answer quality. I would improve it by giving the correctness judge access to cited sources and using new human-reviewed examples for calibration and held-out evaluation. The evidence from HW 2 is in [`REPORT-hw2.md`](REPORT-hw2.md), sections 6 and 8, and `evals/labels/calibration.jsonl`.
+
+Another thing I would change is the timing of system-level reviews. The independent reviews required additional iterations, but they found problems that the individual diff reviews missed. In particular, the timeout and partial-result issues would matter in a real service. I did not measure the time spent on reviews, so I cannot quantify their return in hours, but the defects found were enough to justify keeping this practice.
+
+As an AWS Data Architect, I would also review the evaluation architectures earlier. A late review by a second model identified three imprecise statements in the generated architecture documentation, and several planted gaps were too easy to detect (F57). An architecture advisor should be evaluated on realistic configurations that require reasoning across multiple components, not just reading an obviously incorrect field.
+
+Before Stage 4, I would update `CLAUDE.md` to require real integration tests for critical interfaces, explicit positive and negative acceptance cases, and system-level reviews at integration milestones. On the application side, my priorities would be team isolation for memory and findings, recovery from real MCP failures, and better validation of unsupported claims and critic behaviour.
+
+Overall, I see AI-first development as a practical way to build complex systems. The role of the engineer is not removed; more of the work moves towards design, specification, verification and understanding system behaviour. I would rather have a smaller set of features with evidence that they work than a larger implementation that only looks complete.
