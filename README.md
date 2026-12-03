@@ -17,7 +17,7 @@ Well-Architected lenses for retrieval.
 |---|---|---|
 | 1. Extraction | Extracts endpoint and quota tables from per-service PDFs; compares a paid model vs a local model against a gold set | HW 1 done — [`REPORT.md`](REPORT.md) |
 | 2. RAG | Answers architecture questions with a citation to a document and section for every claim, or "I don't know" | HW 2 done — [`REPORT-hw2.md`](REPORT-hw2.md) |
-| 3. Agent | Reviews a described architecture against best practices and limits: a loop with limits, six narrow tools (three behind its own MCP server), memory and feedback | HW 3 — [`REPORT-hw3.md`](REPORT-hw3.md) |
+| 3. Agent | Reviews a described architecture against best practices and limits: a loop with limits, six narrow tools (three behind its own MCP server), memory and feedback | HW 3 done — [`REPORT-hw3.md`](REPORT-hw3.md) |
 | 4. Service | API with auth, logging, monitoring and per-request cost | — |
 
 ## Data layout
