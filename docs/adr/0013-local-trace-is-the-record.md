@@ -24,6 +24,10 @@ traces in Langfuse too, and made it a mandatory deliverable on 25.11 (spec D16).
   warning. This fallback is for tests, CI, a clean clone and an outage, not a way to skip the deliverable:
   the three final runs are traced in Langfuse and `REPORT-hw3.md` links the traces of its three failures.
 - `make langfuse-check` verifies the keys and region with one test trace and no Claude call ($0).
+- *(Amended 02.12, patch 26.2)* **The local write does not fail a request either.** An `OSError` of
+  the trace file is logged and the request goes on, because the answer exists and a finding may be
+  written by then; that request has no line. The eval runner compares the number of lines with the
+  number of requests and scores such a task `error`: its checks would read a trace that is not there.
 
 ## Considered options
 

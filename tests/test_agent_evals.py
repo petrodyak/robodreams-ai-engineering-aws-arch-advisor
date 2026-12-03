@@ -1443,3 +1443,15 @@ def test_t22d_is_a_fault_on_the_model_call():
     assert checks["model_backoff"] == {"type": "model_backoff", "min_ms": waits_ms}
     assert "model_latency" not in checks
     assert checks["stop"]["in"] == ["answer"]
+
+
+def test_request_without_a_trace_line_is_an_error_row(tmp_path: Path):
+    """The checks read only the trace file. Since patch 26.2 a trace that cannot be written no
+    longer fails the request, so a task with a missing line must not be scored (its review)."""
+    from evals.agent.run import task_row
+    from tests.agent_fixtures import FakeLLM, turn
+
+    (tmp_path / "traces").write_text("not a folder", encoding="utf-8")
+    row = task_row(_TASK, _factory(FakeLLM(turn("an answer")), tmp_path), tmp_path)
+    assert row["status"] == "error"
+    assert "1 request(s) and 0 trace line(s)" in row["error"]

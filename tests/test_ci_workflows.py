@@ -34,7 +34,15 @@ def _triggers(path: str) -> bool:
 def test_check_runs_on_every_pull_request_and_calls_no_model():
     wf = _load("check.yml")
     assert "paths" not in (wf["on"]["pull_request"] or {})
-    assert _commands(wf) == ["uv sync --locked", "make check"]
+    assert _commands(wf) == [
+        "uv sync --locked",
+        "make check",
+        # compares files of the checkout and calls nothing (patch 26.2)
+        (
+            "git diff --exit-code -- docs/service-document.schema.json "
+            "architectures/architecture.schema.json"
+        ),
+    ]
     assert "ANTHROPIC_API_KEY" not in (WORKFLOWS / "check.yml").read_text(
         encoding="utf-8"
     )
@@ -188,3 +196,17 @@ def test_the_paid_step_is_only_in_the_evals_job():
         if any(s.get("run") == "make eval-live" for s in job["steps"])
     ]
     assert paying == ["evals"] and set(jobs) == {"approve", "evals"}
+
+
+def test_check_fails_on_a_stale_committed_schema():
+    # review v1, P3-05: `make check` writes both JSON Schemas again before pytest compares them
+    # with the code, so that comparison cannot fail in CI; the tree must be unchanged afterwards
+    commands = _commands(_load("check.yml"))
+    after = commands[commands.index("make check") + 1 :]
+    [diff] = [c for c in after if c.startswith("git diff --exit-code")]
+    for path in (
+        "docs/service-document.schema.json",
+        "architectures/architecture.schema.json",
+    ):
+        assert path in diff.split()
+        assert Path(path).is_file()

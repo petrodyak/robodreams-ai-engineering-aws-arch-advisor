@@ -649,3 +649,16 @@ def test_model_fault_hits_the_first_call_of_every_request(tmp_path: Path):
         assert [call["attempts"] for call in line["model_calls"]] == [3, 1]
         assert line["faults"] == ["429:model"]
     assert waits == [1.0, 2.0, 1.0, 2.0]
+
+
+def test_trace_failure_keeps_the_answer_and_the_history(tmp_path: Path):
+    # review v1, P2-11: a trace file that cannot be written loses neither the answer nor the turn
+    (tmp_path / "traces").write_text("not a folder", encoding="utf-8")
+    s = session(FakeLLM(turn("The answer.")), tmp_path)
+    s.tracer = Tracer(tmp_path / "traces" / "trace.jsonl")
+    result = s.ask("What is a workload?")
+    assert result.answer == "The answer."
+    assert [(m.role, m.text) for m in s.store.history(s.session_id)] == [
+        ("user", "What is a workload?"),
+        ("assistant", "The answer."),
+    ]

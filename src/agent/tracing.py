@@ -196,8 +196,17 @@ class Tracer:
             t._fail(error)
             raise
         finally:
-            self._write(t.line)
-            self._sink("end", t.trace_id, t.line)
+            try:
+                self._write(t.line)
+            except OSError as error:
+                # The answer is made and a finding may be written by now: a full disk or a
+                # read-only folder must not turn that into a failed request (review v1, P2-11)
+                log.warning(
+                    "the local trace was not written to %s: %s", self.path, error
+                )
+            finally:
+                # whatever the write did, the Langfuse trace is closed
+                self._sink("end", t.trace_id, t.line)
 
     def score(
         self, trace_id: str, name: str, value: float, comment: str | None

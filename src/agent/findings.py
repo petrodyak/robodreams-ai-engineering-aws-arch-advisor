@@ -184,11 +184,8 @@ def make_record_finding(ctx: FindingContext) -> ToolEntry:
 
         existing = ctx.store.find_finding(args.architecture_id, bp)
         if existing is not None and existing.status == "open":
-            # an open row follows the version it was seen on again, but read_only never writes
-            if existing.architecture_hash != arch_hash and ctx.autonomy != "read_only":
-                ctx.store.insert_or_reopen_finding(
-                    existing.model_copy(update={"architecture_hash": arch_hash})
-                )
+            # nobody is asked here, so nothing is written: the row keeps the version its summary
+            # and source were confirmed on (review v1, P2-01)
             return ToolOutcome(
                 text=f"already open since {existing.opened_at.isoformat()}",
                 is_error=False,
@@ -229,7 +226,10 @@ def make_record_finding(ctx: FindingContext) -> ToolEntry:
         if duplicate:
             raise ConnectionDropped()
         data = {"finding_id": outcome.finding_id, "status": outcome.status}
-        if (
+        if outcome.status == "already_open":
+            # another session wrote the row after the look above: say what this call did
+            text = f"already open since {outcome.since.isoformat()}"
+        elif (
             outcome.status == "reopened"
             and existing is not None
             and existing.resolved_at

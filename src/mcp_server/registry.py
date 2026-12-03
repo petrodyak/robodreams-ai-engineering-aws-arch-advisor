@@ -80,9 +80,17 @@ class InvalidArchitecture(Exception):
 
 
 def team_dir(root: Path, team: str) -> Path:
+    """The folder of `team`; ValueError for a bad name or a folder that is a link.
+
+    Every check below compares a file with its resolved folder, so a team folder that is itself a
+    link to another team's folder would pass them all (review v1, P2-03).
+    """
     if not re.fullmatch(TEAM_RE, team):
         raise ValueError(f"invalid team name {team!r}")
-    return root / team
+    folder = root / team
+    if folder.is_symlink():
+        raise ValueError(f"the folder of team {team!r} is a link, not a folder")
+    return folder
 
 
 def resolve_path(root: Path, team: str, architecture_id: str) -> Path:
@@ -102,7 +110,10 @@ def owner_of(root: Path, architecture_id: str) -> str | None:
     """The team whose folder holds `<architecture_id>.json`, by file name only (no file is opened)."""
     if not re.fullmatch(ARCH_ID, architecture_id):
         return None
-    for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+    # a link is nobody's team folder (see `team_dir`)
+    for folder in sorted(
+        p for p in root.iterdir() if p.is_dir() and not p.is_symlink()
+    ):
         if (folder / f"{architecture_id}.json").is_file():
             return folder.name
     return None

@@ -74,7 +74,11 @@ def check_startup() -> int:
     description=TEXT["list_architectures"]["description"], annotations=READ_ONLY
 )
 def list_architectures() -> dict:
-    rows, broken = list_team(REGISTRY, _team())
+    try:
+        rows, broken = list_team(REGISTRY, _team())
+    except ValueError as error:
+        # the team folder became a link after the start (patch 26.2)
+        raise ToolError(str(error)) from error
     return {"architectures": rows, "unreadable_files": broken}
 
 

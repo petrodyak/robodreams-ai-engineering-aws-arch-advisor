@@ -378,3 +378,54 @@ def test_backoff_of_a_model_call_is_in_the_trace_and_in_langfuse(tmp_path: Path)
         s for s in client.log if s[0] == "start" and s[2].get("as_type") == "generation"
     ]
     assert [g[2]["metadata"]["backoff_ms"] for g in generations] == [3000, 0]
+
+
+class RecordingSink:
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def __getattr__(self, name):
+        return lambda *_args, **_kwargs: self.calls.append(name)
+
+
+def _unwritable(tmp_path: Path) -> Path:
+    """A trace path whose folder cannot be made: its parent is a file."""
+    (tmp_path / "traces").write_text("not a folder", encoding="utf-8")
+    return tmp_path / "traces" / "chat.jsonl"
+
+
+def test_trace_write_failure_does_not_fail_the_request(tmp_path: Path, caplog):
+    # review v1, P2-11: the answer is made and a finding may be written by then; an `OSError` of
+    # the trace file is reported, the Langfuse trace is still closed and the request goes on
+    sink = RecordingSink()
+    tracer = Tracer(_unwritable(tmp_path), langfuse=sink)
+    with tracer.request(1, "q", META) as t:
+        t.end(_result())
+    assert sink.calls == ["start", "end"]
+    assert "local trace was not written" in caplog.text
+
+
+def test_trace_write_failure_does_not_hide_the_error_of_the_request(tmp_path: Path):
+    tracer = Tracer(_unwritable(tmp_path))
+    with pytest.raises(RuntimeError, match="boom"), tracer.request(1, "q", META):
+        raise RuntimeError("boom")
+
+
+def test_any_trace_write_failure_still_closes_the_langfuse_trace(
+    tmp_path: Path, monkeypatch
+):
+    # review of patch 26.2: an error of the write that is not an `OSError` is raised, after the
+    # Langfuse trace was closed
+    sink = RecordingSink()
+    tracer = Tracer(tmp_path / "chat.jsonl", langfuse=sink)
+
+    def broken(_line: dict) -> None:
+        raise ValueError("cannot be written")
+
+    monkeypatch.setattr(tracer, "_write", broken)
+    with (
+        pytest.raises(ValueError, match="cannot be written"),
+        tracer.request(1, "q", META) as t,
+    ):
+        t.end(_result())
+    assert sink.calls == ["start", "end"]

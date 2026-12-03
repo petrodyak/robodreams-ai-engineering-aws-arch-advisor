@@ -48,9 +48,17 @@ retrieval-candidates:
 retrieval-eval:
 	uv run python -m evals.run retrieval
 
+# The question of `make ask Q="..."` and `make agent-ask Q="..."` reaches Python as one argument and
+# is never run. With "$(Q)" in a recipe the shell parsed the question as its own source (review v1,
+# P2-04). `$(value Q)` takes it without make expanding it, `:=` keeps it that way, and the recipes
+# read it from the environment ("$$QUESTION"). `unexport Q`: make passes a command-line variable to
+# every recipe and expands it on the way, which would still run a `$(shell ...)` in the question.
+export QUESTION := $(value Q)
+unexport Q
+
 # HW 2 one question: make ask Q="..." -> the cited answer, its sources and the cost (one Claude call)
 ask:
-	uv run python -m src.rag.answer "$(Q)"
+	uv run python -m src.rag.answer "$$QUESTION"
 
 # HW 2 answer eval: the cost estimate (free), the cached answer run, and the k = 3 / 5 / 8 sweep;
 # RAG_PROMPT=v2 measures another prompt version without editing config/rag.yaml (also for score)
@@ -142,7 +150,7 @@ agent:
 	uv run python -m src.agent.cli $(if $(FAULTS),--faults $(FAULTS)) $(if $(filter adversarial,$(OVERLAY)),--overlay)
 
 agent-ask:
-	uv run python -m src.agent.cli --yes-never --ask "$(Q)"
+	uv run python -m src.agent.cli --yes-never --ask "$$QUESTION"
 
 agent-eval:
 	uv run python -m evals.agent.run $(ARGS)

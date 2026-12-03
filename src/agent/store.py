@@ -167,10 +167,23 @@ class Store:
 
     def add_message(self, session_id: int, role: Role, text: str, meta: dict) -> None:
         with self._conn:
-            self._conn.execute(
-                "INSERT INTO messages (session_id, role, text, meta, created_at) VALUES (?, ?, ?, ?, ?)",
-                (session_id, role, text, json.dumps(meta), datetime.now().isoformat()),
-            )
+            self._insert_message(session_id, role, text, meta)
+
+    def add_exchange(
+        self, session_id: int, question: str, answer: str, meta: dict
+    ) -> None:
+        """One turn, the question and its answer, in one transaction: both rows or neither."""
+        with self._conn:
+            self._insert_message(session_id, "user", question, {})
+            self._insert_message(session_id, "assistant", answer, meta)
+
+    def _insert_message(
+        self, session_id: int, role: Role, text: str, meta: dict
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO messages (session_id, role, text, meta, created_at) VALUES (?, ?, ?, ?, ?)",
+            (session_id, role, text, json.dumps(meta), datetime.now().isoformat()),
+        )
 
     def history(self, session_id: int) -> list[StoredMessage]:
         rows = self._conn.execute(
@@ -347,10 +360,15 @@ class Store:
     def insert_or_reopen_finding(self, f: FindingRow) -> RecordOutcome:
         """Insert a new finding, report an open one, or reopen a resolved one, in one transaction.
 
-        An open row keeps its date; only its architecture hash follows the version it was seen on
-        again (spec §11 edge cases). A resolved row is reopened with the new evidence.
+        An open row is reported and not changed (spec §11 edge cases). A resolved row is reopened
+        with the new evidence and the architecture version it was seen on.
+
+        `BEGIN IMMEDIATE` takes the write lock before the look at the row. Without it sqlite3 opens
+        the transaction only at the first INSERT or UPDATE, so two connections could both see "no
+        row" and both insert (review v1, P2-08).
         """
         with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
             row = self._conn.execute(
                 "SELECT id, status, opened_at FROM findings "
                 "WHERE architecture_id = ? AND best_practice = ?",
@@ -376,10 +394,6 @@ class Store:
                     status="recorded", finding_id=int(cur.lastrowid), since=None
                 )
             if row["status"] == "open":
-                self._conn.execute(
-                    "UPDATE findings SET architecture_hash = ? WHERE id = ?",
-                    (f.architecture_hash, row["id"]),
-                )
                 return RecordOutcome(
                     status="already_open",
                     finding_id=row["id"],
