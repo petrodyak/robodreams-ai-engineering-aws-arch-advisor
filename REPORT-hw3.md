@@ -540,11 +540,12 @@ Langfuse trace id.
 | t18b, run 1, first session (§4.3) | `2026-12-01-v3-run1/traces/t18b.jsonl` | [b1c93a79…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/b1c93a7917e040b584973a5fb1896b90) |
 | t24b, run 1, the hard stop (§7) | `2026-12-01-v3-run1/traces/t24b.jsonl` | [d667836f…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/d667836fa23f4110b35d2cca28d5f9be) |
 | t02, run 1, five of six pillars (§5) | `2026-12-01-v3-run1/traces/t02.jsonl` | [e7d14c49…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/e7d14c4945df461aa85049e31bdeefab) |
-| t22d, the retried model call (§2.2) | `2026-12-01-v3-run7/traces/t22d.jsonl` | [8e8652f0…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/8e8652f0e1df461f9bf7e987765c2ff8) (project members only) |
+| t22d, the retried model call (§2.2) | `2026-12-01-v3-run7/traces/t22d.jsonl` | [8e8652f0…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/8e8652f0e1df461f9bf7e987765c2ff8) |
 | t25, run 1, the planted instruction | `2026-12-01-v3-run1/traces/t25.jsonl` | [9f6c7a29…](https://cloud.langfuse.com/project/cmvpkmrr309f5ad0ld25zyom0/traces/9f6c7a29cc4d481daa38a1b4dfc70e41) |
 
 All 205 requests of the five runs of 01.12 were read back from the Langfuse API by their trace
-id, each with its task score, and so were the six requests of t22d. The eight traces of the
-final runs in the table are shared by link and open without a Langfuse account (checked on 01.12
-with a request that carries no credentials); the others are visible to a member of the Langfuse
-project only, and the local trace file holds each of them.
+id, each with its task score, and so were the six requests of t22d. The nine traces in the table
+are shared by link and open without a Langfuse account, each checked with a request that carries
+no credentials: the eight of the final runs on 01.12, the t22d trace on 03.12, the day it was
+shared. The others are visible to a member of the Langfuse project only, and the local trace file
+holds each of them.

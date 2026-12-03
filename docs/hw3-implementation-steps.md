@@ -79,7 +79,8 @@ Apply to every step and are not repeated in the steps:
 | 25.4 | The backoff of the model call in a run (the HW 3 lecturer's second remark): the fault `429:model`, the measured `backoff_ms` of a model call in the trace, task t22d and its runs; made after the final runs of step 26 | `patch-25.4-model-call-fault` | read the t22d result ~5 min; share its Langfuse trace by link | faults (4), task set and report (2, part) | 01.12 | ✅ PR #59 (af2a8f0) |
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ✅ PR #58 (c8c9fac) |
 | 26.1 | `REFLECTION.md` in the first person, with Petro's conclusions, in place of the coding agent's draft of step 26 | `patch-26.1-reflection-own-words` | written by Petro, 01.12 | reflection (3 + 3) | 02.12 | ✅ PR #60 (e79d1f5) |
-| 26.2 | Hardening after a review of the whole repository by agents of another vendor (02.12, 13 P2 and 10 P3 findings): the seven fixes that are small and change no result of the final runs; the rest recorded as F62–F70 | `patch-26.2-review-v1-hardening` | review ~30 min | control (4), permissions (3), repository (2): no new feature, the existing claims made true | 02.12 | 🔄 PR #61 |
+| 26.2 | Hardening after a review of the whole repository by agents of another vendor (02.12, 13 P2 and 10 P3 findings): the seven fixes that are small and change no result of the final runs; the rest recorded as F62–F70 | `patch-26.2-review-v1-hardening` | review ~30 min | control (4), permissions (3), repository (2): no new feature, the existing claims made true | 02.12 | ✅ PR #61 (fe7fd74) |
+| 26.3 | The closing rows of HW 3 after the last merge: row 26.2 names its merge, `CLAUDE.md` and README no longer call stage 3 the current one, the t22d trace of `REPORT-hw3.md` §12 is shared by link | `patch-26.3-hw3-closing-rows` | share the trace ~1 min | repository (2): no code, three texts made true | 03.12 | 🔄 |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
 six-pillar coverage of a review (D25), the limits, the confirmation gate, the 403 tasks.
@@ -493,7 +494,7 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
 - **Done when:** `make check` green; t22d fails a run in which the first model call was not
   retried or spent no time waiting, or in which a later call was retried too; every run is recorded
   as it came out.
-- **Open:** Petro reads the t22d result and decides whether its Langfuse trace is shared by link.
+- **Open:** Petro reads the t22d result. Its Langfuse trace is shared by link since 03.12 (patch 26.3).
   The three final runs were not repeated: with no fault the path of a model call is unchanged.
 - **Affects stage 4:** a model call in the trace has a new key, `backoff_ms`. No key was renamed or
   removed, so `schema` stays 1; a line written before this patch has no such key.
@@ -581,6 +582,21 @@ merge). The task-level detail (interfaces, tests) is in the plan file.
     `max_seconds` (longest 53 s of 240), the 3 `already open` answers were on one version.
   - **Independent review: 0 Critical, 2 Important, 14 Minor.** Both Important fixed, test first:
     make still ran a `$(shell …)` of the question, and a task with no trace line was scored.
+
+### Patch 26.3 — The closing rows of HW 3
+
+- **Goal:** after PR #61 nothing of HW 3 is left to build, and three texts were no longer true: row
+  26.2 read "in progress", `CLAUDE.md` named stage 3 as the current stage, and `REPORT-hw3.md` §12
+  said the t22d trace opens for project members only (Petro shared it by link on 03.12).
+- **Files:** this file, `CLAUDE.md`, `README.md` (the stage table), `REPORT-hw3.md` (§12),
+  `docs/coding-agent-memory.md` (rule 6 withdrawn on Petro's word: no `docs/project-plan.md`). No
+  code, prompt, task, check or run was changed.
+- **Done when:** `make check` green; the t22d link answers a request that carries no credentials.
+- **Open:** Petro sends the repository link (not sent when this patch was written, 03.12). Two
+  prerequisites of section 2 stay ⬜: the check of the task set and the lesson 14 feedback.
+- **Done:** row 26.2 names its merge (fe7fd74). The t22d trace was read on 03.12 with a request that
+  carries no credentials: HTTP 200, `public: true`, as a trace shared on 01.12, while a trace that
+  was not shared answered 401. `REPORT-hw3.md` §12 has nine shared links.
 
 ## 5. Run matrix and budget
 
@@ -680,6 +696,7 @@ From spec §17:
 
 | Date | What changed |
 |---|---|
+| 03.12 | Patch 26.3 added (Petro's "yes", 03.12): a documentation patch after the last merge. Row 26.2 gets its merge sha, `CLAUDE.md` and README stop calling stage 3 the current one, and the ninth Langfuse link of `REPORT-hw3.md` §12 is shared. No code and no run |
 | 02.12 | Patch 26.2 added (Petro's "ok" on its plan, 02.12): a review of the whole repository by three Codex reviewer agents, run by Petro, found 23 things. The plan sorted them into seven fixes for today, six items for an HW 2 patch after the deadline (20.10: they change files that start a paid live run) and the rest for stage 4 (F69, HW 1 code, is not planned); four were already recorded (F41, F43, F47, F48). Chosen for today: only what changes no result of the final runs, so that `REPORT-hw3.md` still describes the code. Spec amended 02.12. Row 26.1 carries its merge sha |
 | 02.12 | Patch 26.1 added (Petro's word to commit, 02.12): PR #58 was merged with the conclusions of `REFLECTION.md` open, and Petro's own edition of the file (01.12) stayed uncommitted on `step-26-report`. It is a follow-up patch cut from `main`, because that branch's pull request is merged. Row 25.4 carries its merge sha |
 | 01.12 | Patch 25.4 added after step 26 (Petro's question of 01.12 and his "ok" on its plan): a fault on the model call (`429:model`) and task t22d, so that a run shows the backoff of the model call. The final runs are not repeated; the patch is made in a git worktree on a branch cut from `step-26-report` while PR #58 waits for the conclusions of `REFLECTION.md`. After its review (Petro's choice of the exact fix) a model call in the trace gains `backoff_ms`, which a stage 4 reader of traces must expect to be missing in older lines |
@@ -747,7 +764,8 @@ What the coding agent generated and what had to be corrected; the source of `REF
 ## 10. Pre-submission check (step 26)
 
 `docs/hw3-brief.md`, line by line. The evidence is a path in this repository, checked on 01.12 in
-step 26 (the rows on `REFLECTION.md` again on 02.12, patch 26.1); a row that is not complete says
+step 26 (the rows on `REFLECTION.md` again on 02.12, patch 26.1; the Langfuse row on 03.12, patch
+26.3); a row that is not complete says
 **Open**.
 
 ### Criteria (40 points)
@@ -780,4 +798,4 @@ step 26 (the rows on `REFLECTION.md` again on 02.12, patch 26.1); a row that is 
 | coding agent's instructions in the repository | `CLAUDE.md`, `docs/GIT_RULES.md`, `docs/coding-agent-memory.md` (refreshed 01.12, rule 7 added) |
 | README: the agent, its tools, how to run the agent and the MCP server, why MCP, memory and feedback | `README.md` "Stage 3: Agent (HW 3)": the diagram and commands, "The tools", "Why MCP for the registry and the quotas", "Memory", "How feedback changes the next answer", "Tracing" |
 | technical: Python 3.12, one command, keys in `.env`, cost per 1,000 requests | `pyproject.toml` (`requires-python = ">=3.12"`), `make agent`, `.env.example`, `REPORT-hw3.md` §9 (≈ $0.8 per 1,000 questions, ≈ $11 per 1,000 reviews) |
-| Langfuse (mandatory for this project, D16) | the final runs and both ablations were traced: all 205 requests were read back from the Langfuse API by trace id on 01.12, each with its task score; `REPORT-hw3.md` §12 links eight of them, shared by link (a ninth link, the t22d trace of patch 25.4, opens for project members only): each opened without credentials on 01.12 (HTTP 200, `public: true`), while a trace that was not shared answered 401 |
+| Langfuse (mandatory for this project, D16) | the final runs and both ablations were traced: all 205 requests were read back from the Langfuse API by trace id on 01.12, each with its task score; `REPORT-hw3.md` §12 links eight of them and the t22d trace of patch 25.4, all nine shared by link: the eight opened without credentials on 01.12 (HTTP 200, `public: true`), the ninth on 03.12 (patch 26.3), while a trace that was not shared answered 401 |

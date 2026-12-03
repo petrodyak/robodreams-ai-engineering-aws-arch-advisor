@@ -12,8 +12,8 @@ I am taking the AI Engineering course (RobotDreams, cohort 2). This repository i
 
 1. **Structured extraction** — extracting endpoint and service quota tables from the AWS General Reference PDFs (one per service). Comparison of a paid and a local model. Done (HW 1, submitted 27.10).
 2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11; patch 20.8 after that feedback is PR #56).
-3. **Agent** — multi-step tasks with tools (AWS architecture review). ← **current stage (HW 3, deadline 02.12 23:59)**
-4. **Service** — API, security, monitoring, cost tracking.
+3. **Agent** — multi-step tasks with tools (AWS architecture review). Done (HW 3, deadline 02.12 23:59; the report is PR #58, merged 01.12; the hardening after the repository review is PR #61, merged 03.12).
+4. **Service** — API, security, monitoring, cost tracking. ← **next stage (HW 4, not started)**
 
 **The direction is fixed — do not suggest changing it.**
 If a decision at the current stage affects later stages (data structure, file names, JSON format), say so explicitly.

@@ -2,7 +2,9 @@
 
 Copied on **25.11** (step 21) from Claude Code's auto-memory for this project, which lives outside the
 repository (`~/.claude/projects/<project>/memory/`), and refreshed on **01.12** (step 26: rule 7 is
-new, rules 1–6 are unchanged there). The HW 3 brief wants the instructions the coding agent worked
+new, rules 1–6 are unchanged there). On **03.12** rule 6 was withdrawn there (patch 26.3); its text
+stays here, because the agent worked with it through HW 3.
+The HW 3 brief wants the instructions the coding agent worked
 with in the repository; most of them are in [`CLAUDE.md`](../CLAUDE.md) and
 [`GIT_RULES.md`](GIT_RULES.md), and these are the rest. [`REFLECTION.md`](../REFLECTION.md) names this
 file.
@@ -85,6 +87,9 @@ README and one row in `CLAUDE.md` "Read before you work on…".
   D7 ("written after HW 2, not inside it").
 - **How to apply:** in any session after 20.11, if it is not done yet, remind Petro and show the section
   outline first; write nothing until his "ok". The memory is deleted once the file is merged.
+- **Withdrawn on 03.12 (Petro):** the file was never written and the memory is deleted. The reason
+  for it no longer holds: HW 2 and HW 3 each got a spec of their own, and the spec of HW 4 will be
+  written from its brief and the findings deferred to stage 4.
 
 ## 7. Parallel sessions share the checkout (project, 30.11)
 
