@@ -271,6 +271,10 @@ def run_turn(
 
         results = []
         for use in t.tool_uses:
+            # no tool starts after the deadline, a write least of all: the tools before it in
+            # this batch may have spent the time that was left (review v1, P2-09)
+            if elapsed(state, clock()) >= limits.max_seconds:
+                return finish(partial_result(state, "max_seconds"), "max_seconds", True)
             key = _repeat_key(use.name, use.input)
             if state.repeats[key] >= limits.max_repeats:
                 on_event("repeat", {"name": use.name, "input": use.input})

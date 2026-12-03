@@ -302,3 +302,29 @@ def test_read_only_never_updates_an_open_row():
     outcome = record(ctx)
     assert outcome.text.startswith("already open")
     assert store.findings()[0].architecture_hash == "hash-1"
+
+
+def test_open_row_is_not_changed_by_a_repeat_on_a_new_version():
+    # review v1, P2-01: `already open` asks nobody, so it writes nothing. The row keeps the hash
+    # of the version its summary and source were confirmed on
+    ctx, store, confirm = context()
+    record(ctx)
+    before = store.findings()[0]
+    confirm.answer = False  # what `--yes-never` answers
+    ctx.arch_hashes[ARCH] = "hash-2"
+    outcome = record(ctx, summary="Another text for the same gap.")
+    assert outcome.text.startswith("already open")
+    assert store.findings()[0] == before
+    assert len(confirm.calls) == 1
+
+
+def test_row_written_by_another_session_is_reported_as_already_open(monkeypatch):
+    # review v1, P2-08: the answer names what the write did, not what the first look expected
+    ctx, store, _ = context()
+    record(ctx)
+    monkeypatch.setattr(
+        store, "find_finding", lambda *_: None
+    )  # the row came after the look
+    again = record(ctx)
+    assert again.text == "already open since 2026-11-24"
+    assert again.data["status"] == "already_open"

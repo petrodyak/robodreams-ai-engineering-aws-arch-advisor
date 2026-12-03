@@ -208,6 +208,11 @@ configured one and the time left of `max_seconds`. The stop reason is one of `an
 max_tokens | max_usd | max_seconds | max_repeats | truncated | refusal | error` and is written to every
 trace.
 
+*(Amended 02.12, patch 26.2)* `max_seconds` is also checked before every tool of a batch. The tools of
+one model turn run one after another, so a tool, a write included, could start after the deadline; the
+request now stops there as `max_seconds` with the partial result. The token and dollar limits are
+unchanged: checked before a model call, soft by that one call.
+
 *(Amended 30.11)* The time left of `max_seconds` bounds the transport retries of a model call too: each
 attempt's HTTP timeout and each backoff is cut to it, and once none is left the call is not tried again
 and the request stops as `max_seconds` with the partial result of stage 2 below. Before, the timeout
@@ -404,7 +409,9 @@ trace. The wrapper's retries are attempts of one tool call: the trace counts the
 - **Server checks, independent of the client's schema:** the id pattern; the path is built by code from
   `TEAM` and the id, `resolve()`d and checked to lie inside `architectures/<TEAM>/`; the service is in the
   allow-list; files are validated against the schema when read. No SQL, no shell, no generic file read,
-  no write tool.
+  no write tool. *(Amended 02.12, patch 26.2)* A team folder that is a symbolic link is refused, at
+  startup and on every call: the checks above compare a file with its resolved folder, so a folder
+  linked to another team's folder passed all of them.
 - **Denial:** an architecture of another team raises `ToolError("access denied (403): architecture
   '<id>' is not available to team '<TEAM>'")`. This follows the brief ("немає доступу (403)") and not
   lesson 12, which hides existence behind "not found"; the agent learns that the id exists, never its
@@ -425,7 +432,11 @@ trace. The wrapper's retries are attempts of one tool call: the trace counts the
   touches SQLite there: labels are assigned on the main thread once the result is back. The tools that
   write (`record_finding`, `remember`) run on the main thread, which owns the only SQLite connection,
   with SQLite's busy timeout set to `tool_timeout_s`. So no write is ever left running in an abandoned
-  thread, and `sqlite3`'s one-thread rule is never broken.
+  thread, and `sqlite3`'s one-thread rule is never broken. *(Amended 02.12, patch 26.2)* Two agent
+  processes can share `var/agent.db`, so `record_finding` looks at the row inside its write
+  transaction (`BEGIN IMMEDIATE`): the second process waits and then finds the row, where it used
+  to fail on the `UNIQUE` constraint or reopen the finding a second time. The two `messages` rows of
+  a turn are written in one transaction.
 - Tests: unit tests (path traversal, bad id, another team, unknown service, broken JSON, no `TEAM`, an
   unknown team) and one integration test that starts the real server over stdio and checks its
   environment *(amended 25.11)*.
@@ -548,8 +559,10 @@ in stage 4 has a place for its `ALTER`:
 - **Edge cases** *(amended 25.11)*: `/down` without a comment records the score and stores no rule.
   `/reject` before any `get_architecture` in the session is an error (there is no architecture to attach
   it to); otherwise it applies to the architecture read last. `/reject` of a best practice that has an
-  open finding sets that row to `resolved`, with the reason. `already open` on a changed architecture
-  updates the row's `architecture_hash`. The architecture hash is the sha256 of the canonical JSON
+  open finding sets that row to `resolved`, with the reason. *(Amended 02.12, patch 26.2)* `already open` writes
+  nothing, on a changed architecture too: nobody is asked there, and the row keeps the
+  `architecture_hash` of the version its summary and source were confirmed on (until this patch the
+  hash was updated with no question). The architecture hash is the sha256 of the canonical JSON
   (sorted keys) without the `updated` field, so a formatting change or a new date does not void a
   rejection.
 
@@ -561,6 +574,9 @@ in stage 4 has a place for its `ALTER`:
   *(Amended 30.11)* Each line also carries `schema` (1), `ts` (UTC, the start of the request), `model`,
   `effort`, `team`, `run_id` and `tools_version`, so cost per day or per model and the run a line
   belongs to can be read from the record alone (ADR-0013); the lines of 25.11 have none of these keys.
+  *(Amended 02.12, patch 26.2)* An `OSError` of the trace file is logged as a warning and does not
+  fail the request: by then the answer exists and a finding may be written. That request has no line,
+  and the eval runner scores a task with a missing line as `error` (ADR-0013).
 - **Langfuse, mandatory** (D16, amended 25.11; Python SDK v4, OpenTelemetry; keys `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
   `LANGFUSE_BASE_URL` in `.env`; `LANGFUSE_HOST` is deprecated in v4): one trace per request, grouped by
   session id; a generation per Claude call (model, usage, cost); a span per tool call, MCP ones included;

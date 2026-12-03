@@ -557,3 +557,58 @@ def test_only_a_failed_model_call_sets_the_result_error():
     assert over.stop == "error"
     assert over.error is None  # the agent's own failure: paid, counted and scored
     assert "100K" in over.answer
+
+
+def test_no_tool_starts_after_the_deadline():
+    # review v1, P2-09: the limits were read before a model call only, so the second tool of a
+    # batch, here a write, started 10 s after `max_seconds`
+    clock = Clock()
+    ran: list[str] = []
+
+    def slow_search(args: Query) -> ToolOutcome:
+        clock.now += 250
+        ran.append("search_corpus")
+        return ToolOutcome(text="<document>a</document>", is_error=False)
+
+    def write(args: Query) -> str:
+        ran.append("record_finding")
+        return "recorded"
+
+    reg = {
+        "search_corpus": ToolEntry(fn=slow_search, args_model=Query, read_only=True),
+        "record_finding": ToolEntry(fn=write, args_model=Query, read_only=False),
+    }
+    llm = FakeLLM(
+        turn(
+            tool_uses=[
+                ("search_corpus", {"query": "a"}),
+                ("record_finding", {"query": "x"}),
+            ]
+        ),
+        turn("never"),
+    )
+    result, _ = go(llm, reg=reg, clock=clock)
+    assert ran == ["search_corpus"]
+    assert (result.stop, result.partial) == ("max_seconds", True)
+    assert len(llm.requests) == 1
+    assert "searches run" in result.answer
+
+
+def test_time_waited_at_a_confirmation_does_not_stop_the_batch():
+    # review of patch 26.2: the person's five minutes at [y/N] are not the request's time, so the
+    # tool after the write still runs
+    clock = Clock()
+    calls: list[str] = []
+    llm = FakeLLM(
+        turn(
+            tool_uses=[
+                ("record_finding", {"query": "x"}),
+                ("search_corpus", {"query": "a"}),
+            ]
+        ),
+        turn("done"),
+    )
+    result, _ = go(llm, reg=registry(calls, clock=clock), clock=clock)
+    assert clock.now - 1000.0 >= 300
+    assert calls == ["a"]
+    assert result.stop == "answer"

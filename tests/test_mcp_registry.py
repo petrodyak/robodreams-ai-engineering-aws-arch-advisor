@@ -172,3 +172,20 @@ def test_team_must_match_folder(tmp_path: Path):
     with pytest.raises(InvalidArchitecture) as error:
         load_architecture(planted)
     assert error.value.field == "team"
+
+
+def test_team_folder_that_is_a_link_is_refused(tmp_path: Path):
+    # review v1, P2-03: a team folder replaced by a link to another team's folder gives no access
+    root = tmp_path / "architectures"
+    shutil.copytree(REGISTRY, root)
+    shutil.rmtree(root / "data-platform")
+    (root / "data-platform").symlink_to(root / "payments", target_is_directory=True)
+    with pytest.raises(ValueError, match="link"):
+        team_dir(root, "data-platform")
+    with pytest.raises(ValueError, match="link"):
+        resolve_path(root, "data-platform", "payments-core")
+    with pytest.raises(ValueError, match="link"):
+        list_team(root, "data-platform")
+    # the real folder still owns the file; the link is nobody's team
+    assert owner_of(root, "payments-core") == "payments"
+    assert resolve_path(root, "payments", "payments-core").is_file()

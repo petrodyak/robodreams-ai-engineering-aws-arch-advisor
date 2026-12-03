@@ -118,6 +118,9 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 │   ├── check.yml                # make check on every PR and on main; no model call
 │   └── evals.yml                # HW 2: live evals when a PR changes the RAG, weekly after an approval, on demand
 ├── tests/
+├── reviews/                     # reviews of the whole repository by other agents (v1: 02.12)
+├── .codex/agents/               # the three reviewer agents of that review (Codex): review tooling, not the project's stack
+├── .agents/skills/              # validate-project: the skill that runs the three reviewers
 └── docs/
     ├── GIT_RULES.md             # branches, commits, PRs, gates (make check)
     ├── Implementation_steps.md  # HW 1 plan + execution log: status, next step, deferred findings

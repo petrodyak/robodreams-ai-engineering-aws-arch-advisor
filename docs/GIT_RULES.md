@@ -33,8 +33,10 @@ No type checker yet — deliberately deferred to keep the toolchain minimal.
 
 - Red tree → no commit, no review, no PR. Fix first.
 - Run all of them, even when an earlier one fails, so one round trip reports every problem.
-- CI runs the **identical** commands on every PR. A green local run that goes red in CI is a bug
-  in one of the two, and it gets fixed, not worked around.
+- CI runs `make check` on every PR and then checks that the committed JSON Schemas are current
+  (`git diff --exit-code` on the two schema files, patch 26.2): `make check` regenerates them, so a
+  regenerated schema that was not committed is red in CI by design. Any other green local run that
+  goes red in CI is a bug in one of the two, and it gets fixed, not worked around.
 - **Never change an expected value to turn a test green.** Fix the code, or mark the test as a
   known failure with its reason and carry it to the next unit of work. A weakened assertion must
   never enter a commit.

@@ -29,3 +29,8 @@ jobs:
 
       - name: make check (ruff + pytest + agent lint)
         run: make check
+
+      # `make check` writes both JSON Schemas again before pytest compares them with the code, so
+      # a stale committed schema passes that comparison here. The tree must be unchanged afterwards
+      - name: the committed JSON Schemas are current
+        run: git diff --exit-code -- docs/service-document.schema.json architectures/architecture.schema.json

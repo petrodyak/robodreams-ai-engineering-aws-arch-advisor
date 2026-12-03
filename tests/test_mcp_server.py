@@ -103,6 +103,36 @@ def test_unknown_team_exits(monkeypatch, capsys):
     assert "TEAM is not set" in capsys.readouterr().err
 
 
+def test_server_does_not_start_on_a_linked_team_folder(
+    monkeypatch, tmp_path: Path, capsys
+):
+    # review v1, P2-03: TEAM names a folder that is a link to another team's folder
+    root = tmp_path / "architectures"
+    (root / "payments").mkdir(parents=True)
+    (root / "data-platform").symlink_to(root / "payments", target_is_directory=True)
+    monkeypatch.setattr(srv, "REGISTRY", root)
+    monkeypatch.setenv("TEAM", "data-platform")
+    assert srv.check_startup() == 1
+    assert "unknown team 'data-platform'" in capsys.readouterr().err
+
+
+def test_list_on_a_linked_team_folder_says_why(monkeypatch, tmp_path: Path):
+    # review of patch 26.2: the folder became a link after the server started
+    root = tmp_path / "architectures"
+    (root / "payments").mkdir(parents=True)
+    (root / "data-platform").symlink_to(root / "payments", target_is_directory=True)
+    monkeypatch.setattr(srv, "REGISTRY", root)
+    monkeypatch.setenv("TEAM", "data-platform")
+
+    async def call():
+        async with Client(srv.server) as client:
+            return await client.call_tool("list_architectures", {})
+
+    result = asyncio.run(call())
+    assert result.is_error
+    assert "is a link" in result.content[0].text
+
+
 def test_server_runs_from_another_cwd(monkeypatch, tmp_path: Path):
     monkeypatch.chdir(tmp_path)
     assert srv.check_startup() == 0

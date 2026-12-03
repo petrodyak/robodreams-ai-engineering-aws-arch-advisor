@@ -1,8 +1,12 @@
 """The SQLite store of the agent (spec §11, D13, D14)."""
 
+import sqlite3
+import threading
 from datetime import date, datetime, timedelta
 
-from src.agent.store import FindingRow, Store
+import pytest
+
+from src.agent.store import FindingRow, RecordOutcome, Store
 
 TODAY = date(2026, 11, 24)
 
@@ -200,3 +204,82 @@ def test_opening_a_stamped_database_does_not_write_to_it(tmp_path):
     before = path.read_bytes()
     Store(path).close()
     assert path.read_bytes() == before
+
+
+def test_open_finding_is_reported_and_not_changed():
+    # review v1, P2-01: an open row is only reported; nothing of it follows a later call
+    store = Store(":memory:")
+    store.insert_or_reopen_finding(_finding())
+    before = store.findings()[0]
+    again = store.insert_or_reopen_finding(
+        _finding(architecture_hash="hash-2", summary="Another text.")
+    )
+    assert again.status == "already_open"
+    assert store.findings()[0] == before
+
+
+def _race(path, first: Store) -> tuple[RecordOutcome, RecordOutcome, list[str]]:
+    """Call `insert_or_reopen_finding` on `first`; when its transaction is about to begin, a second
+    connection in another thread makes the same call and finishes. Returns both outcomes and the
+    SQL statements of the first call."""
+    second: list = []
+    statements: list[str] = []
+
+    def other() -> None:
+        try:
+            second.append(Store(path).insert_or_reopen_finding(_finding()))
+        except Exception as error:  # noqa: BLE001 - the test shows what the second caller got
+            second.append(error)
+
+    thread = threading.Thread(target=other)
+
+    def on_statement(sql: str) -> None:
+        statements.append(sql)
+        if sql.startswith("BEGIN") and thread.ident is None:
+            thread.start()
+            thread.join(5)
+
+    first._conn.set_trace_callback(on_statement)
+    try:
+        outcome = first.insert_or_reopen_finding(_finding())
+    finally:
+        first._conn.set_trace_callback(None)
+    assert isinstance(second[0], RecordOutcome), second[0]
+    return outcome, second[0], statements
+
+
+def test_two_callers_record_one_finding(tmp_path):
+    # review v1, P2-08: the look at the row is inside the write transaction, so a second caller
+    # cannot write between the look and the insert (it was `IntegrityError: UNIQUE`)
+    path = tmp_path / "agent.db"
+    first, second, statements = _race(path, Store(path))
+    assert statements[0] == "BEGIN IMMEDIATE"
+    assert {first.status, second.status} == {"recorded", "already_open"}
+    assert second.finding_id == first.finding_id
+    assert len(Store(path).findings()) == 1
+
+
+def test_two_callers_reopen_a_finding_once(tmp_path):
+    # review v1, P2-08: it was two `reopened` answers and `reopened_count` 2
+    path = tmp_path / "agent.db"
+    store = Store(path)
+    recorded = store.insert_or_reopen_finding(_finding())
+    store.resolve_finding(recorded.finding_id, TODAY)
+    first, second, _ = _race(path, store)
+    assert {first.status, second.status} == {"reopened", "already_open"}
+    assert Store(path).findings()[0].reopened_count == 1
+
+
+def test_a_question_and_its_answer_are_saved_together():
+    # review v1, P2-11: a turn is in the history whole or not at all
+    store = Store(":memory:")
+    session = store.new_session("data-platform")
+    store.add_exchange(session, "the question", "the answer", {"stop": "answer"})
+    assert [(m.role, m.text) for m in store.history(session)] == [
+        ("user", "the question"),
+        ("assistant", "the answer"),
+    ]
+    assert store.history(session)[1].meta == {"stop": "answer"}
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_exchange(session, "a second question", None, {})
+    assert len(store.history(session)) == 2

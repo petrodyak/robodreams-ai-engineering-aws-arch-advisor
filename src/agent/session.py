@@ -405,10 +405,10 @@ class AgentSession:
         self.last_result = result
         self.last_question = question
         self.questions.append(question)
-        self.store.add_message(self.session_id, "user", question, {})
-        self.store.add_message(
+        # the question and its answer in one transaction (review v1, P2-11)
+        self.store.add_exchange(
             self.session_id,
-            "assistant",
+            question,
             result.answer,
             {
                 "stop": result.stop,

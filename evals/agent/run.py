@@ -261,6 +261,13 @@ def run_task(
         else []
     )
     traces = [json.loads(line) for line in lines]
+    if len(traces) != len(results):
+        # The checks read only the trace (ADR-0013), and a trace line that could not be written
+        # no longer fails its request (patch 26.2): such a task is an `error`, never a score
+        raise RuntimeError(
+            f"{len(results)} request(s) and {len(traces)} trace line(s) in {trace_path}: "
+            "the checks read the trace, so the task cannot be scored"
+        )
     run = TaskRun(
         task_id=task["id"],
         answers=answers,
