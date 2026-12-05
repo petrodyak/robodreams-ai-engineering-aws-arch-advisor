@@ -77,8 +77,8 @@ the plan under the same number.
 |---|---|---|---|---|---|
 | 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | repository (2, part) | 05.12 | ✅ PR #63 (c2e7bcc) |
 | 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | ✅ PR #64 (a98a240) |
-| 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | 🔄 PR #65 |
-| 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ⬜ |
+| 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ✅ PR #65 (bb4cd4a) |
+| 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | 🔄 |
 | 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ⬜ |
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ⬜ |
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ⬜ |
@@ -181,11 +181,63 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   no new warning.
 - **Cost:** the HW 2 live gate in CI, about $0.24 a run (one or two runs, the run table below).
 
+### Step 30 — the asynchronous agent
+
+- **Goal:** the agent loop, the model client, the tools and the MCP client run on one event loop,
+  so the service of step 31 can run several requests in one process and stream an answer token by
+  token (ADR-0015, spec D27). The HW 3 behaviour stays: the chat and the eval runner work as
+  before, and the HW 3 task set passes the gate of D39 again.
+- **What changed:**
+  - `src/agent/retry.py` (new): `call_with_retry_async`, the coroutine of the retry rules of
+    `src/extract/llm/base.py`, with its constants imported, so the two cannot drift apart.
+  - `src/agent/llm.py`: `AsyncAnthropic`, a streamed call (`messages.stream`), a timer per attempt;
+    `on_token` gets each piece of text, `on_stream_reset` says a retried attempt starts over;
+    `Turn.ttft_ms` (time to the first token) goes to the trace.
+  - `src/agent/tools.py`: a coroutine tool is awaited; a plain read-only tool runs in a daemon
+    thread and is cut by its timeout; a writing tool is called directly and never timed out.
+  - `src/agent/faults.py`: the wrappers are coroutines; the new fault `503:model` (spec §12) fails
+    every attempt of every model call with the SDK's HTTP 503.
+  - `src/agent/mcp_client.py`: one task owns the MCP session (`async with McpTools(...)`); the
+    background thread and its private loop of HW 3 are gone.
+  - `src/agent/loop.py`: the new events `token`, `tool_start`, `retry`; the stop `no_answer` (F45:
+    a turn without text or with an unknown stop reason is not an answer); `TurnResult.exception`.
+  - `src/agent/session.py`: `ask` is a coroutine; with a `trace` of its caller it fills it and does
+    not write it (the service owns the trace); `on_event` sees every loop event.
+  - `src/agent/cli.py`: one `asyncio.Runner` for the chat, and a SIGINT handler of its own, so
+    Ctrl-C at the prompt, in a model call and at `[y/N]` behaves as in HW 3.
+  - `evals/agent/run.py`: `main` stays synchronous and calls `asyncio.run`; one MCP server per team
+    is started up front; `--gate RUN_DIR …` checks D39 with no model call (mean pass rate ≥ 0.85,
+    no action without permission).
+- **Tests:** 862 (815 of step 29 + 47 new). Every HW 3 test is kept; one was changed on purpose
+  (`test_only_a_429_targets_the_model_call` → `test_only_a_429_or_a_503_targets_the_model_call`,
+  spec §12). Tests written after their code were proven by mutation: each new behaviour, removed,
+  fails its new tests.
+- **Found on the way:** a timed-out read-only tool that ends after its event loop closed raised
+  `RuntimeError: Event loop is closed` in its thread (seen as a pytest warning). It now hands its
+  result over only while the loop is open (`test_a_tool_that_finishes_after_its_loop_closed_…`).
+- **Review:** a fresh reviewer read the whole change before the commit: 1 critical, 2 important, 5
+  minor findings. Fixed on Petro's word, each with a test seen failing first:
+  - C1: a transient failure in the middle of a stream was not retried. The real SDK raises an
+    `error` event after the HTTP 200 headers as `APIStatusError` with status 200, and a dropped
+    body as the raw `httpx2` error; HW 1's `is_transient` sees neither. `llm.py` now maps the
+    `httpx2` errors to the SDK's timeout and connection errors and retries the `error` events
+    `overloaded_error`, `api_error`, `rate_limit_error` (`is_transient_call`); `src/extract` is
+    not edited. The tests run the real SDK over a mock transport.
+  - I1: `--gate` now takes exactly three different finished runs of the whole task set, without an
+    ablation and without an `error` row; anything else is refused with one line.
+  - I2: the reason of one ruling in the ledger was wrong and is corrected.
+  - M1: a cancelled `McpTools.start()` no longer leaves its owning task behind; a second `start()`
+    is refused.
+  - M2: the timeout error is built on `httpx2`, the HTTP library of the SDK.
+  - M3–M5 are deferred: F71–F73 in section 6.
+- **Still to do in this step:** the manual Ctrl-C check of the chat; three runs of the HW 3 task set
+  and `--gate` on them (≈ $0.27, run table below); ADR-0015 Consequences.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
 |---|---|---|---|---|
-| the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | |
+| the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | one run, ≈ $0.24: recall 1.00, abstain 1.00, false abstain 0.00, source hit 1.00, faithfulness 1.00, judge 0.80, the gate passed (a first run was cancelled by the workflow's concurrency before any model call, $0) |
 | three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | |
 | one manual question against the image | 31 | yes | ≈ $0.01 | |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 | |
@@ -196,7 +248,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**$0**.
+**≈ $0.24**.
 
 ## 6. Deferred findings
 
@@ -206,7 +258,9 @@ it or the reason it stays open.
 
 | # | Finding | Found in | Closed in | Status |
 |---|---|---|---|---|
-| — | | | | |
+| F71 | Ctrl-C during a model call records `CancelledError` as the trace's answer, where HW 3 recorded `KeyboardInterrupt`; a second Ctrl-C during the clean-up leaves the task to be finished by the next `run` (harmless) | step 30 review (M3) | — | open: only the text of the trace line differs |
+| F72 | The SIGINT handler that `cli.main` installs changes nothing: `runner_call` never calls `Runner.run()`, so asyncio installs no handler of its own, and `_interrupt` acts as the default one; the docstring gives a reason that does not hold | step 30 review (M4) | — | open: reword the docstring |
+| F73 | The `fixed_rag` ablation runs its search synchronously on the event loop without the tool timeout (as in HW 3) | step 30 review (M5) | — | open: only the ablation; the service does not run it |
 
 ## 7. Risks
 

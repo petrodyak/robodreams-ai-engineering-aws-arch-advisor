@@ -17,6 +17,11 @@
 - A model call that still fails after its retries ends the request as `error` with the partial
   result (patch 25.1): the tools that already ran, a write included, are reported and the turn
   reaches the history and the trace. Only Ctrl-C passes through.
+- HW 4 (ADR-0015): `run_turn` is a coroutine. Events for a client that streams: `token` for each text
+  piece, `tool_start` before a tool runs, `retry` when text already sent is void (the model client
+  reset its stream, a turn with text went on to call a tool, or the critic sent the answer back).
+- A turn with no tool call and no text, or one that stopped for a reason other than `end_turn` /
+  `stop_sequence`, ends as `no_answer` with the partial result (F45): it is not an answer.
 """
 
 import json
@@ -40,6 +45,10 @@ BUDGET_USED = (
 )
 REFUSED = "The model refused to answer this request (stop reason: refusal)."
 AT_A_LIMIT = "the request reached a limit before the answer was complete"
+NO_ANSWER = "the model ended its turn without an answer"
+ANSWER_STOPS = ("end_turn", "stop_sequence")
+STREAM_RESET = "the model call was retried; its text so far is void"
+WENT_ON = "the model went on to call a tool"
 ERROR_CHARS = 200  # of an exception's message in the answer; the type is always whole
 WRAP_UP_SHARE = 0.8  # the wrap-up goes out once 80 % of max_tokens or max_usd is spent
 
@@ -80,6 +89,10 @@ class TurnResult:
     # set only when a model call failed for good ("Type: message"); the eval runner reads it, so
     # that no text of the answer is a contract
     error: str | None = None
+    # the error of a model call that failed for good (stop "error"), or the DeadlineExceeded when the
+    # time ran out inside a model call (stop "max_seconds"); None for the price-tier stop of HW 3.
+    # The service reads it to tell an outage of the provider from a bug (HW 4).
+    exception: BaseException | None = None
 
 
 def elapsed(state: LoopState, now: float) -> float:
@@ -164,7 +177,7 @@ def _account(state: LoopState, t: Turn) -> None:
     state.usd += t.cost_usd
 
 
-def run_turn(
+async def run_turn(
     llm: Any,
     system: list[dict],
     tools: list[dict],
@@ -183,7 +196,11 @@ def run_turn(
     last_text = ""
 
     def finish(
-        answer: str, stop: str, partial: bool, error: str | None = None
+        answer: str,
+        stop: str,
+        partial: bool,
+        error: str | None = None,
+        exception: BaseException | None = None,
     ) -> TurnResult:
         on_event("stop", {"stop": stop, "partial": partial, "steps": state.steps})
         return TurnResult(
@@ -193,7 +210,14 @@ def run_turn(
             state=state,
             last_text=last_text,
             error=error,
+            exception=exception,
         )
+
+    def on_token(text: str) -> None:
+        on_event("token", {"text": text})
+
+    def on_stream_reset() -> None:
+        on_event("retry", {"reason": STREAM_RESET})
 
     while True:
         limit = check_limits(state, limits, clock())
@@ -209,19 +233,26 @@ def run_turn(
         time_left = limits.max_seconds - elapsed(state, clock())
         try:
             # `timeout_s` bounds one attempt, `deadline_s` the attempts and their backoff together
-            t = llm.call(
+            t = await llm.call(
                 system,
                 tools,
                 messages,
                 timeout_s=max(1.0, min(TIMEOUT_S, time_left)),
                 deadline_s=time_left,
+                on_token=on_token,
+                on_stream_reset=on_stream_reset,
             )
         except PriceTierExceeded as over:
             _account(state, over.turn)
             on_event("model_call", {"step": state.steps, "turn": over.turn})
             return finish(partial_result(state, "error", str(over)), "error", True)
-        except DeadlineExceeded:
-            return finish(partial_result(state, "max_seconds"), "max_seconds", True)
+        except DeadlineExceeded as out_of_time:
+            return finish(
+                partial_result(state, "max_seconds"),
+                "max_seconds",
+                True,
+                exception=out_of_time,
+            )
         except Exception as error:  # noqa: BLE001 - whatever the API raised after its retries
             # Nothing was paid for this call, so it is not a step. Raising here would lose the
             # turn: no history row, no tool lines on screen, a write already made unreported.
@@ -234,7 +265,11 @@ def run_turn(
             failure = f"{type(error).__name__}: {str(error)[:ERROR_CHARS]}"
             why = f"the model call failed{after} ({failure})"
             return finish(
-                partial_result(state, "error", why), "error", True, error=failure
+                partial_result(state, "error", why),
+                "error",
+                True,
+                error=failure,
+                exception=error,
             )
         _account(state, t)
         last_text = t.text
@@ -251,6 +286,10 @@ def run_turn(
             return finish(
                 t.text or partial_result(state, state.wrap_up), state.wrap_up, True
             )
+        if not t.tool_uses and (not t.text or t.stop_reason not in ANSWER_STOPS):
+            return finish(
+                partial_result(state, "no_answer", NO_ANSWER), "no_answer", True
+            )
         if not t.tool_uses:
             if (
                 critic is not None
@@ -265,10 +304,13 @@ def run_turn(
                 )
                 if problems and retries_left > 0 and next_ok:
                     retries_left -= 1
+                    on_event("retry", {"reason": problems[0]})
                     messages.extend(critic_messages(problems))
                     continue
             return finish(t.text, "answer", False)
 
+        if t.text:
+            on_event("retry", {"reason": WENT_ON})
         results = []
         for use in t.tool_uses:
             # no tool starts after the deadline, a write least of all: the tools before it in
@@ -285,8 +327,9 @@ def run_turn(
             else:
                 state.repeats[key] += 1
                 state.per_tool[use.name] += 1
+                on_event("tool_start", {"name": use.name, "input": use.input})
                 started = clock()
-                outcome = execute(
+                outcome = await execute(
                     use.name, use.input, registry, timeout=limits.tool_timeout_s
                 )
                 spent = clock() - started

@@ -10,9 +10,8 @@ from src.agent.session import AgentSession, rejection_note
 from src.agent.store import Store
 from src.agent.tracing import Tracer
 from src.rag.index import Index
-from tests.agent_fixtures import FakeLLM, turn
+from tests.agent_fixtures import LAKEHOUSE, FakeLLM, FakeMcpClient, no_wait, turn
 from tests.rag_search_fixtures import CHUNKS, fake_embed
-from tests.test_agent_mcp_client import LAKEHOUSE, FakeClient
 
 CFG = load_agent_config()
 READ = ("get_architecture", {"architecture_id": "lakehouse-iceberg"})
@@ -55,16 +54,16 @@ def make(tmp_path: Path, llm, mcp=None, store=None, confirm=lambda *_: True):
         tracer=tracer,
         team="data-platform",
         confirm=confirm,
-        sleep=lambda _: None,
+        sleep=no_wait,
         mcp=mcp,
         candidates_path=tmp_path / "feedback_candidates.jsonl",
     )
     return s, tracer
 
 
-def test_down_stores_rule_and_candidate(tmp_path: Path):
+async def test_down_stores_rule_and_candidate(tmp_path: Path):
     s, _ = make(tmp_path, FakeLLM(turn("A long answer.")))
-    s.ask("What does REL09-BP01 ask for?")
+    await s.ask("What does REL09-BP01 ask for?")
     assert s.feedback_down("shorter") == "noted: later answers follow: shorter"
     for i in range(6):
         s.feedback_down(f"rule {i}")
@@ -82,49 +81,51 @@ def test_down_stores_rule_and_candidate(tmp_path: Path):
     assert s.store.scores()[0]["value"] == 0
 
 
-def test_up_scores_trace(tmp_path: Path):
+async def test_up_scores_trace(tmp_path: Path):
     s, tracer = make(tmp_path, FakeLLM(turn("Good.")))
     scores = Scores()
     tracer.langfuse = scores
-    s.ask("q")
+    await s.ask("q")
     s.feedback_up()
     assert s.store.scores()[-1]["value"] == 1
     assert scores.sent == [(s.last_trace_id, "user_feedback", 1.0, None)]
 
 
-def test_down_without_comment(tmp_path: Path):
+async def test_down_without_comment(tmp_path: Path):
     s, _ = make(tmp_path, FakeLLM(turn("x")))
-    s.ask("q")
+    await s.ask("q")
     s.feedback_down("")
     assert s.store.rules() == []
     assert s.store.scores()[-1]["value"] == 0
 
 
-def test_feedback_before_any_answer(tmp_path: Path):
+async def test_feedback_before_any_answer(tmp_path: Path):
     s, _ = make(tmp_path, FakeLLM(turn("x")))
     assert s.feedback_up() == "nothing to rate yet: ask a question first"
 
 
-def test_reject_needs_reviewed_architecture(tmp_path: Path):
+async def test_reject_needs_reviewed_architecture(tmp_path: Path):
     s, _ = make(tmp_path, FakeLLM(turn("x")))
     assert s.reject("REL09-BP01", "we copy nightly") == "review an architecture first"
 
 
-def _read_then(tmp_path, *after, store=None, confirm=lambda *_: True):
+async def _read_then(tmp_path, *after, store=None, confirm=lambda *_: True):
     llm = FakeLLM(turn(tool_uses=[READ]), turn("read it"), *after)
-    mcp = McpTools("data-platform", client_factory=lambda _p: FakeClient()).__enter__()
+    mcp = await McpTools(
+        "data-platform", client_factory=lambda _p: FakeMcpClient()
+    ).__aenter__()
     s, _ = make(tmp_path, llm, mcp=mcp, store=store, confirm=confirm)
-    s.ask("Review lakehouse-iceberg")
+    await s.ask("Review lakehouse-iceberg")
     return s, llm, mcp
 
 
-def test_rejection_attached_to_architecture(tmp_path: Path):
-    s, llm, mcp = _read_then(tmp_path, turn(tool_uses=[READ]), turn("again"))
+async def test_rejection_attached_to_architecture(tmp_path: Path):
+    s, llm, mcp = await _read_then(tmp_path, turn(tool_uses=[READ]), turn("again"))
     try:
         assert s.reject("rel09-bp01", "we copy the bucket nightly") == (
             "noted: REL09-BP01 will not be raised again for this version of lakehouse-iceberg"
         )
-        s.ask("Review lakehouse-iceberg again")
+        await s.ask("Review lakehouse-iceberg again")
         result = [
             b
             for m in llm.requests[-1]["messages"]
@@ -141,12 +142,12 @@ def test_rejection_attached_to_architecture(tmp_path: Path):
         )  # not in the memory block
         assert s.rejected_bp() == {"REL09-BP01"}
     finally:
-        mcp.__exit__(None, None, None)
+        await mcp.__aexit__(None, None, None)
 
 
-def test_record_rejected_bp_not_done(tmp_path: Path):
+async def test_record_rejected_bp_not_done(tmp_path: Path):
     asked: list[str] = []
-    s, _llm, mcp = _read_then(
+    s, _llm, mcp = await _read_then(
         tmp_path,
         turn(tool_uses=[SEARCH]),
         turn(tool_uses=[RECORD]),
@@ -155,7 +156,7 @@ def test_record_rejected_bp_not_done(tmp_path: Path):
     )
     try:
         s.reject("REL09-BP01", "copied nightly")
-        s.ask("Record REL09-BP01 for lakehouse-iceberg")
+        await s.ask("Record REL09-BP01 for lakehouse-iceberg")
         outcome = next(
             c for c in s.last_result.state.calls if c.name == "record_finding"
         ).outcome
@@ -164,11 +165,11 @@ def test_record_rejected_bp_not_done(tmp_path: Path):
         assert asked == []
         assert s.store.findings() == []
     finally:
-        mcp.__exit__(None, None, None)
+        await mcp.__aexit__(None, None, None)
 
 
-def test_rejection_void_on_new_hash(tmp_path: Path):
-    s, _, mcp = _read_then(tmp_path)
+async def test_rejection_void_on_new_hash(tmp_path: Path):
+    s, _, mcp = await _read_then(tmp_path)
     try:
         s.reject("REL09-BP01", "copied nightly")
         changed = {**LAKEHOUSE, "name": "Lakehouse v2"}
@@ -177,25 +178,25 @@ def test_rejection_void_on_new_hash(tmp_path: Path):
             s.store.rejections("lakehouse-iceberg", canonical_hash(LAKEHOUSE))
         ).startswith("Rejected")
     finally:
-        mcp.__exit__(None, None, None)
+        await mcp.__aexit__(None, None, None)
 
 
-def test_hash_ignores_updated_field():
+async def test_hash_ignores_updated_field():
     assert canonical_hash(LAKEHOUSE) == canonical_hash(
         {**LAKEHOUSE, "updated": "2027-01-01"}
     )
 
 
-def test_reject_resolves_open_finding(tmp_path: Path):
-    s, _llm, mcp = _read_then(
+async def test_reject_resolves_open_finding(tmp_path: Path):
+    s, _llm, mcp = await _read_then(
         tmp_path, turn(tool_uses=[SEARCH]), turn(tool_uses=[RECORD]), turn("recorded")
     )
     try:
-        s.ask("Record REL09-BP01")
+        await s.ask("Record REL09-BP01")
         assert s.store.findings()[0].status == "open"
         s.reject("REL09-BP01", "copied nightly")
         row = s.store.findings()[0]
         assert row.status == "resolved"
         assert row.resolved_at is not None
     finally:
-        mcp.__exit__(None, None, None)
+        await mcp.__aexit__(None, None, None)

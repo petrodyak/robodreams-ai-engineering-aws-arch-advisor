@@ -72,6 +72,8 @@ def _model_call(t: Turn) -> dict:
         # added by patch 25.4 without a schema bump (no key renamed or removed): a line written
         # before it has no `backoff_ms`, so a reader takes a missing value as unknown, not as 0
         "backoff_ms": t.backoff_ms,
+        # HW 4, no schema bump: the time to the first text piece; None for a turn of tool calls
+        "ttft_ms": t.ttft_ms,
         "tool_uses": [u.name for u in t.tool_uses],
         "text": t.text[:RESULT_CHARS],
     }
@@ -120,6 +122,24 @@ class RequestTrace:
             "answer": None,
         }
         self._ended = False
+
+    def fill(self, session_id: int, meta: dict) -> None:
+        """Set the session and the agent's meta fields on a trace its caller opened (HW 4).
+
+        The service opens a request's trace before the agent runs, with what it knows; the session
+        then fills what only it knows. The question stays the caller's.
+        """
+        self.line["session_id"] = session_id
+        for key in (
+            "run_id",
+            "team",
+            "model",
+            "effort",
+            "tools_version",
+            "prompt_version",
+        ):
+            self.line[key] = meta.get(key)
+        self.line["faults"] = list(meta.get("faults", []))
 
     def model_call(self, t: Turn) -> None:
         entry = _model_call(t)

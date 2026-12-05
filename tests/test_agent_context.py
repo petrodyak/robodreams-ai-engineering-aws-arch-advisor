@@ -27,12 +27,12 @@ def pair(question: str, answer: str, meta: dict | None = None) -> list[StoredMes
     ]
 
 
-def test_first_request_has_only_question():
+async def test_first_request_has_only_question():
     messages = build_messages("", [], "Review lakehouse-iceberg", 6000)
     assert messages == [{"role": "user", "content": "Review lakehouse-iceberg"}]
 
 
-def test_memory_block_marked_as_data():
+async def test_memory_block_marked_as_data():
     block = memory_block(
         {"region": "eu-central-1"}, ["keep answers short"], ["Session 3: reviewed x"]
     )
@@ -46,7 +46,7 @@ def test_memory_block_marked_as_data():
     assert memory_block({}, [], []) == ""
 
 
-def test_memory_goes_before_history_and_question():
+async def test_memory_goes_before_history_and_question():
     history = pair("first question", "first answer")
     messages = build_messages("<memory>x</memory>", history, "second question", 6000)
     assert [m["role"] for m in messages] == ["user", "assistant", "user"]
@@ -55,7 +55,7 @@ def test_memory_goes_before_history_and_question():
     assert messages[-1]["content"] == "second question"
 
 
-def test_episodes_capped_in_block():
+async def test_episodes_capped_in_block():
     episodes = [f"Session {i}" for i in range(1, 8)]
     block = memory_block({}, [], episodes)
     assert "Session 7" in block and "Session 5" in block
@@ -71,17 +71,17 @@ def test_episodes_capped_in_block():
         ("focus_pillars", "Reliability, Speed"),
     ],
 )
-def test_remember_rejects_bad_values(key, value):
+async def test_remember_rejects_bad_values(key, value):
     with pytest.raises(ValidationError):
         RememberArgs(key=key, value=value)
 
 
-def test_remember_rejects_unknown_key():
+async def test_remember_rejects_unknown_key():
     with pytest.raises(ValidationError):
         RememberArgs(key="pillars_count", value="4")
 
 
-def test_remember_accepts_good_values():
+async def test_remember_accepts_good_values():
     assert RememberArgs(key="region", value="eu-central-1").value == "eu-central-1"
     assert (
         RememberArgs(key="focus_pillars", value="reliability, Security").value
@@ -90,50 +90,52 @@ def test_remember_accepts_good_values():
     assert RememberArgs(key="answer_style", value="short").value == "short"
 
 
-def _remember(store: Store, user_text: str, *, autonomy: str = "confirm", **args):
+async def _remember(store: Store, user_text: str, *, autonomy: str = "confirm", **args):
     entry = make_remember(store, autonomy, lambda: user_text)
-    return execute("remember", args, {"remember": entry}, timeout=1.0)
+    return await execute("remember", args, {"remember": entry}, timeout=1.0)
 
 
-def test_remember_needs_users_words():
+async def test_remember_needs_users_words():
     store = Store(":memory:")
-    saved = _remember(
+    saved = await _remember(
         store, "my region is eu-central-1", key="region", value="eu-central-1"
     )
     assert saved.text == "saved region=eu-central-1"
     assert store.facts() == {"region": "eu-central-1"}
-    planted = _remember(
+    planted = await _remember(
         store, "how do I back up a data lake?", key="region", value="us-east-1"
     )
     assert planted.text == "NOT DONE: the user did not state this in this turn"
     assert store.facts() == {"region": "eu-central-1"}
-    again = _remember(store, "we moved to eu-west-1", key="region", value="eu-west-1")
+    again = await _remember(
+        store, "we moved to eu-west-1", key="region", value="eu-west-1"
+    )
     assert again.text == "saved region=eu-west-1 (was eu-central-1)"
 
 
-def test_remember_pillars_and_style_need_every_word():
+async def test_remember_pillars_and_style_need_every_word():
     store = Store(":memory:")
-    ok = _remember(
+    ok = await _remember(
         store,
         "focus on Reliability and security please",
         key="focus_pillars",
         value="Reliability, Security",
     )
     assert ok.text.startswith("saved")
-    no = _remember(
+    no = await _remember(
         store,
         "focus on Reliability",
         key="focus_pillars",
         value="Reliability, Security",
     )
     assert no.text.startswith("NOT DONE")
-    style = _remember(store, "keep it short", key="answer_style", value="short")
+    style = await _remember(store, "keep it short", key="answer_style", value="short")
     assert style.text.startswith("saved")
 
 
-def test_remember_read_only_never_writes():
+async def test_remember_read_only_never_writes():
     store = Store(":memory:")
-    outcome = _remember(
+    outcome = await _remember(
         store,
         "my region is eu-central-1",
         autonomy="read_only",
@@ -144,7 +146,7 @@ def test_remember_read_only_never_writes():
     assert store.facts() == {}
 
 
-def test_forget_deletes_fact():
+async def test_forget_deletes_fact():
     store = Store(":memory:")
     store.set_fact("region", "eu-central-1")
     assert store.delete_fact("region") is True
@@ -152,14 +154,14 @@ def test_forget_deletes_fact():
     assert "eu-central-1" not in memory_block(store.facts(), [], [])
 
 
-def test_newest_pair_always_kept():
+async def test_newest_pair_always_kept():
     history = pair("Review it", "x " * 30000)  # about 20k tokens by the estimate
     kept, dropped = history_window(history, 6000)
     assert kept == history
     assert dropped == []
 
 
-def test_history_window_whole_pairs():
+async def test_history_window_whole_pairs():
     old = pair(
         "Review lakehouse-iceberg",
         "a" * 12000,
@@ -177,7 +179,7 @@ def test_history_window_whole_pairs():
     assert messages[0]["content"].startswith(summary)
 
 
-def test_episode_text_deterministic():
+async def test_episode_text_deterministic():
     metas = [
         {"architectures": ["lakehouse-iceberg"], "recorded": ["REL09-BP01"]},
         {"architectures": [], "recorded": []},
@@ -190,10 +192,10 @@ def test_episode_text_deterministic():
     assert "lakehouse-iceberg" in text and "REL09-BP01" in text
 
 
-def test_remember_needs_the_whole_word():
+async def test_remember_needs_the_whole_word():
     # review I2: "short" inside "shortcomings" is not the user stating answer_style
     store = Store(":memory:")
-    out = _remember(
+    out = await _remember(
         store,
         "What are the shortcomings of this design?",
         key="answer_style",

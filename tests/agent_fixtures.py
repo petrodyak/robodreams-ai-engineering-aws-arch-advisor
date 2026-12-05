@@ -1,7 +1,10 @@
 """Shared fakes for the agent tests: no network, no model download (plan: Global Constraints)."""
 
+from mcp_types import CallToolResult, TextContent, Tool, ToolAnnotations
+
 from src.agent.llm import ToolUse, Turn
 from src.agent.store import Store
+from src.mcp_server.registry import REGISTRY, load_architecture, resolve_path
 
 
 def turn(
@@ -44,13 +47,25 @@ class FakeLLM:
     """Replays scripted turns (the last one repeats forever) and records every request.
 
     A scripted exception is raised in place of a turn: the model call that fails for good.
+    A turn with text is passed to `on_token` in one piece before it is returned, as a stream
+    of one piece would be (HW 4).
     """
 
     def __init__(self, *turns: Turn | BaseException):
         self.turns = list(turns)
         self.requests: list[dict] = []
 
-    def call(self, system, tools, messages, *, timeout_s=None, deadline_s=None) -> Turn:
+    async def call(
+        self,
+        system,
+        tools,
+        messages,
+        *,
+        timeout_s=None,
+        deadline_s=None,
+        on_token=None,
+        on_stream_reset=None,
+    ) -> Turn:
         self.requests.append(
             {
                 "system": system,
@@ -63,8 +78,126 @@ class FakeLLM:
         item = self.turns.pop(0) if len(self.turns) > 1 else self.turns[0]
         if isinstance(item, BaseException):
             raise item
+        if item.text and on_token is not None:
+            on_token(item.text)
         return item
 
 
 def memory_store() -> Store:
     return Store(":memory:")
+
+
+# --- the MCP server, faked (moved from tests/test_agent_mcp_client.py in step 30) ---------------
+
+LAKEHOUSE = load_architecture(
+    resolve_path(REGISTRY, "data-platform", "lakehouse-iceberg")
+).model_dump(mode="json")
+QUOTA = {
+    "service": "AWS Glue",
+    "as_of": "2026-10-22",
+    "quotas": [
+        {
+            "name": "Max task DPUs per account",
+            "default": "Each of the other supported Regions: 500",
+            "adjustable": True,
+            "description": "The maximum compute capacity in DPUs.",
+        }
+    ],
+    "more": 0,
+    "source": "AWS General Reference",
+}
+TOOLS = [
+    Tool(
+        name="list_architectures",
+        description="List.",
+        input_schema={"type": "object", "properties": {}},
+        annotations=ToolAnnotations(read_only_hint=True),
+    ),
+    Tool(
+        name="get_architecture",
+        description="Read one.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "architecture_id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+                    "title": "Architecture Id",
+                }
+            },
+            "required": ["architecture_id"],
+        },
+        annotations=ToolAnnotations(read_only_hint=True),
+    ),
+    Tool(
+        name="get_service_quota",
+        description="Quotas.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "service": {"type": "string", "enum": ["AWS Glue"]},
+                "quota_name": {
+                    "anyOf": [{"type": "string", "maxLength": 100}, {"type": "null"}],
+                    "default": None,
+                },
+            },
+            "required": ["service"],
+        },
+        annotations=ToolAnnotations(read_only_hint=True),
+    ),
+]
+
+
+class FakeMcpClient:
+    """Plays the mcp Client: list_tools and call_tool, recording calls; may die mid-session."""
+
+    def __init__(self, *, die_after: int | None = None, fail_start: bool = False):
+        self.calls: list[tuple[str, dict]] = []
+        self.die_after = die_after
+        self.fail_start = fail_start
+        self.closed = False
+
+    async def __aenter__(self):
+        if self.fail_start:
+            raise ConnectionError(
+                "server process exited with code 1: MCP server: TEAM is not set"
+            )
+        return self
+
+    async def __aexit__(self, *exc):
+        self.closed = True
+        return False
+
+    async def list_tools(self):
+        class Listed:
+            tools = TOOLS
+
+        return Listed()
+
+    async def call_tool(self, name, arguments=None, read_timeout_seconds=None):
+        self.calls.append((name, arguments))
+        if self.die_after is not None and len(self.calls) > self.die_after:
+            import anyio
+
+            raise anyio.ClosedResourceError
+        if (
+            name == "get_architecture"
+            and arguments["architecture_id"] == "payments-core"
+        ):
+            text = "Error executing tool get_architecture: access denied (403): architecture 'payments-core' is not available to team 'data-platform'"
+            return CallToolResult(
+                content=[TextContent(type="text", text=text)], is_error=True
+            )
+        data = {"get_architecture": LAKEHOUSE, "get_service_quota": QUOTA}.get(
+            name, {"architectures": [], "unreadable_files": []}
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text="{}")],
+            structured_content=data,
+            is_error=False,
+        )
+
+
+async def no_wait(_seconds: float) -> None:
+    """An async sleep that does not wait (HW 4: the sleeps of the agent are awaited)."""
+    return
