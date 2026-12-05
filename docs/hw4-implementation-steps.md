@@ -70,7 +70,7 @@ split, the order, the dates and the cut order, and this table is then rewritten 
 
 | # | Step | Branch | Who / Petro's time | Points (HW criterion) | By | Status |
 |---|---|---|---|---|---|---|
-| 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | review ~15 min | repository (2, part) | 05.12 | 🔄 `hw4-step-27-hw4-kickoff` (no PR yet) |
+| 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | review ~15 min | repository (2, part) | 05.12 | 🔄 PR #63 |
 | 28 | Design: the HW 4 spec and the task-level plan, ADRs for the new principles, GLOSSARY, `.env.example` | `hw4-step-28-…` | read and approve ~45 min | — (everything below is checked against it) | 05.12 | ⬜ |
 | 29 | The agent loop, its model client, its tools and the MCP client go asynchronous; the HW 3 task set at the same thresholds | `hw4-step-29-…` | review ~45 min; "ok" on the runs | 1: asynchronous client (part of 4) | 06.12 | ⬜ |
 | 30 | API core: FastAPI application, `lifespan`, Pydantic schemas, JSON and SSE endpoints, API keys, tests through `dependency_overrides`; `Dockerfile`, `compose.yaml` with Redis, CI | `hw4-step-30-…` | review ~45 min; Docker installed | 1: endpoints, schemas, SSE, asynchronous client (4); Docker, compose, CI (2) | 07.12 | ⬜ |
@@ -102,9 +102,16 @@ merge). The entries of steps 29–39 are written when step 28 fixes the plan.
   the branch `hw4` cut from `main`. No application code, prompt, task or run.
 - **Done when:** `make check` green; the branch `hw4` exists on GitHub and the PR of this step has it
   as the base.
-- **Open:** Petro's word to commit, to push `hw4`, this branch and the tag, and to open the PR. The
-  five open questions at the end of the brief wait for the spec.
-- **Done:** —
+- **Open:** Petro's word to merge PR #63 into `hw4`. The five open questions at the end of the brief
+  wait for the spec (step 28).
+- **Done:** PR #63, base `hw4`. `main`, `hw4` and the tag `hw3-submitted` are 10aac24 on GitHub
+  (`git ls-remote`, 05.12). `make check`: 813 passed, one test new (the push trigger of `check.yml`).
+  - The push of this branch started `check` before the pull request existed, which is the new rule
+    at work; the push of `hw4` started nothing, because `hw4` holds the old `check.yml` until this
+    PR is merged.
+  - An independent review against the Ukrainian originals found eight things, all fixed before
+    the commit (section 9). No paid run: the PR touches no path of `evals.yml`.
+  - Not done here: `docs/coding-agent-memory.md` is not refreshed with the HW 4 rules.
 
 ## 5. Run matrix and budget
 
@@ -150,7 +157,7 @@ What the coding agent generated and what had to be corrected.
 
 | Date | Step | What was generated | What had to be corrected | Commit |
 |---|---|---|---|---|
-| 05.12 | 27 | the kickoff documents and the `check.yml` trigger `[main, hw4]`, with a comment that every push of HW 4 work is checked | an independent review (a subagent with the originals) found eight things, all fixed on Petro's word before the commit: a unit branch pushed with no pull request was not checked, so the trigger became every branch, with a test; the brief had replaced the lecturer's example of a justification with a paraphrase and dropped three sentences; the "two copies" note named half of the differences | — |
+| 05.12 | 27 | the kickoff documents and the `check.yml` trigger `[main, hw4]`, with a comment that every push of HW 4 work is checked | an independent review (a subagent with the originals) found eight things, all fixed on Petro's word before the commit: a unit branch pushed with no pull request was not checked, so the trigger became every branch, with a test; the brief had replaced the lecturer's example of a justification with a paraphrase and dropped three sentences; the "two copies" note named half of the differences | 791c1cb |
 | 05.12 | 27 | three recommendations before any code: a hybrid (asynchronous RAG path, synchronous agent in a thread), the UI postponed until after 10.12, a login with a cookie session for the page | Petro overruled all three: the full asynchronous rewrite, the UI now, a server-side demo key. The recommended branch names `step-27-…` became `hw4-step-27-…` | — |
 
 ## 10. Pre-submission check (step 38)
