@@ -1,5 +1,8 @@
 # Implementation steps — HW 3 (Agent System)
 
+Frozen as the HW 3 record on 05.12; HW 4 is tracked in
+[`hw4-implementation-steps.md`](hw4-implementation-steps.md).
+
 Working plan and execution log for stage 3 up to the deadline **02.12 23:59**. What we build is in the
 spec [`superpowers/specs/2026-11-24-hw3-agent-design.md`](superpowers/specs/2026-11-24-hw3-agent-design.md)
 and the ADRs ([0009](adr/0009-mcp-for-owned-data.md), [0010](adr/0010-side-effects-gated-in-code.md),
@@ -80,7 +83,7 @@ Apply to every step and are not repeated in the steps:
 | 26 | 3 final runs, `REPORT-hw3.md`, `REPORT.md` pointer, README, `REFLECTION.md`, pre-submission check | `step-26-report` | `REFLECTION.md` conclusions ~1 h | task set and report (2), reflection (3 + 3), repository (2) | 01.12 | ✅ PR #58 (c8c9fac) |
 | 26.1 | `REFLECTION.md` in the first person, with Petro's conclusions, in place of the coding agent's draft of step 26 | `patch-26.1-reflection-own-words` | written by Petro, 01.12 | reflection (3 + 3) | 02.12 | ✅ PR #60 (e79d1f5) |
 | 26.2 | Hardening after a review of the whole repository by agents of another vendor (02.12, 13 P2 and 10 P3 findings): the seven fixes that are small and change no result of the final runs; the rest recorded as F62–F70 | `patch-26.2-review-v1-hardening` | review ~30 min | control (4), permissions (3), repository (2): no new feature, the existing claims made true | 02.12 | ✅ PR #61 (fe7fd74) |
-| 26.3 | The closing rows of HW 3 after the last merge: row 26.2 names its merge, `CLAUDE.md` and README no longer call stage 3 the current one, the t22d trace of `REPORT-hw3.md` §12 is shared by link | `patch-26.3-hw3-closing-rows` | share the trace ~1 min | repository (2): no code, three texts made true | 03.12 | 🔄 PR #62 |
+| 26.3 | The closing rows of HW 3 after the last merge: row 26.2 names its merge, `CLAUDE.md` and README no longer call stage 3 the current one, the t22d trace of `REPORT-hw3.md` §12 is shared by link | `patch-26.3-hw3-closing-rows` | share the trace ~1 min | repository (2): no code, three texts made true | 03.12 | ✅ PR #62 (10aac24) |
 
 02.12 is the buffer. If time runs short, the cut order of spec §16 applies; never cut: Langfuse (D16), the
 six-pillar coverage of a review (D25), the limits, the confirmation gate, the 403 tasks.

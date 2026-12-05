@@ -13,7 +13,7 @@ I am taking the AI Engineering course (RobotDreams, cohort 2). This repository i
 1. **Structured extraction** — extracting endpoint and service quota tables from the AWS General Reference PDFs (one per service). Comparison of a paid and a local model. Done (HW 1, submitted 27.10).
 2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11; patch 20.8 after that feedback is PR #56).
 3. **Agent** — multi-step tasks with tools (AWS architecture review). Done (HW 3, deadline 02.12 23:59; the report is PR #58, merged 01.12; the hardening after the repository review is PR #61, merged 03.12).
-4. **Service** — API, security, monitoring, cost tracking. ← **next stage (HW 4, not started)**
+4. **Service** — API, security, monitoring, cost tracking. ← **current stage (HW 4, case deadline 10.12 19:30; the course project is pitched on 10.12 and submitted by 17.12 23:59)**
 
 **The direction is fixed — do not suggest changing it.**
 If a decision at the current stage affects later stages (data structure, file names, JSON format), say so explicitly.
@@ -44,17 +44,19 @@ If a decision at the current stage affects later stages (data structure, file na
 The full rules are in `docs/GIT_RULES.md`. **Read it before any branch, commit, PR or merge.** The ones that must never slip:
 
 - Commit, push, PR and merge only on my explicit word. "Ready to commit" is a report, not a question.
-- Never work on `main`: one branch = one unit of work = one PR. Names: `step-<n>-<slug>`, follow-ups `patch-<n>.<m>-<slug>`.
+- Never work on `main` or on `hw4`: one branch = one unit of work = one PR. Names from HW 4 on: `hw4-step-<n>-<slug>`, follow-ups `hw4-patch-<n>.<m>-<slug>` (up to step 26 the names had no `hw4-` prefix).
+- **`main` is frozen for HW 4.** It stays as submitted for HW 3 (tag `hw3-submitted`, PR #62). HW 4 is collected on the integration branch `hw4`: a unit branch is cut from `hw4` and its PR has `hw4` as the base. Where `docs/GIT_RULES.md` says "the default branch", read `hw4`. Nothing is merged into `main` without my explicit word.
 - `make check` (ruff check + ruff format --check + pytest) is green before every commit; never edit an expected value to make a test pass.
 - Commit subject `<type>: <Unit name> — <what it is>` (`feat|fix|test|docs|chore|refactor`), prose body, evidence line, trailer.
-- The unit's entry in the current tracking file (`docs/hw3-implementation-steps.md` for HW 3) is updated in the same PR; a status row names the PR, never "on main".
+- The unit's entry in the current tracking file (`docs/hw4-implementation-steps.md` for HW 4) is updated in the same PR; a status row names the PR, never "on main".
 - Snapshot branch `backup/<branch>-local-snapshot` before any reset, rebase, force-push or branch delete.
 
 ## Read before you work on…
 
 | When you… | Read first |
 |---|---|
-| start any HW 3 step, or need the current status / next step | `docs/hw3-implementation-steps.md` (frozen records: HW 2 `docs/hw2-implementation-steps.md`, HW 1 `docs/Implementation_steps.md`) |
+| start any HW 4 step, or need the current status / next step | `docs/hw4-implementation-steps.md` (frozen records: HW 3 `docs/hw3-implementation-steps.md`, HW 2 `docs/hw2-implementation-steps.md`, HW 1 `docs/Implementation_steps.md`) |
+| need the HW 4 or course project grading criteria, dates, required deliverables, or the decisions taken before the HW 4 spec | `docs/hw4-brief.md` |
 | write or change agent or MCP code: loop, tools, faults, memory, MCP server, agent evals | `docs/superpowers/specs/2026-11-24-hw3-agent-design.md` + `docs/superpowers/plans/2026-11-24-hw3-agent.md` + ADR-0009–0013 |
 | need the HW 3 grading criteria, dates or required deliverables | `docs/hw3-brief.md` |
 | write or change RAG code: ingest, search, answer, evals, CI | `docs/superpowers/specs/2026-11-08-hw2-rag-design.md` + `docs/superpowers/plans/2026-11-09-hw2-rag.md` + ADR-0007/0008/0014 |
@@ -79,6 +81,8 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 ├── REPORT.md                    # HW 1 comparison report
 ├── REPORT-hw2.md                # HW 2 RAG report (step 20)
 ├── REPORT-hw3.md                # HW 3 agent report (step 26)
+├── REPORT-hw4.md                # HW 4 case report: benchmark, cost, optimisation, guardrail checks
+├── REPORT-Course-Project.md     # course project report (17.12): evals on the final version, failures
 ├── REFLECTION.md                # HW 3 AI-first reflection (step 26)
 ├── Makefile                     # make run — one-command launch
 ├── pyproject.toml               # uv
@@ -115,7 +119,7 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 ├── evals/                       # HW 2: testset, scorers, judge, cache/, results/, labels/; agent/ — HW 3 tasks, checks, runner, results
 ├── var/                         # HW 3: agent.db (SQLite state), traces/ (chat traces); not in Git
 ├── .github/workflows/
-│   ├── check.yml                # make check on every PR and on main; no model call
+│   ├── check.yml                # make check on every push to a branch and on every PR; no model call
 │   └── evals.yml                # HW 2: live evals when a PR changes the RAG, weekly after an approval, on demand
 ├── tests/
 ├── reviews/                     # reviews of the whole repository by other agents (v1: 02.12)
@@ -128,6 +132,8 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
     ├── hw2-brief.md             # HW 2 assignment: HW steps, criteria, dates, deliverables
     ├── hw3-implementation-steps.md  # HW 3 plan + execution log: status, findings from F33, AI-first log
     ├── hw3-brief.md             # HW 3 assignment: HW steps, criteria, dates, deliverables
+    ├── hw4-implementation-steps.md  # HW 4 plan + execution log: status, findings from F71
+    ├── hw4-brief.md             # HW 4 assignment + course project: criteria, dates, decisions before the spec
     ├── coding-agent-memory.md   # copy of the coding agent's standing rules from Claude Code's auto-memory
     ├── superpowers/             # HW 2 and HW 3 specs (specs/) and task-level plans (plans/)
     ├── stage1-data-contract.md  # stage 1 data contract — check code against it
