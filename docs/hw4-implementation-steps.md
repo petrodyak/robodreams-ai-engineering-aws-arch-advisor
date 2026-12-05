@@ -239,7 +239,8 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   knowledge" how-to (`GlueJobOperator`, `glue:StartJobRun`); t12 refuses the Azure question as out
   of scope without the "not in the corpus" wording its check looks for. Nothing was tuned; both
   go to the failure section of the course project report.
-- **Still to do in this step:** the manual Ctrl-C check of the chat.
+- **Manual check (Petro, 05.12):** Ctrl-C in the chat at the prompt, during a model call and at
+  `[y/N]` behaves as in HW 3.
 
 ## 5. Run matrix and budget
 
