@@ -1,7 +1,8 @@
 # Git rules for an agent-driven repository
 
-Project-agnostic. Imported from `CLAUDE.md`. The only project-specific part is the gate
-commands in §1.
+Project-agnostic. Imported from `CLAUDE.md`. The only project-specific parts are the gate
+commands in §1 and the stage prefix of a branch name in §2. `CLAUDE.md` names the branch that
+"the default branch" means for the stage in progress.
 
 ---
 
@@ -33,10 +34,10 @@ No type checker yet — deliberately deferred to keep the toolchain minimal.
 
 - Red tree → no commit, no review, no PR. Fix first.
 - Run all of them, even when an earlier one fails, so one round trip reports every problem.
-- CI runs `make check` on every PR and then checks that the committed JSON Schemas are current
-  (`git diff --exit-code` on the two schema files, patch 26.2): `make check` regenerates them, so a
-  regenerated schema that was not committed is red in CI by design. Any other green local run that
-  goes red in CI is a bug in one of the two, and it gets fixed, not worked around.
+- CI runs `make check` on every push and every PR, and then checks that the committed JSON Schemas
+  are current (`git diff --exit-code` on the two schema files, patch 26.2): `make check` regenerates
+  them, so a regenerated schema that was not committed is red in CI by design. Any other green local
+  run that goes red in CI is a bug in one of the two, and it gets fixed, not worked around.
 - **Never change an expected value to turn a test green.** Fix the code, or mark the test as a
   known failure with its reason and carry it to the next unit of work. A weakened assertion must
   never enter a commit.
@@ -49,11 +50,15 @@ No type checker yet — deliberately deferred to keep the toolchain minimal.
 
 - **One branch = one unit of work = one PR.** No unrelated changes ride along.
 - Branch off an up-to-date default branch: sync it first, then cut.
-- **Naming:** lowercase kebab-case, `<kind>-<number>-<slug>`.
-  - planned unit of work: `step-42-the-regression-suite`
-  - follow-up to a unit already merged: `patch-42.1-the-last-three-survivors`
+- **Naming:** lowercase kebab-case, `<stage>-<kind>-<number>-<slug>`.
+  - planned unit of work: `hw4-step-42-the-regression-suite`
+  - follow-up to a unit already merged: `hw4-patch-42.1-the-last-three-survivors`
+  - the stage prefix is the homework the unit belongs to (`hw4`), so a branch says which stage
+    it is part of without a look at its number
   - a slug is 2–6 words from the unit's own title, not a date and not a ticket id alone
-- A branch that gets split keeps the number and adds a suffix: `step-42-...-part-2`.
+  - branches up to step 26 (HW 1–3) were named without the prefix, `<kind>-<number>-<slug>`;
+    they are not renamed
+- A branch that gets split keeps the number and adds a suffix: `hw4-step-42-...-part-2`.
 - **Before any destructive history operation** (reset, rebase, force-push, branch delete) create
   a snapshot branch first: `backup/<branch>-local-snapshot`. It costs one command and it is the
   only reason a lost commit is ever recoverable.
@@ -195,7 +200,7 @@ configuration directory with that in mind.
 
 **Before opening a PR**
 
-- [ ] branch named `<kind>-<n>-<slug>`, scoped to one unit
+- [ ] branch named `<stage>-<kind>-<n>-<slug>`, scoped to one unit
 - [ ] title and body in English
 - [ ] body: problem → root cause → change → proving test, per item
 - [ ] deferred items and known-failing tests listed as named bugs

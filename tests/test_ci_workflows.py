@@ -1,5 +1,5 @@
-"""The GitHub workflows (patch 20.8, ADR-0014): `check` on every change, live evals when the RAG
-changes, every week and on demand. The evals never replay `evals/cache/`."""
+"""The GitHub workflows (patch 20.8, ADR-0014): `check` on every push and every pull request,
+live evals when the RAG changes, every week and on demand. The evals never replay `evals/cache/`."""
 
 import re
 from pathlib import Path
@@ -29,6 +29,13 @@ def _triggers(path: str) -> bool:
     return any(
         _matches(p, path) for p in _load("evals.yml")["on"]["pull_request"]["paths"]
     )
+
+
+def test_check_runs_on_every_push_to_any_branch():
+    # the HW 4 brief asks for tests on every push (step 27): a list of branch names here would
+    # leave a unit branch unchecked until its pull request is opened. `**` matches no tag
+    push = _load("check.yml")["on"]["push"]
+    assert push == {"branches": ["**"]}
 
 
 def test_check_runs_on_every_pull_request_and_calls_no_model():
@@ -96,6 +103,8 @@ def test_agent_and_documentation_changes_do_not_pay_for_the_evals():
         "evals/cache/answers.jsonl",
         "evals/results/retrieval.json",
         "docs/hw3-implementation-steps.md",
+        "docs/hw4-implementation-steps.md",
+        "docs/hw4-brief.md",
         "README.md",
         "Makefile",
     ]
