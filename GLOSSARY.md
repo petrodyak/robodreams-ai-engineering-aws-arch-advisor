@@ -3,8 +3,8 @@
 The language of stage 1: turning one per-service PDF from the *AWS General Reference* into
 one structured record of that service's endpoints and quotas, and measuring how well two
 models do it. Terms here are concepts, not implementation details.
-Stage 2 (RAG, HW 2) and stage 3 (Agent, HW 3) have their own sections at the end: **RAG (stage 2)**
-and **Agent (stage 3)**.
+Stage 2 (RAG, HW 2), stage 3 (Agent, HW 3) and stage 4 (Service, HW 4) have their own sections at the
+end: **RAG (stage 2)**, **Agent (stage 3)** and **Service (stage 4)**.
 
 ## Data set
 
@@ -324,3 +324,66 @@ _Avoid_: Testset Item (the stage-2 question), test case
 A run of the task set with one feature turned off (`--fixed-rag`: search on every request; `--no-memory`)
 to show what that feature contributes.
 _Avoid_: experiment, variant
+
+## Service (stage 4)
+
+The language of stage 4: the stage-3 agent behind an HTTP service that several Clients call at once.
+A word of an earlier stage keeps its meaning; where a stage-4 word sounds similar, the entry says how
+they differ.
+
+**Service**:
+The HTTP application that runs the agent for its Clients and guards what each of them may spend, send
+and cause. Not an AWS service: the one a stage-1 document describes is always written **Target
+Service**, and "service" in a Service Document or a Service Quota keeps its stage-1 meaning.
+_Avoid_: API (the Service's surface, not the Service), backend, server
+
+**Client**:
+A program or a person that calls the Service. A Client is known to the Service only by its Key.
+_Avoid_: user (the person at the stage-3 chat), consumer
+
+**Key**:
+The secret a Client sends with every Request. A Key belongs to exactly one Team and exists in clear
+only in the environment of the Service.
+_Avoid_: token (a model token), password, credential
+
+**Key Name**:
+The public label of a Key (`demo`, `payments-ci`): the only form in which a Key appears in limits,
+logs, Traces and metrics.
+_Avoid_: key id, client id, user name
+
+**Request**:
+One HTTP call that runs the agent once. Every Request is its own conversation: it reads the Team's
+memory and carries no history of an earlier Request.
+_Avoid_: session (a stage-3 chat of many turns), query (a stage-2 search string), call
+
+**Job**:
+A Request that is accepted at once, runs in the background and is polled for its result; a Review is
+always a Job. The word has only this meaning: a stage-1 **Run** is never called a job.
+_Avoid_: task (an Agent Task of the evals), background request, worker
+
+**Approval**:
+A Finding the agent proposed over the Service and a person has not yet accepted or rejected. Accepting
+it writes the Finding; rejecting it records a Rejection. The Service's form of the Confirmation Gate.
+_Avoid_: confirmation (the `[y/N]` of the stage-3 chat), pending finding, request for review
+
+**Mask**:
+The placeholder that replaces one piece of personal data before the model, the Trace and the log see
+the text (`<PHONE_1>`); the same value gets the same Mask within a Request.
+_Avoid_: redaction, token, anonymised value
+
+**Degraded Answer**:
+An answer served while the model provider is unavailable, marked as such: an earlier answer to the
+same question, or, when the Request had already created an Approval, its Partial Result with that
+Approval. Never produced by another model.
+_Avoid_: fallback answer, cached answer (a cache hit while the provider works is not degraded)
+
+**Memory Seed**:
+The file in Git that holds a Team's Facts and Feedback Rules for the Service. Over the Service memory
+is read, never written.
+_Avoid_: fixture, default memory, profile
+
+**Sandbox Team**:
+The Team of the demo Key. At every start of the Service its Findings, Rejections and Approvals are
+emptied and its Facts and Feedback Rules are set from the Memory Seed, so what a visitor without a Key
+changed does not last.
+_Avoid_: demo team, test team, guest

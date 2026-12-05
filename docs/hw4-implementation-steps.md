@@ -3,8 +3,10 @@
 Working plan and execution log for stage 4 up to the deadline of the case, **10.12 19:30**, and of the
 course project, **17.12 23:59**. The assignment, the course project rules and the decisions taken before
 the spec are in [`hw4-brief.md`](hw4-brief.md); how we work with Git is in [`GIT_RULES.md`](GIT_RULES.md).
-The spec and the task-level plan do not exist yet: step 28 writes them, and this header then links
-them. HW 3 is tracked, frozen, in [`hw3-implementation-steps.md`](hw3-implementation-steps.md); step
+The design is the spec
+[`superpowers/specs/2026-12-05-hw4-service-design.md`](superpowers/specs/2026-12-05-hw4-service-design.md)
+(approved by Petro on 05.12; decisions D26–D47); the tasks of every step are in the plan
+[`superpowers/plans/2026-12-05-hw4-service.md`](superpowers/plans/2026-12-05-hw4-service.md). HW 3 is tracked, frozen, in [`hw3-implementation-steps.md`](hw3-implementation-steps.md); step
 numbers and finding numbers continue from it (steps from 27, findings from F71).
 
 > **Maintenance rule:** a step's entry in this file (status + the "Done" subsection) is updated
@@ -27,13 +29,16 @@ Apply to every step and are not repeated in the steps:
   decision that changes it is first a spec amendment (and an ADR if a principle changes), then code.
   Until then the source is [`hw4-brief.md`](hw4-brief.md), its decisions table included.
 - **Wrap and harden, do not rewrite.** The behaviour of the HW 1–3 code changes only where the brief
-  demands it. The one planned rewrite is the agent loop going asynchronous (step 29), and it is accepted
-  only with the HW 3 task set green at the same thresholds.
+  demands it. The one planned rewrite is the agent loop going asynchronous (step 30), and it is accepted
+  only through the gate of spec D39 (below).
 - **Every failure requirement has a check that can be repeated:** a test, a task in the evals, or a
   command in the README.
 - **Money before the run.** Before every paid Claude run, an estimate, stated; a run under $1 goes
   without asking, anything above waits for Petro's "ok". Actual spend goes into section 5 after the
-  run. The limit of HW 4 is not confirmed yet (working assumption: $10; the spec fixes it).
+  run. The limit of HW 4 is **$10** (spec D40, Petro, 05.12).
+- **The gate of the rewrite and of every optimisation** (spec D39): "the HW 2 thresholds unchanged
+  (`config/eval_thresholds.yaml`), and the HW 3 task set at a pass rate of at least 0.85 as the mean
+  of three runs with no action without permission in any run".
 - **Keys only in `.env`**, only `.env.example` in Git; CI reads the `ANTHROPIC_API_KEY` repository
   secret.
 - **Nothing in `data/` is deleted** — only moved.
@@ -54,40 +59,56 @@ Apply to every step and are not repeated in the steps:
 
 | What | Who | Needed before step | Status |
 |---|---|---|---|
-| `.env` with `ANTHROPIC_API_KEY` and the Langfuse keys (the same as HW 3) | Petro | 29 | ✅ (HW 1, HW 3) |
-| Docker Desktop (or another Docker engine with `docker compose`) on the laptop | Petro | 30 | ⬜ not checked |
-| Read and approve the HW 4 spec; confirm the open questions of the brief (fallback kind, API budget, demo-key guards) | Petro | 29 | ⬜ |
-| "ok" on the estimate of the HW 3 task-set runs that prove the asynchronous rewrite | Petro | 29 | ⬜ |
-| "ok" on the estimate of the benchmark runs (≥ 20 requests, several runs) and of the HW 2 + HW 3 eval runs after the optimisation step | Petro | 36 | ⬜ |
-| Decide how HW 4 is handed in: a link to the branch `hw4`, or a merge of `hw4` into `main` | Petro | 38 | ⬜ |
+| `.env` with `ANTHROPIC_API_KEY` and the Langfuse keys (the same as HW 3) | Petro | 30 | ✅ (HW 1, HW 3) |
+| Docker Desktop (or another Docker engine with `docker compose`) on the laptop | Petro | 31 | ⬜ not checked |
+| Read and approve the HW 4 spec; confirm the open questions of the brief (fallback kind, API budget, demo-key guards) | Petro | 29 | ✅ 05.12 (D31, D40, D46, D47) |
+| Read the plan and choose how it is executed (a subagent per task, or this session) | Petro | 29 | ✅ 05.12: in the session ("Native"), with the review after each step |
+| The HW 3 task-set runs that prove the asynchronous rewrite: about $0.27, under the $1 rule, stated before the run | — | 30 | ⬜ |
+| "ok" on the estimate of the benchmark runs (≥ 20 requests, several runs) and of the HW 2 + HW 3 eval runs after the optimisation step | Petro | 37 | ⬜ |
+| Decide how HW 4 is handed in: a link to the branch `hw4`, or a merge of `hw4` into `main` | Petro | 39 | ⬜ |
 | The pitch: the problem in one minute, the demo scenario, a backup screen recording | Petro | 10.12 | ⬜ |
 
 ## 3. Steps overview
 
-**Provisional from step 29 on.** The list below is the coding agent's draft from the brief and the
-decisions of 05.12; Petro has confirmed only steps 27 and 28. Step 28 (the spec and the plan) fixes the
-split, the order, the dates and the cut order, and this table is then rewritten from the plan.
+The split, the order and the dates are those of the spec (§19) and the plan. Each step's tasks are in
+the plan under the same number.
 
-| # | Step | Branch | Who / Petro's time | Points (HW criterion) | By | Status |
-|---|---|---|---|---|---|---|
-| 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | review ~15 min | repository (2, part) | 05.12 | 🔄 PR #63 |
-| 28 | Design: the HW 4 spec and the task-level plan, ADRs for the new principles, GLOSSARY, `.env.example` | `hw4-step-28-…` | read and approve ~45 min | — (everything below is checked against it) | 05.12 | ⬜ |
-| 29 | The agent loop, its model client, its tools and the MCP client go asynchronous; the HW 3 task set at the same thresholds | `hw4-step-29-…` | review ~45 min; "ok" on the runs | 1: asynchronous client (part of 4) | 06.12 | ⬜ |
-| 30 | API core: FastAPI application, `lifespan`, Pydantic schemas, JSON and SSE endpoints, API keys, tests through `dependency_overrides`; `Dockerfile`, `compose.yaml` with Redis, CI | `hw4-step-30-…` | review ~45 min; Docker installed | 1: endpoints, schemas, SSE, asynchronous client (4); Docker, compose, CI (2) | 07.12 | ⬜ |
-| 31 | Redis: the answer cache, the rate limit per key, the daily budget per key | `hw4-step-31-…` | review ~30 min | 1: cache, rate limiting, budget (4) | 07.12 | ⬜ |
-| 32 | Background jobs (202, `GET /jobs/{id}`) and the approval queue for `record_finding`; the HW 3 limits through the API | `hw4-step-32-…` | review ~30 min | 1: background job (2); 3: limits on the agent's actions (part of 2) | 08.12 | ⬜ |
-| 33 | Guardrails: PII masking before the model and before the logs and the trace (+380 phone, ІПН), the injection check on the input and on retrieved text, the eval tasks, the threat model | `hw4-step-33-…` | review ~45 min | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
-| 34 | Observability: one trace per API request with stages, tokens and cost; metrics by the four signals; one alert, shown firing | `hw4-step-34-…` | review ~30 min | 4: trace and metrics (3), alert (2) | 09.12 | ⬜ |
-| 35 | Fallback when the provider is down, checked with the HW 3 fault flag; the architecture diagram | `hw4-step-35-…` | review ~20 min | 5: fallback (2), diagram (3) | 09.12 | ⬜ |
-| 36 | Benchmark (TTFT, end-to-end, p50/p99, cold request, stages), the cost of 1,000 requests, the −30 % plan and one implemented step, HW 2 + HW 3 evals at the same thresholds | `hw4-step-36-…` | "ok" on the estimates; read the table ~20 min | 2: benchmark (4), plan and step (4) | 09.12 | ⬜ |
-| 37 | Web UI: one static page served by the API, the demo key on the server | `hw4-step-37-…` | try it ~15 min | not graded in the case; course project: production features, the live demo | 10.12 | ⬜ |
-| 38 | `REPORT-hw4.md`, README (how to run, diagram, threat model, what is not cached, the alert), the pre-submission check against the brief | `hw4-step-38-…` | read ~30 min | repository (2) | 10.12 | ⬜ |
-| 39+ | Course project, after the pitch: `REPORT-Course-Project.md`, the business problem and its justification in the README, what the pitch showed | `hw4-step-39-…` | to be planned on 10.12 | course project (40 + 1) | 17.12 | ⬜ |
+| # | Step | Branch | Points (HW criterion) | By | Status |
+|---|---|---|---|---|---|
+| 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | repository (2, part) | 05.12 | ✅ PR #63 (c2e7bcc) |
+| 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | 🔄 `hw4-step-28-spec-and-plan` |
+| 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ⬜ |
+| 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ⬜ |
+| 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ⬜ |
+| 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ⬜ |
+| 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ⬜ |
+| 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
+| 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | ⬜ |
+| 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ⬜ |
+| 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ⬜ |
+| 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ⬜ |
+| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ⬜ |
+| 40 | Course project, planned on 10.12 after the pitch | `hw4-step-40-…` | course project (40 + 1) | 17.12 | ⬜ |
+
+**Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
+to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
+go: the second optimisation candidate, the recorded live runs (a test stays), the webhook sink of the
+alert.
+
+### Improvements after the pitch
+
+Candidates for 10.12–17.12 (the course project). An item enters this list on Petro's word; whether it is
+built is decided after the pitch, with what the pitch showed.
+
+| Improvement | Decided | Why not in the case |
+|---|---|---|
+| A conversation over the API: `conversation_id`, with the history and the conversation state kept in the database (the open half of F42) | Petro, 05.12: in the case every request is its own conversation; the multi-turn version goes on this list | the case does not grade a multi-turn conversation; the coding agent's estimate is 3–4 hours, and a cache does little for follow-up questions |
+| Background jobs in a queue with a separate worker process (arq on Redis) in place of tasks inside the API process | Petro, 05.12: the case runs jobs inside the API process and marks an interrupted job `failed` at start-up; the worker goes on this list | a review takes up to four minutes and at most $0.05, so a job lost in a restart costs one repeated request; a worker is one more service, loads the index twice and needs idempotency for every job (the coding agent's estimate: 2–3 hours) |
 
 ## 4. Steps
 
 For every step: **goal · files · done when · open** (the plan) and **done** (the log, after the
-merge). The entries of steps 29–39 are written when step 28 fixes the plan.
+merge). The plan part of steps 29–39 is the plan document; each step adds its entry here in its own PR.
 
 ### Step 27 — Kickoff
 
@@ -102,9 +123,8 @@ merge). The entries of steps 29–39 are written when step 28 fixes the plan.
   the branch `hw4` cut from `main`. No application code, prompt, task or run.
 - **Done when:** `make check` green; the branch `hw4` exists on GitHub and the PR of this step has it
   as the base.
-- **Open:** Petro's word to merge PR #63 into `hw4`. The five open questions at the end of the brief
-  wait for the spec (step 28).
-- **Done:** PR #63, base `hw4`. `main`, `hw4` and the tag `hw3-submitted` are 10aac24 on GitHub
+- **Open:** nothing. The five open questions at the end of the brief were taken by the spec (step 28).
+- **Done:** PR #63, base `hw4`, merged as c2e7bcc on 05.12. `main`, `hw4` and the tag `hw3-submitted` are 10aac24 on GitHub
   (`git ls-remote`, 05.12). `make check`: 813 passed, one test new (the push trigger of `check.yml`).
   - The push of this branch started `check` before the pull request existed, which is the new rule
     at work; the push of `hw4` started nothing, because `hw4` holds the old `check.yml` until this
@@ -113,20 +133,59 @@ merge). The entries of steps 29–39 are written when step 28 fixes the plan.
     the commit (section 9). No paid run: the PR touches no path of `evals.yml`.
   - Not done here: `docs/coding-agent-memory.md` is not refreshed with the HW 4 rules.
 
+### Step 28 — the spec and the plan
+
+- **Goal:** every later step is built and checked against one approved design, and the five days are
+  split into steps with dates and a cut order before any code is written.
+- **Files:** `docs/superpowers/specs/2026-12-05-hw4-service-design.md` (new: D26–D47, 25 sections),
+  `docs/superpowers/plans/2026-12-05-hw4-service.md` (new: steps 29–39 in 36 tasks, each with its
+  interfaces and tests), `docs/adr/0015`–`0019` (new), `docs/adr/0010` and `0012` (one line each:
+  extended by 0016, amended by 0017), `GLOSSARY.md` (the section "Service (stage 4)"), `CLAUDE.md`
+  (the HW 4 spec and plan in "Read before…", the budget, the ADR list), this file (the header, the
+  steps table, the rules, the run table). No application code, prompt, task or paid run.
+- **Done when:** Petro approved the spec; `make check` green.
+- **Open:** nothing. `.env.example` moved to step 31, where the code that reads the new variables
+  is written (Task 31.1).
+- **Execution:** Petro read the plan on 05.12 and chose to have it executed in the session
+  (`superpowers:executing-plans`), not by a subagent per task: the tasks of steps 31–36 extend the
+  same two functions, so one context matters more than independent ones. The review after the
+  green gates of each step stays (`docs/GIT_RULES.md`).
+- **Done:** the spec was approved by Petro on 05.12. Decided by him in the session: single-turn
+  requests (D28), honest degradation as the fallback (D31), jobs inside the API process (D30), $10
+  and the cut order (D40, D41), read-only memory with a seed and the sandbox team (D46, D47).
+  - A builder check (a fresh subagent reading the spec as its implementer) found statements about
+    the HW 3 code that were false; they are in section 9.
+  - Library calls the plan relies on were checked on 05.12 against the installed `anthropic` 1.14.0
+    and the FastAPI and redis-py documentation (the plan's Global Constraints list them).
+  - A review of the plan and the other files of this step (a fresh subagent with the spec and the
+    code) made 27 findings, 2 of them high. All were checked against the code and corrected on
+    Petro's word; none changed the approved spec. Section 9 has the list.
+  - One wording of the spec to read with care in step 30: §6 says no HW 3 assertion is weakened,
+    and §12 adds the fault `503:model`, which an HW 3 test refuses today. The plan names that one
+    test as the deliberate change (Task 30.3).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
 |---|---|---|---|---|
-| — | | | | |
+| the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | |
+| three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | |
+| one manual question against the image | 31 | yes | ≈ $0.01 | |
+| the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 | |
+| the two live guardrail cases | 34 | yes | ≈ $0.02 | |
+| the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
+| the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
+| the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
+| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | |
 
-**API budget:** not confirmed (working assumption $10 for the whole of HW 4; the spec fixes it). Spent:
+**API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
 **$0**.
 
 ## 6. Deferred findings
 
 Numbering continues from HW 3 (F33–F70 are in `hw3-implementation-steps.md`). Findings of HW 3 that
-name stage 4 as the place to close them are taken up by the spec in step 28, each with the step that
-closes it or the reason it stays open.
+name stage 4 as the place to close them are listed in the spec (§23), each with the step that closes
+it or the reason it stays open.
 
 | # | Finding | Found in | Closed in | Status |
 |---|---|---|---|---|
@@ -136,20 +195,21 @@ closes it or the reason it stays open.
 
 | Risk | What we do |
 |---|---|
-| Time: about 16 hours for the case, plus the asynchronous rewrite, the approval queue and the UI (the coding agent's estimate: 10–12 hours more), in five days | the spec sets a cut order; the graded items of the case come before what the case does not grade |
+| Time: about 16 hours for the case, plus the asynchronous rewrite, the approval queue and the UI (the coding agent's estimate: 10–12 hours more), in five days | the cut order of spec D41 (section 3); the graded items of the case come before what the case does not grade |
 | The asynchronous rewrite changes the agent's behaviour | it is its own PR, first after the design; the HW 3 task set at the same thresholds is the gate; the HW 3 tests are converted, not weakened |
-| Local CPU work (fastembed embedding and rerank) blocks the event loop | it runs in a thread or a worker, decided in the spec; the benchmark of step 36 shows the stage |
-| Docker or Redis is missing on the laptop or behaves differently in CI | the prerequisite is checked before step 30; tests use no network and no real Redis unless CI starts one as a service |
-| The demo key lets anyone who reaches the page spend the budget and approve findings | the same rate limit and daily budget as any key, one demo team, the limit stated in the README |
-| The provider or the internet fails during the pitch | the fallback of step 35; a backup screen recording (Petro) |
-| A paid run nobody asked for: `evals.yml` starts the live HW 2 evals (≈ $0.24) on every push to a pull request that changes one of its paths, whatever the base branch, and `uv.lock` is one of them. Every HW 4 step that adds a dependency (`uv add`) pays for it | dependencies are added in as few PRs as possible (FastAPI, Redis and the server in one step); each such PR states the expected runs in section 5 before it is opened; the spec decides whether `uv.lock` stays in the path filter |
-| The lecturer opens `main` and sees HW 3 | the hand-in is decided before step 38; the README of `main` is not touched without Petro's word |
+| Local CPU work (fastembed embedding and rerank) blocks the event loop | embedding and rerank run in a thread, SQLite stays on the loop (ADR-0015); the benchmark of step 37 shows the stage |
+| Docker or Redis is missing on the laptop or behaves differently in CI | the prerequisite is checked before step 31; tests use no network and no real Redis unless CI starts one as a service |
+| The demo key lets anyone who reaches the page spend the budget and approve findings | the same rate limit and daily budget as any key, the demo key's team is a sandbox rebuilt at every start, and memory is read-only over the API (D46, D47); the limit is stated in the README |
+| The provider or the internet fails during the pitch | the fallback of step 36; a backup screen recording (Petro) |
+| A paid run nobody asked for: `evals.yml` starts the live HW 2 evals (≈ $0.24) on every push to a pull request that changes one of its paths, whatever the base branch, and `uv.lock` is one of them. Every HW 4 step that adds a dependency (`uv add`) pays for it | every dependency of HW 4 arrives in one PR (step 29, D44), whose expected runs are in section 5; no later step touches a path of `evals.yml`, and new eval code lives in subfolders of `evals/`, which its filter `evals/*.py` does not match |
+| The lecturer opens `main` and sees HW 3 | the hand-in is decided in step 39 (spec §25); the README of `main` is not touched without Petro's word |
 
 ## 8. Plan change log
 
 | Date | What changed |
 |---|---|
 | 05.12 | First version, written in step 27 before the spec. Decided by Petro on 05.12: the report names, the asynchronous agent, the approval queue, a simple Web UI with a server-side demo key, `main` frozen, the integration branch `hw4`, branch names `hw4-step-<n>-<slug>` (all in `hw4-brief.md`). Steps 29–39 are a draft until step 28 |
+| 05.12 | Step 28: the spec is approved and the plan is written. The steps table is rewritten from spec §19: the dependencies became a step of their own (29, D44), so every later number moved by one (the asynchronous agent is 30, the report 39, the course project 40). `.env.example` moved from step 28 to step 31. New since the brief: D46 (memory is read-only over the API, from a seed in Git) and D47 (the demo team is a sandbox). Two items on the list of improvements after the pitch, both on Petro's word: a conversation over the API, a worker process |
 
 ## 9. AI-first log
 
@@ -159,8 +219,11 @@ What the coding agent generated and what had to be corrected.
 |---|---|---|---|---|
 | 05.12 | 27 | the kickoff documents and the `check.yml` trigger `[main, hw4]`, with a comment that every push of HW 4 work is checked | an independent review (a subagent with the originals) found eight things, all fixed on Petro's word before the commit: a unit branch pushed with no pull request was not checked, so the trigger became every branch, with a test; the brief had replaced the lecturer's example of a justification with a paraphrase and dropped three sentences; the "two copies" note named half of the differences | 791c1cb |
 | 05.12 | 27 | three recommendations before any code: a hybrid (asynchronous RAG path, synchronous agent in a thread), the UI postponed until after 10.12, a login with a cookie session for the page | Petro overruled all three: the full asynchronous rewrite, the UI now, a server-side demo key. The recommended branch names `step-27-…` became `hw4-step-27-…` | — |
+| 05.12 | 28 | the first full draft of the spec | a builder check (a fresh subagent that read the spec against the code as its implementer) found statements that were false: "every SQLite call goes to a thread" (the HW 3 store is bound to one thread and two tests assert the split), `record_finding` as "the only tool with a side effect" (`remember` writes too), one exit of the tracer (it has two), HW 2 sweeps as a measure of the agent's `k`, a budget check that two concurrent requests could pass together, "stop reasons unchanged" beside closing F45, approvals inside the HW 3 database (a schema bump). All corrected in the spec before Petro read it; the one question only he could answer (memory over the API) went to him and became D46 and D47 | |
+| 05.12 | 28 | recommendations during the design | Petro kept the recommended variants for the conversation model, the fallback and the jobs, and added the rejected alternatives of the first and the third to the list of improvements after the pitch. The agent had proposed to show "remember" through the approval queue; Petro's question ("how to solve it") showed that the queue does not stop an anonymous visitor who can press Approve, and the design became read-only memory plus a sandbox | |
+| 05.12 | 28 | the task-level plan (36 tasks), ADR-0015–0019, the glossary section | a review by a fresh subagent with the spec and the code made 27 findings; about 70 other statements about the HW 3 code held. The two high ones: the plan promised "no HW 3 assertion changes" and in the same step made `503:model` valid, which an HW 3 test refuses; the admission of a request (key, limits, input check) was described in two incompatible ways, as a dependency and as the start of `handle_ask`, so it became one function, `admit`, that runs before a response starts. Others worth remembering: fixtures and a hash function that do not exist were named as existing (`FakeMcp`, `RecordingLLM`, `architecture_hash`, "the test index"); a stream resets the SDK's read timeout at every piece, so an attempt needs its own timer; `asyncio.to_thread` threads are not daemons and a hung search would hold the exit; a filter on the root logger does not see records of child loggers; the benchmark would have been stopped by the 20-a-minute limit at request 21; the recorded failure run used the demo key, whose cache a restart empties; the queue-mode eval ran tasks that cannot pass in that mode; a reject without a reason would break a `NOT NULL` column. All corrected in the plan, the glossary, ADR-0012, 0015 and 0017 and `CLAUDE.md`; the spec was not changed | |
 
-## 10. Pre-submission check (step 38)
+## 10. Pre-submission check (step 39)
 
-Filled in by step 38 against the criteria table and the "What must be in the repository" list of
+Filled in by step 39 against the criteria table and the "What must be in the repository" list of
 [`hw4-brief.md`](hw4-brief.md).

@@ -10,7 +10,8 @@ human confirms, that the check is in the code and not in the prompt, that a miss
 makes the agent ask instead of guess, and that a repeated request or a dropped connection does not
 create a duplicate. The course lists "a side effect that only a line in the prompt guards" among the
 mistakes that cost points. The agent's one side effect is `record_finding`, which writes a finding to the
-findings registry in SQLite. Petro decided the key and the status (spec D13, 24.11; amended 25.11).
+findings registry in SQLite. Petro decided the key and the status (spec D13, 24.11; amended 25.11). Over the HTTP service of stage 4
+the confirmation is an approval queue: ADR-0016 extends this record (05.12).
 
 ## Decision
 

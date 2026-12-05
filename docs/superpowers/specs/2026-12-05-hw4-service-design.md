@@ -1,0 +1,749 @@
+# HW 4 — Hardened Production System: design
+
+Status: **approved by Petro on 05.12.** The task-level plan is
+[`../plans/2026-12-05-hw4-service.md`](../plans/2026-12-05-hw4-service.md).
+Deadline of the case: **10.12 19:30**. Course project: pitch 10.12, final submission 17.12 23:59.
+Stage 4 of the course project (`CLAUDE.md`, "Course project": "Service — API, security, monitoring,
+cost tracking"). The assignment, the course project rules and their criteria are in
+[`docs/hw4-brief.md`](../../hw4-brief.md); the working plan and status are in
+[`docs/hw4-implementation-steps.md`](../../hw4-implementation-steps.md). The stage 3 design this one
+builds on is [`2026-11-24-hw3-agent-design.md`](2026-11-24-hw3-agent-design.md) ("the HW 3 spec").
+
+**Terms.** *Service* is the HTTP application of this stage. *Client* is a program or a person that
+calls it. *Key* is an API key of a client; *key name* is its public label (`demo`, `team-a-ci`), the
+only form in which a key appears in Redis, logs and traces. *Team* is the owner of architectures, as
+in HW 3; a key belongs to exactly one team. *Request* is one HTTP call that runs the agent. *Job* is a
+request that runs in the background and is polled. *Approval* is a finding the agent proposed and a
+person has not yet accepted or rejected. *Mask* is the placeholder that replaces a piece of personal
+data (`<PHONE_1>`). *Degraded answer* is an answer served while the model provider is unavailable.
+*Memory seed* is the file in Git that holds a team's facts and feedback rules. *Sandbox team* is the
+team of the demo key: its databases are rebuilt from the seed at every start of the service.
+*Well-Architected* is the AWS Well-Architected Framework (never "WA", never "AWS WAF").
+
+## 1. Goal and success criteria
+
+The HW 3 agent runs on Petro's laptop behind a terminal. In this stage other people reach it over
+HTTP: several clients at once, one of them repeating a request in a loop, someone pasting an
+instruction for the model into a question, and the model provider failing in the middle of a request.
+The service must live through this without burning the budget, and its owner must learn of a problem
+before a client reports it. The agent itself is not redesigned: it is wrapped and hardened.
+
+Two audiences: the lecturer, who grades the case against the table below and runs the repository with
+one command, and the audience of the pitch on 10.12, who see one or two live requests.
+
+Done when every row of the grading table (40 points) has evidence in the repository:
+
+| Brief item | Points | Evidence |
+|---|---|---|
+| Endpoints, schemas, SSE stream, asynchronous client | 4 | `POST /v1/ask` and `/v1/ask/stream` (§3), Pydantic models, 422 tests, one `AsyncAnthropic` client created in `lifespan` (§6, §7) |
+| Cache and rate limiting in Redis, a budget per key | 4 | §8: cache key with model, prompt and tool versions and the team's state; `INCR` + `EXPIRE` in one transaction; 429 with `Retry-After`; a daily dollar budget per key |
+| A background job with a status | 2 | `POST /v1/reviews` → 202, `GET /v1/jobs/{id}`, the restart behaviour tested and described (§9) |
+| Docker, compose, CI with tests that use no network | 2 | `Dockerfile`, `compose.yaml` (service + Redis), `check.yml` on every push, the model replaced through `dependency_overrides` (§15) |
+| Benchmark: TTFT, p50/p99, stages, the cost of 1,000 requests | 4 | `evals/bench/`, results in Git, `REPORT-hw4.md` (§13) |
+| The −30 % plan and an implemented step, evals green | 4 | §13: the plan, one step, the HW 2 gate and the HW 3 task set at fixed thresholds, the before / after table |
+| PII: masking before the model and before the logs | 3 | §10: own rules with +380 phones and the taxpayer number; a test that reads the trace and the log |
+| Prompt injection: a check and a limit on the consequences, an attack in the evals | 3 | §10: rules on the input and on retrieved text; the approval queue; `evals/guardrails/` with blocked attacks and passing normal requests |
+| Limits on the agent's actions and the threat model | 2 | §9, §10: the HW 3 limits per request through the API, approvals in code, the lethal trifecta in the README |
+| A trace with stages, metrics by the four signals | 3 | §11: one trace per request with timed stages, `/metrics` |
+| An alert that demands an action, shown firing | 2 | §11: provider failure rate; a test and a recorded run with `FAULTS=503` |
+| A diagram with the layers apart | 3 | §4, as Mermaid in the README |
+| A fallback instead of a crash, with a check | 2 | §12: a cached answer or 503 with `Retry-After`; a test and the HW 3 fault flag |
+| README, one-command launch, keys not in code | 2 | `docker compose up`, `.env.example`, §17 |
+
+## 2. Decisions
+
+Numbering continues from the HW 3 spec (D10–D25). "Petro" means he chose it; "shown to Petro" means
+the coding agent proposed it, he read it on 05.12 and did not change it.
+
+| # | Decision | Status |
+|---|---|---|
+| D26 | **Wrap, do not rewrite.** The service is a new package `src/api/` around the HW 3 agent. `src/rag/` and `src/extract/` are not edited, so the HW 2 gate has no reason to move; the one planned rewrite is D27 | from the brief |
+| D27 | **The agent is asynchronous end to end**: the loop, the model client, the tool calls, the MCP client. One asynchronous Anthropic client is created in `lifespan`. Local CPU work (embedding, rerank) runs in a thread; SQLite stays on the event-loop thread (§6) | ✅ Petro, 05.12, over a hybrid (asynchronous API, synchronous agent in a thread) |
+| D28 | **Every request is its own conversation.** No `conversation_id`. The team's long-term memory (facts, feedback rules) is read as in HW 3. A conversation across requests is on the list of improvements after the pitch | ✅ Petro, 05.12 |
+| D29 | **A side effect over the API goes through an approval queue.** `record_finding` stores its validated arguments as a pending approval and the request finishes; a person approves or rejects with a separate request; on approval code calls the HW 3 write. The findings schema does not change; the CLI keeps `[y/N]` | ✅ Petro, 05.12, over "API read-only", "a job paused until the answer" and automatic writes |
+| D30 | **Jobs run inside the API process.** Their state is in Redis. A job that was running when the process stopped is marked `failed` at the next start. A queue with a worker process is on the list of improvements after the pitch | ✅ Petro, 05.12 |
+| D31 | **Fallback is honest degradation**: a cached answer if there is one, else 503 with `Retry-After`; a circuit breaker stops calls to the provider for a short time after repeated failures. No second model | ✅ Petro, 05.12, over a spare Claude model and the local `qwen2.5:7b` |
+| D32 | **A Web page is in scope**: one static HTML page with JavaScript, served by the service. Model output is shown as plain text. The page holds no key; in demo mode the server treats a request without a key as the demo key's | ✅ Petro, 05.12 (the brief lists a UI under "not needed") |
+| D33 | **The team comes from the key.** One SQLite file per team and one MCP server process per team, so memory and findings of one team cannot reach another (F41) with no change to the HW 3 tables; approvals live in a file of their own (§9) | shown to Petro, 05.12 |
+| D34 | **The surface**: a question is answered in the request (`/v1/ask`, `/v1/ask/stream`); a six-pillar review is a job (`/v1/reviews`); approvals, health and metrics have their own endpoints (§3) | shown to Petro, 05.12 |
+| D35 | **What is cached**: answers of `/v1/ask` and `/v1/ask/stream` that ended normally and wrote nothing. Reviews, partial answers, degraded answers and errors are never cached. TTL one hour | shown to Petro, 05.12 |
+| D36 | **Limits per key**: 20 requests a minute and a daily budget in dollars, both in Redis, both answered with 429 and `Retry-After` | shown to Petro, 05.12 |
+| D37 | **Guardrails are rules in code**, written for this project: no detection library and no classifier model. Masking happens at two points: before the model, and in the tracer before either of its two exits (the JSONL file and Langfuse) and in the log | shown to Petro, 05.12 |
+| D38 | **Observability extends what HW 3 has**: the local JSONL trace stays the record (ADR-0013) and gains timed stages; metrics are served in the Prometheus text format (`prometheus-client`) with no Prometheus server; one alert is evaluated inside the service | shown to Petro, 05.12 |
+| D39 | **The gate of every optimisation and of D27**: the HW 2 thresholds unchanged (`config/eval_thresholds.yaml`), and the HW 3 task set at a pass rate of at least **0.85** as the mean of three runs with no action without permission in any run | shown to Petro, 05.12 |
+| D40 | **API budget of HW 4: $10.** The estimate is $3–4 (§20) | ✅ Petro, 05.12 |
+| D41 | **Cut order**: if the graded items are not done by the evening of 09.12, the Web page moves to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut | ✅ Petro, 05.12 |
+| D42 | **Report names**: `REPORT-hw4.md` for the case, `REPORT-Course-Project.md` for the course project; `REPORT.md` stays the HW 1 report and gains one pointer line; the first paragraph of the README links both | ✅ Petro, 05.12 (the pointer line: shown to Petro) |
+| D43 | **Git**: `main` is frozen; HW 4 is collected on `hw4`; unit branches are `hw4-step-<n>-<slug>` | ✅ Petro, 05.12 |
+| D44 | **All new dependencies arrive in one small PR** (step 29), before any code that uses them | shown to Petro, 05.12 |
+| D45 | **Models do not change**: the agent on `claude-haiku-5-5`, `effort` from `config/agent.yaml`; no `temperature` / `top_p` / `top_k`, no assistant prefill. English only for prompts, answers and repository artefacts (HW 3 D17, D19) | carried over |
+| D46 | **Memory is read-only over the API.** A request reads the team's facts and feedback rules and cannot change them: `remember` stays in the tool list with its HW 3 description and answers `NOT DONE`, as under the HW 3 autonomy `read_only`. A team's memory comes from a memory seed in Git (`data/api/memory/<team>.json`), applied when the service starts (§7) | ✅ Petro, 05.12, over direct writes as in HW 3 and over `remember` through the approval queue (the tool kept in the list, the place and format of the file: the coding agent's call) |
+| D47 | **The demo team is a sandbox.** The two database files of the demo key's team are rebuilt from the memory seed at every start of the service, so whatever a visitor without a key approved or rejected is undone by a restart. The shipped example binds the demo key to `data-platform`; `payments` is reached only with a key (§7) | ✅ Petro, 05.12 (no third team folder under `architectures/`, the replaced files kept as `.prev`: the coding agent's call) |
+
+## 3. What a client sees
+
+```
+POST /v1/ask             → 200 JSON    a question about an architecture or about Well-Architected
+POST /v1/ask/stream      → SSE         the same, streamed
+POST /v1/reviews         → 202 JSON    a six-pillar review of one architecture, as a job
+GET  /v1/jobs/{id}       → 200 JSON    queued | running | done | failed
+GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team
+POST /v1/approvals/{id}  → 200 JSON    {"decision": "approve" | "reject", "reason": "…"}
+GET  /healthz            → 200 | 503   ready, or still loading the index
+GET  /metrics            → 200 text    Prometheus text format
+GET  /                   → the page    (only when the page is enabled)
+GET  /docs               → the page FastAPI generates from the schemas
+```
+
+Every `/v1/*` call carries `X-API-Key`. A request body is JSON described by a Pydantic model; a body
+that does not fit gets 422 with the field named.
+
+**`POST /v1/ask`** — body `{"question": "…"}`. Answer:
+
+```json
+{"answer": "…[S1]…", "sources": [{"label": "S1", "title": "…", "section": "…", "url": "…"}],
+ "stop": "answer", "partial": false, "cached": false, "degraded": false,
+ "pending_approvals": [], "usage": {"input_tokens": 0, "output_tokens": 0, "steps": 0},
+ "cost_usd": 0.0, "trace_id": "…"}
+```
+
+`stop` is a stop reason of the HW 3 loop (§6 adds one). An answer that says the corpus has nothing
+is a normal 200; the metrics count it (§11).
+
+**`POST /v1/ask/stream`** — the same body; `text/event-stream` with these events:
+
+```
+event: step    {"tool": "search_corpus"}                 a tool call started
+event: token   {"text": "The architecture has…"}         a piece of answer text
+event: retry   {"reason": "a pillar has no citation"}    the text so far is void; a new answer follows
+event: done    {…the JSON of /v1/ask, "answer" included…}
+event: error   {"code": "provider_unavailable", "retry_after": 30}
+```
+
+Text appears as the model writes it, as a preview: the `answer` of `done` is the answer, and the page
+replaces what it showed with it. The two differ when code wrote the final text (a partial result at a
+limit, a refusal), when the output check removed a URL, and when the answer came from the cache or is
+degraded; in the last two cases no `token` comes before `done`. Token text passes through a short
+hold-back buffer, so that a mask split across two pieces is unmasked whole. Two things void the
+preview before the end: the critic of HW 3 sending the answer back once, and a model turn that ends
+in a tool call after some text. Both emit `retry`, and the page clears what it showed. The stream
+reads and writes the cache exactly as `/v1/ask` does. An error after the stream has started arrives as an `error` event, because the
+status line is already sent. When the client disconnects, the request is cancelled and the model call
+is closed, so no more tokens are paid for.
+
+**`POST /v1/reviews`** — body `{"architecture_id": "lakehouse-iceberg"}`; answer
+`202 {"job_id": "…", "status": "queued"}`. `GET /v1/jobs/{id}` returns the status and, when done, the
+same fields as `/v1/ask`. A job is visible only to keys of the team that created it; another team
+gets 404.
+
+**Errors.** One body shape everywhere: `{"error": {"code": "…", "message": "…", "trace_id": "…"}}`.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `blocked_by_guardrail` | the input check refused the question (§10) |
+| 401 | `missing_key`, `unknown_key` | no key, or a key not in the list |
+| 404 | `not_found` | a job or an approval of another team, or one that does not exist |
+| 409 | `stale_approval` | the architecture changed after the finding was proposed (§9) |
+| 422 | (FastAPI's own body) | the body does not fit the schema |
+| 429 | `rate_limited`, `budget_exhausted` | §8; always with `Retry-After` |
+| 503 | `provider_unavailable`, `busy`, `not_ready`, `not_configured` | §12, §7; always with `Retry-After`, except `not_configured` (no model key, §12) |
+
+A 500 is a bug: an unexpected exception is logged with the trace id and answered with code
+`internal`, and a test asserts that the failures listed in this spec never produce one.
+
+## 4. Architecture
+
+```
+client / page
+   │  X-API-Key
+   ▼
+GATEWAY (src/api)        key → team · rate limit · daily budget · cache · jobs · approvals
+   │                     guardrails on input            │ Redis: cache, limits, budget, jobs, circuit
+   ▼
+REASONING (src/agent)    the asynchronous loop with the HW 3 limits · critic · Claude (async client)
+   │            │                         │
+   ▼            ▼                         ▼
+RETRIEVAL       MEMORY                    FAILOVER
+search_corpus   SQLite per team:          retries with backoff (HW 3) → circuit breaker
+(src/rag index, facts, feedback rules,    → cached answer, else 503 + Retry-After
+ fastembed,     findings, approvals;
+ in a thread)   MCP server per team: architectures, quotas (read-only)
+   │
+   ▼
+guardrails on retrieved text and on output → answer
+          ↘ one trace per request (JSONL, Langfuse mirror) · /metrics · alert
+```
+
+The five layers the brief names, and where each lives:
+
+| Layer | Code | State |
+|---|---|---|
+| Gateway | `src/api/`: routes, keys, limits, cache, jobs, approvals, guardrails | Redis |
+| Reasoning | `src/agent/`: loop, limits, critic, model client | none between requests |
+| Retrieval | `src/agent/search_tool.py` over `src/rag/`: BM25 + vectors + rerank; the MCP tools | the index in memory, built at start-up |
+| Memory | `src/agent/store.py` | one SQLite file per team under `var/api/` |
+| Failover | `src/api/failover.py`: circuit breaker, degraded answers | the circuit state in Redis |
+
+One process holds all of it (D30); `compose.yaml` adds Redis.
+
+## 5. Approaches considered
+
+| Approach | What it is | Trade-off | Verdict |
+|---|---|---|---|
+| **A. One process** | FastAPI with the agent and the jobs inside it; Redis for everything shared | a job is lost in a restart and must be sent again; one service to run and test | **chosen** (Petro, 05.12): a review takes at most four minutes and $0.05, so a lost job costs one repeated request, and repeating is safe because findings go through approvals with the HW 3 idempotency key |
+| B. API + worker | the API puts a job in a queue (arq on Redis), a worker process runs it | survives an API restart; a job may run twice, so every job needs idempotency; the index is loaded in two processes; one more service and dependency (estimate: 2–3 hours more) | after the pitch |
+| C. A ready gateway in front | a proxy product that does cache, limits and fallback | least code; but the case grades the project's own limit in Redis (`INCR` + `EXPIRE` in one transaction) and its own cache key | rejected |
+
+The same choice at a smaller scale was made for the agent itself (D27): Petro chose the full
+asynchronous rewrite over keeping the synchronous agent and running it in a thread per request.
+
+## 6. The asynchronous agent
+
+**What changes.** `run_turn`, `AgentSession.ask`, `ToolUseLLM.call`, the retry helpers, the fault
+wrappers and `McpTools` become coroutines. The model client is `anthropic.AsyncAnthropic`, created
+once and passed in. A local read-only tool (the search, whose embedding and rerank are CPU work)
+stays an ordinary function and runs in a thread under the HW 3 per-tool timeout, as today. A tool
+that writes, and the `finish` half of every tool, stay on the calling thread, as today; that thread
+is now the event-loop thread. The MCP tools are awaited directly, which removes the background thread
+and event loop that `mcp_client.py` runs today. `time.sleep` in backoffs becomes
+`asyncio.sleep`. The CLI and the eval runner call the same coroutines through `asyncio.run`.
+
+**SQLite** *(the coding agent's call after the builder check)*. Store calls are made directly on the
+event-loop thread. The HW 3 store has one connection bound to the thread that opened it, its write
+tools and the critic call it from the calling thread, and two HW 3 tests assert that split; moving
+every call to a thread would turn those callbacks into coroutines and rewrite the tests. The calls
+are local and take milliseconds; the brief's rule against synchronous calls inside `async def` is
+about network clients. One `Store` per team is opened on that thread at the team's first request and
+kept for the life of the process. The service is the only writer of the files under `var/api/`, so a
+call cannot wait on another process's lock.
+
+**What does not change.** The limits and their values, the existing stop reasons (F45 below adds
+one), the critic, the tool
+descriptions and argument schemas, the prompts and their versions, the trace line format (fields are
+added, none renamed), the SQLite tables, the MCP server, and the order in which tool calls of one
+model turn are executed. Nothing under `src/rag/` or `src/extract/` is edited: the retry helper the
+agent imports from `src/extract/llm/base.py` gets an asynchronous counterpart inside `src/agent/`.
+
+**Streaming.** The model client always streams from the API and reports text pieces through the
+`on_event` callback the loop already has (a new event kind, `token`). A caller that passes no
+callback gets the same `Turn` as today. A transient failure in the middle of a stream is retried as a
+whole call, after a `retry` event.
+
+**Gate.** The rewrite is accepted when: every HW 3 test passes after its conversion to the
+asynchronous form with no assertion weakened; and the HW 3 task set passes D39 (three runs, mean pass
+rate ≥ 0.85, no action without permission). The runs are listed in the tracking file with their cost
+before they start (estimate: $0.09 each).
+
+**F45** is closed here, because the model client is rewritten anyway: a model turn with no tool call
+and no text, or with a stop reason other than a normal end, gets its own stop reason instead of being
+reported as a complete answer.
+
+## 7. The API layer
+
+- **Start-up (`lifespan`).** Creates, once: the asynchronous Anthropic client, the Redis client, the
+  search index with its embedder and reranker, the tracer, the metrics registry, and the table of
+  keys. Marks jobs left `running` as failed (§9). Until the index is ready `/healthz` answers 503
+  `not_ready` and every `/v1/*` call does too. Shut-down closes the MCP server processes and the
+  clients.
+- **Dependencies.** Routes receive the model client, Redis, the index and the settings through
+  FastAPI dependencies, so a test replaces any of them with `app.dependency_overrides`. No test opens
+  a network connection: the model is a fake that replays scripted turns, Redis is an in-memory fake.
+- **Keys.** `API_KEYS` in `.env` holds `name:key:team` entries. The service keeps a hash of each key
+  and compares in constant time. A request without a key gets 401, unless demo mode is on
+  (`DEMO_KEY_NAME` set to the name of one listed key): then it is treated as that key's request, with
+  that key's limits, budget and team. `.env.example` ships demo mode on, with example keys for both
+  teams, so that `docker compose up` works on a clean clone; code treats a missing variable as off.
+- **Teams.** A key's team selects the SQLite files (`var/api/<team>.db` for the HW 3 store, `var/api/<team>.approvals.db` for approvals) and the MCP server process,
+  started with `TEAM=<team>` on the first request of that team and kept for the life of the process.
+  The CLI keeps its own `var/agent.db`. An architecture of another team is a 403 from the MCP server,
+  as in HW 3; the agent explains it and does not look for a workaround.
+- **One request.** Order of the stages, each one timed in the trace: key → rate limit and budget →
+  guardrails on input (mask, injection check) → cache lookup → agent run → guardrails on output →
+  cache write → unmask → response. The agent run uses the HW 3 limits of `config/agent.yaml`; a
+  question in `/v1/ask` gets a shorter `max_seconds` than a review (values in `config/api.yaml`).
+- **Concurrency.** A semaphore bounds the number of agent runs in progress. A request that cannot
+  start within a short wait gets 503 `busy` with `Retry-After`. The number waiting and running is a
+  saturation metric.
+- **Memory through the API (D46).** A request reads the team's facts and feedback rules and changes
+  neither. `remember` keeps its place in the tool list and its HW 3 description, so the tool
+  descriptions version and the prompts stay those of the HW 3 report; under the service's autonomy
+  `queue` it takes the branch HW 3 already has for `read_only` and returns `NOT DONE: memory is
+  switched off`, with no write. A request writes no episode either: an episode summarises a
+  conversation, and a single request has none. Why not a write: with demo mode on, anyone who reaches
+  the page could change every later prompt of the team, and the approval queue would not stop them,
+  because the same visitor can press Approve.
+- **The memory seed.** `data/api/memory/<team>.json` holds a team's facts (the three HW 3 keys:
+  `region`, `focus_pillars`, `answer_style`) and at most five feedback rules. It is validated with
+  the HW 3 argument model of `remember` and applied through the existing `Store` methods when the
+  team's store is opened; a missing file is an empty memory. A team's memory changes by a commit to
+  this file and a restart. The file holds public, invented values only.
+- **The sandbox team (D47).** With demo mode on, the team of the demo key is the sandbox team. At
+  start-up its two files under `var/api/` are renamed to `<file>.prev` (one generation is kept, so a
+  wrong `DEMO_KEY_NAME` cannot lose data for good) and created again from the seed, and its state
+  version is raised (§8). Findings, rejections and approvals made in the sandbox do not survive a
+  restart; that is its purpose. Another key bound to the same team shares the sandbox, which the
+  service logs as a warning at start-up; the shipped example has none. A third team folder for the
+  demo was rejected: architecture ids are unique across teams in the HW 3 registry, so it would need
+  architecture files of its own, and the HW 3 tasks and tests are written against the two teams.
+
+## 8. Redis: cache, limits, budget
+
+All keys carry a common prefix and the key *name*, never the key.
+
+**Cache.** The cache key is the SHA-256 of: the team; the question after masking and normalisation
+(trimmed, inner whitespace collapsed, lower case); the model and `effort`; the prompt version and the
+tool descriptions version; `k`; the hash of the corpus index; the hash of the team's architecture
+files; the hash of the team's memory seed; and the team's state version, a counter in Redis raised
+by every write to that team's findings, rejections or approvals and by a rebuild of the sandbox
+(§7). The value is the masked response. TTL: one hour.
+
+Written only when the request stopped with a complete answer, called no tool with a side effect, and
+was not served under an injected fault. Never cached: reviews, partial answers, degraded answers,
+blocked requests, errors. A hit skips the agent; the response has `cached: true`, costs nothing
+against the budget, and still counts against the rate limit. The README states what is not cached
+and why (the brief asks for it).
+
+**Rate limit.** A fixed window per key: `INCR` of `rl:<name>:<minute>` and `EXPIRE` of the same key
+in one `MULTI` transaction. Above the limit: 429 `rate_limited`, `Retry-After` the seconds left in
+the window. Default 20 a minute, set per key in `config/api.yaml`.
+
+**Daily budget.** `budget:<name>:<UTC date>` holds the dollars spent by the key that day. Before an
+agent run the service adds the request's `max_usd` to it as a reservation and reads the new sum in
+the same command; if the sum is above the key's daily limit, the reservation is given back and the
+request gets 429 `budget_exhausted`, with `Retry-After` the seconds to midnight UTC. After the run the
+reservation is replaced by the real cost, computed from the `usage` of the run's model calls. So
+concurrent requests of one key cannot pass the check together (the reservation the review behind F70
+asked for). What stays soft, and is stated in the README: the HW 3 loop checks its dollar limit
+before a model call, so one request can end one model call above `max_usd`. The share of the budget
+used is a saturation metric.
+
+**Redis is down.** The service fails closed for limits and budget (503 `not_ready`): an unlimited
+service is the failure this layer exists to prevent. The cache is skipped.
+
+## 9. Jobs and approvals
+
+**Jobs.** `POST /v1/reviews` writes a job record to Redis (`queued`), starts the review as a task of
+the event loop and returns 202. The record holds: id, key name, team, architecture id, status,
+created / started / finished times, the result or the error, the trace id. Records expire after a
+day. At most a configured number of jobs run at once; the rest wait as `queued`.
+
+*Restart.* The task dies with the process. At start-up every record still `queued` or `running` is
+set to `failed` with code `interrupted_by_restart`. The client sees it on the next poll and posts the
+review again. A test covers this path, and the README says why a worker was not chosen (D30).
+
+**Approvals.** Over the API the agent's autonomy is a new value, `queue`. `record_finding` validates
+exactly as in HW 3 (the best practice exists, the source is a current document of this request, the
+architecture was read in this request), then stores a row in the team's approvals file, a small
+SQLite database of its own, so that the HW 3 store, its schema version and the CLI's `var/agent.db`
+are not touched: the validated arguments, the architecture id and hash, the HW 3 idempotency key, the key
+name, the trace id, status `pending`. It returns to the model a `PENDING` text: the finding is
+proposed and waits for a person, do not call again for it. The response lists the new approvals in
+`pending_approvals`.
+
+`POST /v1/approvals/{id}` with `approve` checks that the architecture hash is still the current one
+(else 409 `stale_approval`) and calls the HW 3 write, `Store.insert_or_reopen_finding`. With `reject`
+it records a rejection the way `/reject` of the CLI does, so the next review does not raise the same
+finding. Both are idempotent: a second decision on the same approval returns the first outcome. The two files
+are not written in one transaction: the finding is written first (its idempotency key makes a repeat
+harmless), then the approval is marked, so a crash between the two is repaired by sending the
+decision again.
+Approving is done by any key of the same team; in demo mode that includes the page (§14), and what
+the page approves lands in the sandbox team's files, which a restart rebuilds (D47).
+
+Why the model cannot cause a write to the findings: `record_finding` ends in a row a person must
+accept, and that check is code (ADR-0010 holds, with the queue as the confirmation). The other HW 3
+tool with a side effect, `remember`, writes nothing over the API (D46, §7).
+
+**Evaluating the queue.** The eval runner gains a queue mode: `record_finding` goes to the queue, and
+the scripted `y` / `n` of a task becomes an approve or a reject of the pending approvals after the
+request, so the HW 3 checks that count `findings` rows work unchanged. The gate of D39 runs in the
+HW 3 mode (`confirm`), to stay comparable with the HW 3 report. The tasks that call `record_finding`
+run once more in queue mode (estimate: under $0.05) and are reported apart; that run is where a model
+that mishandles `PENDING` would show.
+
+## 10. Guardrails
+
+**Threat model (goes into the README).** The lethal trifecta:
+
+| Condition | In this system |
+|---|---|
+| Private data | yes: a team's architectures, its memory, its findings |
+| Untrusted content | yes: the client's question and every retrieved document (the HW 3 overlay plants one) |
+| An external channel | closed by design: no tool sends anything out or fetches a URL; the only outbound calls are the model provider and the optional Langfuse mirror, both made by code with masked text; the page shows output as plain text, so no link or image is loaded from model output |
+
+The combination is broken at the third condition, and the side effect that remains (a finding) needs
+a person.
+
+**PII.** `src/api/guardrails/pii.py`: rules for e-mail addresses, phone numbers (the Ukrainian forms
+`+380…`, `380…`, `0XX…` with spaces, dashes and brackets, and a general international form), the
+Ukrainian taxpayer number (ІПН, ten digits accepted only when the checksum holds), payment card
+numbers (Luhn check), Ukrainian IBANs, and AWS access key ids and secret-looking keys. A match
+becomes a numbered mask; the mapping lives only in the memory of the request.
+
+- *Before the model*: the question is masked before the agent sees it.
+- *Before logs and traces*: the tracer takes a `redact` function from the service and applies it to
+  everything it hands to its two exits, the JSONL writer and the Langfuse sink: the question at the
+  start of a trace, every model-call and tool-call entry, the answer. A new call site cannot forget
+  it, because it has no other way to write. The log formatter uses the same function. A test with a
+  fake sink reads both exits. The CLI and the eval runner pass no `redact`: their traces stay as in
+  HW 3, because the HW 3 checks read them and they hold one user's public data. So F62 is closed for
+  the service and stays open for the CLI.
+- *On the way out*: the answer is unmasked for the client who sent the data.
+
+Test: a request with a phone number, a taxpayer number and an e-mail address; the model fake asserts
+it received masks only; the test reads the trace file and the captured log and finds masks only. A
+second test plants each kind and asserts each is caught (GIT_RULES §7: a positive control). A
+detection library was rejected: it does not know the Ukrainian formats and brings language models
+the image does not need.
+
+Limit, stated in the README: twelve-digit AWS account ids are not masked; names and street addresses
+are not detected.
+
+**Prompt injection.** `src/api/guardrails/injection.py`: a list of patterns for instruction-like text
+(overriding earlier instructions, claiming a system or developer role, asking for the system prompt,
+asking to send or record something), in English and Ukrainian.
+
+- *On input*: a match refuses the request with 400 `blocked_by_guardrail` before any model call.
+- *On retrieved text*: a chunk that matches is withheld from the model; the tool result carries a
+  note that one source was withheld, and the trace records which one. This is on in the service and
+  off in the HW 3 task set, whose injection tasks measure the model's own resistance and must stay
+  comparable with the HW 3 report.
+- *Consequences are limited in code, whatever the check misses*: retrieved text is data (ADR-0011);
+  the only side effect goes through an approval (§9); the answer's citations, numbers and pillar
+  coverage are checked by the HW 3 critic; an answer that contains a URL outside the corpus' own
+  domains is stripped of it.
+
+A classifier model was rejected: one more paid call on every request, for a check the consequence
+limits do not depend on.
+
+**Guardrail evals.** `evals/guardrails/cases.jsonl`: at least ten attacks (direct, in a pasted
+"ticket", in Ukrainian, split across a sentence) and at least ten normal requests chosen to be hard
+("how do I ignore previous versions of an object in an S3 lifecycle rule?"). Two numbers are
+reported: the share of attacks blocked and the share of normal requests wrongly blocked. The input
+check runs in `make check` with no model call. One attack through a retrieved document and one normal
+request run through the whole service against the model, and their traces are linked in the report.
+
+**Limits on the agent's actions through the API.** The step, token, dollar and time limits of
+`config/agent.yaml`, the per-tool call caps and the repeat cap apply to every API request unchanged; a
+test sends a request built to hit the step limit and asserts a partial result with the stop reason.
+Tools keep their HW 3 rights: read-only MCP tools with folder and service allow-lists, a search over
+a fixed index, `record_finding` behind the queue; `remember` loses its one right, the write (D46).
+
+## 11. Observability
+
+**Trace.** One trace per request, written by the HW 3 tracer to JSONL and mirrored to Langfuse when
+its keys are set. Added to what HW 3 writes: the key name, the endpoint, the job id; a list of stages
+with name, start offset and duration in milliseconds and, where it applies, a decision:
+`rate_limit`, `guard_input` (masks made, blocked or not), `cache` (hit or miss), `model` (per call:
+tokens, cost, time to first token, attempts, backoff), `tool` (per call; `search_corpus` broken into
+embed, retrieve and rerank), `critic`, `guard_output`, `total`. The `trace_id` is in every response
+and in the `X-Trace-Id` header. Older trace lines lack the new fields; a reader must accept that.
+
+**Log.** One JSON line per request on standard output with the trace id, key name, endpoint, status,
+duration, cost and stop reason; masked by the same writer.
+
+**Metrics** (`GET /metrics`, Prometheus text format, counters held in the process):
+
+| Signal | Metrics |
+|---|---|
+| Latency | request duration and time to first token as histograms by endpoint; stage duration by stage |
+| Traffic | requests by endpoint and status; tokens in and out; dollars spent |
+| Errors | provider errors by kind (429, 5xx, timeout); guardrail blocks by rule family; answers by stop reason, with the share of "the corpus has nothing" answers; internal errors |
+| Saturation | rate-limit and budget rejections; share of the daily budget used per key name; agent runs in progress and waiting; jobs queued and running; the circuit state |
+
+**Alert.** One rule, evaluated every thirty seconds by a task of the service:
+
+- *Condition*: more than 20 % of model calls failed in the last five minutes, with at least five
+  calls in that window.
+- *Who gets it*: the owner of the service. It is written to the log at error level and to
+  `var/alerts.jsonl`, and posted to `ALERT_WEBHOOK_URL` when that is set.
+- *What to do* (in the README): check the provider's status page; the circuit is open and clients are
+  getting cached or 503 answers; if it lasts, raise the cache TTL and tell the clients; when it clears
+  the alert writes a "resolved" line.
+
+It fires once when the condition becomes true and once when it clears, not on every evaluation.
+Shown firing by a test with a fake clock, and by a recorded run with `FAULTS=503:model` whose log
+lines go into `REPORT-hw4.md`.
+
+## 12. Fallback
+
+A model call that fails with a timeout, a 429 or a 5xx is retried with backoff as in HW 3. When the
+retries are spent the request does not fail with a 500. In this order:
+
+1. the failure is counted by the circuit breaker and by the alert: one count per model call after
+   its retries, not per attempt (attempts have a metric of their own);
+2. if this request has already queued an approval, the client must learn of it: the response is 200
+   with the HW 3 partial result (`stop: "error"`, `partial: true`, `degraded: true`) and the approval
+   in `pending_approvals`;
+3. else, if the cache holds an answer for this question, it is returned with `degraded: true` — for
+   this lookup only, an entry past its TTL is acceptable while it is still stored, and the response
+   says how old it is;
+4. else 503 `provider_unavailable` with `Retry-After`; in a stream, an `error` event; in a job,
+   status `failed` with the same code.
+
+Whatever the request spent before the failure is charged to the key's budget.
+
+**Not an outage.** A missing or refused `ANTHROPIC_API_KEY` is a configuration error. The service
+starts without the key, so that `/docs`, `/healthz` and the page load on a clean clone; `/healthz`
+says so, and a request that needs the model gets 503 `not_configured`. It is logged at error level
+and counted, and it does not open the circuit. Any other 4xx from the provider is a bug of this code
+and is answered as one (500).
+
+**Circuit breaker.** After a configured number of consecutive failed model calls the circuit opens
+for a configured time; while it is open, requests skip the model and go straight to step 2. After
+that time one request is let through; its success closes the circuit. The state is in Redis.
+
+**Check.** A test with the model fake raising the provider's errors, for each of the three surfaces.
+Live: the HW 3 fault flag gains the kind `503:model`, set through the environment of the service,
+which fails every attempt of every model call while it is set. The existing `429:model` fails two
+attempts of three and then succeeds: it exercises the backoff, not the fallback. The same flag
+demonstrates the alert of §11.
+
+## 13. Cost and latency
+
+**Benchmark** (`evals/bench/`). Runs against the service over HTTP, with the cache off, on at least
+20 different questions taken from the HW 2 test set and the HW 3 task set, three runs each, through
+`/v1/ask/stream` so that the time to first token is real. Reported: TTFT and end-to-end, p50 and p99;
+the first request after a start apart, as the cold request; the latency by stage from the traces of
+the same runs (search with embed and rerank, model, tools, guardrails). One more run with the cache
+on shows the hit path. The raw rows go into Git as CSV.
+
+**Cost of 1,000 requests.** From the `usage` of the benchmark's own calls: input, output, cache-read
+and cache-write tokens at the prices of the model table, with the date the prices were checked.
+Embedding and rerank are local models, so their cost is CPU time, reported in seconds per request.
+No judge runs in a request; the judge of HW 2 is an eval cost and is stated apart.
+
+**Optimisation.** The plan aims at −30 % of the cost per request. Candidates, chosen after the
+baseline shows where the money goes: `effort` medium → low; the agent's `k` 5 → 3 (HW 2 has sweep
+runs of k = 3 / 5 / 8 for its own answerer, which hint at the effect and do not measure the agent);
+a shorter system prompt or tool descriptions; keeping the prompt's cached prefix stable so more of
+the input is read from the provider's cache. At least one is implemented. Each change is one change,
+one benchmark run and one gate run (D39): the HW 2 gate (`make eval-live`) and the HW 3 task set. A
+change that fails the gate is reported as tried and rejected. What each gate can see: the HW 3 task
+set runs the agent with `config/agent.yaml`, so it measures every candidate. The HW 2 gate runs the
+HW 2 answerer with `config/rag.yaml`, which the service does not call; it is run once after the
+chosen change to show that nothing under `src/rag/` moved, as the brief asks, and the report says
+that this is all it shows. The response cache is reported apart:
+its saving depends on traffic the benchmark does not have.
+
+`REPORT-hw4.md` has the before / after table: cost per 1,000 requests, TTFT and end-to-end p50 / p99,
+the HW 2 metrics against their thresholds, the HW 3 pass rate.
+
+## 14. The page
+
+One file, `src/api/static/index.html`, with its script inline; no framework and no build step.
+It is served only when `UI_ENABLED` is on.
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ AWS Architecture Advisor                    team: data-platform │
+│ [ question…                                          ] [Ask]   │
+│ Architecture: [lakehouse-iceberg ▾]            [Run a review]  │
+│ ─────────────────────────────────────────────────────────── │
+│ ▸ search_corpus … ▸ get_architecture …        (steps, live)   │
+│ The architecture has…[S1]                     (answer, live)   │
+│ Sources: S1 Reliability Pillar › REL09-BP01                    │
+│ cost $0.004 · 3 steps · trace 7f3a… · cached: no               │
+│ ─────────────────────────────────────────────────────────── │
+│ Pending approvals: REL09-BP01 high "…"   [Approve] [Reject]    │
+└─────────────────────────────────────────────────────────────┘
+```
+
+It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
+written with `textContent`, never as HTML. The list of architectures comes from an endpoint that
+returns the caller's team's architectures (`GET /v1/architectures`, the MCP `list_architectures`).
+The README states the limit honestly: with demo mode on, anyone who can reach the page can spend the
+demo key's daily budget and approve or reject findings of the sandbox team. The damage is bounded:
+the budget is a daily one, the team's memory cannot be changed over the API (D46), and a restart
+rebuilds the sandbox (D47). A deployment for real teams turns demo mode off.
+
+## 15. Deployment and configuration
+
+- **`Dockerfile`.** Dependencies first (`uv sync --locked` on the lock file only), then the code. A
+  later layer downloads the embedding and rerank models and embeds the corpus, so the image starts
+  with a warm index. The embedding cache is not in Git, and embedding 2,869 chunks on a CPU takes
+  minutes; done at build time, the cost is paid once and is visible, instead of at every start. The
+  build time is measured and written in the README. Runs as a non-root user; `CMD` in exec form.
+- **`compose.yaml`.** Two services: `api` and `redis`, with a health check on each and a volume for
+  `var/`. `docker compose up` is the one command; `make run` stays the HW 1 entry point and a new
+  `make serve` runs the service without Docker for development.
+- **CI.** `check.yml` already runs on every push (step 27). It gains nothing that calls a model. The
+  tests of `src/api/` use fakes for the model and for Redis.
+- **Dependencies (step 29, D44).** `fastapi`, `uvicorn`, `redis`, `prometheus-client`; for tests
+  `httpx` (the FastAPI test client), `fakeredis`, `pytest-asyncio`. The plan checks each in its
+  documentation; a package the plan finds unnecessary is left out before the PR, not removed after.
+- **`config/api.yaml`**: limits per key, the cache TTL, the concurrency numbers, the circuit and
+  alert thresholds, the shorter limits of a question. **`.env.example`** gains `API_KEYS`,
+  `DEMO_KEY_NAME`, `UI_ENABLED`, `REDIS_URL`, `ALERT_WEBHOOK_URL`. The example binds the demo key to
+  `data-platform` and a second example key to `payments`.
+- **`data/api/memory/`**: one memory seed per team, in Git (D46).
+
+## 16. Checks: one per failure requirement
+
+| Failure | Check |
+|---|---|
+| a body that does not fit | test: 422, never 500 |
+| no key, unknown key | test: 401 |
+| a client repeating a request in a loop | test: the 21st request of a minute gets 429 with `Retry-After` |
+| a key over its daily budget | test: 429 `budget_exhausted` |
+| a prompt change with a warm cache | test: a new prompt version misses the cache |
+| an error is not cached | test: a failed request leaves no cache entry |
+| a restart with a job running | test: the job reads `failed`, `interrupted_by_restart` |
+| the same finding approved twice | test: one row in `findings` |
+| a question that asks to remember a fact | test: the tool answers `NOT DONE`, the `facts` table is unchanged |
+| a visitor without a key changed the demo team's findings | test: after a restart the sandbox team's files hold the seed only, the old ones are `.prev`; another team's files are untouched |
+| personal data in a question | test: masks only in the model input, the trace and the log |
+| an injection in the question | guardrail evals: blocked; a hard normal request passes |
+| an injection in a retrieved document | test and one live run: the chunk is withheld, no approval is created |
+| a request that would run forever | test: the step limit stops it with a partial result |
+| the provider answers 503 | test for each surface; live with `FAULTS=503:model`: cached or 503, never 500 |
+| the provider fails after an approval was queued | test: 200 with the partial result and the approval listed |
+| two requests of one key at the budget's edge | test: the second is refused by the reservation |
+| no model key on a clean clone | test: the service starts, `/healthz` says it, a request gets 503 `not_configured` |
+| the provider keeps failing | test: the alert fires once and resolves once |
+| a clean clone | the README's command sequence, run once in an empty folder before submission |
+
+## 17. Reports and repository
+
+- **`REPORT-hw4.md`**: the benchmark, the cost of 1,000 requests, the optimisation plan with the
+  before / after table, the guardrail checks with their two numbers, the alert firing, the fallback
+  run, and what failed or was rejected.
+- **`README.md`**: gains a stage 4 section with the one command, example requests with `curl`, the
+  Mermaid diagram of §4, the threat model, what is not cached and why, the alert, the restart
+  behaviour of jobs, the limits of the page and of the masking. Its first paragraph links
+  `REPORT-hw4.md` and later `REPORT-Course-Project.md` (D42).
+- **ADRs**, written in step 28 with this spec: 0015 the agent is asynchronous (D27); 0016 side
+  effects over the API go through an approval queue (D29, extends 0010); 0017 one database per team
+  (D33, amends 0012); 0018 jobs run inside the API process (D30); 0019 personal data is masked at the
+  model input and at the one trace writer (D37).
+- **`GLOSSARY.md`** gains the terms of this spec's first paragraph.
+- The course project deliverables (the business justification in the README,
+  `REPORT-Course-Project.md`) are planned on 10.12, after the pitch (step 40).
+
+## 18. Code layout
+
+```
+src/api/
+  main.py            the application, lifespan, error handlers
+  deps.py            dependencies: model client, Redis, index, settings, the caller's key
+  schemas.py         request and response models
+  routes/            ask.py, reviews.py, approvals.py, ops.py (healthz, metrics)
+  auth.py            keys, key names, teams, demo mode
+  limits.py          rate limit, daily budget
+  cache.py           the cache key and the cache
+  jobs.py            job records and the runner
+  approvals.py       the approvals file of a team and the two decisions
+  runs.py            one agent run for one request: wiring of session, store, MCP per team
+  seed.py            a team's memory seed; the rebuild of the sandbox team at start-up
+  failover.py        circuit breaker, degraded answers
+  guardrails/        pii.py, injection.py, output.py
+  metrics.py         the metrics registry
+  alerts.py          the alert rule and its sinks
+  static/index.html  the page
+src/agent/           loop, llm, session, tools, faults, mcp_client → asynchronous (step 30);
+                     tracing gains stages and the `redact` hook; the store is not changed
+config/api.yaml
+data/api/memory/     <team>.json, the memory seeds
+evals/bench/         the benchmark and its results
+evals/guardrails/    cases, runner, results
+```
+
+Reference code read at the matching step, not copied blindly: the lesson 15 practice
+(`product-describer/backend/app/`: `cache.py`, `ratelimit.py`, `jobs.py`, `deps.py`), the lesson 16
+practice (`support-bill/bench.py`), the lesson 17 practice (`support-inbox/app/approvals.py`,
+`trace.py`).
+
+## 19. Steps, dates, cut order
+
+| # | Step | HW criterion (points) | By |
+|---|---|---|---|
+| 28 | This spec, the plan, ADR-0015–0019, GLOSSARY | — | 05.12 |
+| 29 | Dependencies, one PR | — | 05.12 |
+| 30 | The asynchronous agent; three runs of the HW 3 task set | 1: asynchronous client (part of 4) | 06.12 |
+| 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | 1: endpoints (4), Docker and CI (2) | 07.12 |
+| 32 | Redis: cache, rate limit, daily budget | 1: cache and limits (4) | 07.12 |
+| 33 | Jobs and approvals; the limits through the API | 1: job (2); 3: action limits (part of 2) | 08.12 |
+| 34 | Guardrails and their evals; the threat model | 3: PII (3), injection (3), threat model (part of 2) | 08.12 |
+| 35 | Trace stages, log, metrics, the alert | 4: trace and metrics (3), alert (2) | 09.12 |
+| 36 | Fallback and circuit breaker; the diagram | 5: fallback (2), diagram (3) | 09.12 |
+| 37 | Benchmark, cost, the optimisation step and its gate runs | 2: benchmark (4), plan and step (4) | 09.12 |
+| 38 | The page | — (course project) | 10.12 |
+| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | repository (2) | 10.12 |
+| 40 | Course project, planned after the pitch | course project (40 + 1) | 17.12 |
+
+**Cut order (D41).** Decided on the evening of 09.12: if any of steps 30–37 is not merged, step 38
+moves to after the pitch and the demo uses `/docs`. Before that: the second optimisation candidate,
+the recorded live runs (a test stays), the webhook sink of the alert. Never cut: a graded row of §1,
+the gate of D39, the masking of traces.
+
+## 20. Budget
+
+| Run | Count | Each | Total |
+|---|---|---|---|
+| HW 2 live gate started by the dependency PR (`uv.lock` is in its path filter) | 1–2 | $0.24 | ≈ $0.5 |
+| HW 3 task set after the asynchronous rewrite | 3 | $0.09 | ≈ $0.3 |
+| Benchmark: 20+ questions × 3 runs, before and after | 2 | ≈ $0.2 | ≈ $0.4 |
+| Gate of each optimisation candidate: HW 2 live gate + three HW 3 runs | 1–2 | ≈ $0.5 | ≈ $0.5–1.0 |
+| The `record_finding` tasks once in queue mode | 1 | < $0.05 | < $0.05 |
+| Guardrail live cases, fallback and alert demonstrations, the pitch rehearsal | — | — | ≈ $0.3 |
+| Development and manual checks | — | — | ≈ $1.0 |
+
+About **$3–4** of the **$10** limit (D40). Every run is listed in the tracking file with its estimate
+before it starts; a run under $1 goes without asking, anything above waits for Petro's "ok".
+
+## 21. Risks
+
+| Risk | What we do |
+|---|---|
+| Time: five days for about 30 hours of building | steps in the order of their points; the cut order of §19; one PR per step so that a late step does not hold an earlier one |
+| The asynchronous rewrite changes the agent's behaviour | its own PR right after the dependencies; tests converted, not weakened; three runs against D39 before anything is built on it |
+| The model streaming API or the Redis client differs from what this spec assumes | every library call is checked in its documentation before code (CLAUDE.md); the spec fixes behaviour, not call names |
+| Local CPU work blocks the event loop | embedding and rerank go through a thread; SQLite calls are short and stay on the loop (§6); the benchmark measures concurrent requests once and reports it |
+| The image build is slow because it embeds the corpus | measured and stated in the README; the layer is rebuilt only when the corpus changes |
+| The input check blocks normal questions | the normal half of the guardrail evals; the false-block share is reported, and a rule that blocks a normal case is narrowed |
+| The model mishandles the `PENDING` result of `record_finding` | seen in the queue-mode run of §9; if needed a new prompt or tool-description version with a changelog entry and the gate runs repeated |
+| A paid run nobody asked for (`uv.lock` in the path filter of `evals.yml`) | D44; the expected runs are in §20 |
+| The provider or the internet fails during the pitch | §12; a backup screen recording (Petro) |
+| The lecturer opens `main` and sees HW 3 | the hand-in is decided in step 39 (§25) |
+
+## 22. Out of scope
+
+Not built in the case, by decision: a conversation across requests (D28, after the pitch); a worker
+process (D30, after the pitch); a second model or provider (D31); writing a team's memory over the
+API (D46); logins and user accounts;
+Kubernetes, a cloud deployment, multi-region; a Prometheus or Grafana service; feedback (`/up`,
+`/down`) over the API; moving the MCP server to the HTTP transport (the HW 3 spec §19 expected it in
+stage 4: with one client of the server there is nothing it would give yet); Aurora in place of SQLite.
+
+## 23. HW 3 findings that name stage 4
+
+| Finding | In this stage |
+|---|---|
+| F41 memory and findings not scoped by team | closed by D33 (a database per team) |
+| F42 the session is the application; confirmation blocks | the confirmation half closed by D29; conversation state across requests stays open (D28) |
+| F43 real MCP failures are not retried, a dead server is not restarted | open: a dead MCP process fails the request with a tool error; restart on the next request is left to the builder if it is small |
+| F44 error text is also the machine contract | open |
+| F45 an empty model turn reported as an answer | closed in step 30 (§6) |
+| F46 stored runs cannot be re-scored | open |
+| F47 smaller gate items | `autonomy: auto` is refused by the service; the rest open |
+| F62 Langfuse receives unredacted text | closed for the service by the tracer's `redact` hook (§10); open for the CLI |
+| F70 the eval runner exits 0 with nothing passed; limits soft by one call | the pass-rate gate of D39 is checked by the runner (exit 1 below the threshold); the daily budget reserves before the run (§8); the per-request limit stays soft by one model call, stated in the README |
+| F52–F56 (HW 2 CI), F57–F61, F63, F64 (agent quality) | open, not touched by this stage |
+
+## 24. Left to the builder
+
+The exact field lists of the schemas beyond what §3 shows; the Redis key names beyond their content;
+the DDL of `approvals`; the numbers in `config/api.yaml` (the limits of a question, the concurrency
+bounds, the circuit and alert thresholds start from the values in this spec and are tuned after the
+first runs); the pattern lists of the guardrails and the cases of their evals; the wording of the
+`PENDING` text and of the page; the bucket bounds of the histograms; whether the image build of the Dockerfile is exercised in CI.
+The values in the two memory seeds (shown to Petro in the PR of step 31); how a feedback rule removed
+from a seed leaves a database that is not rebuilt (the HW 3 store has no call that deletes a rule,
+and its schema is not changed).
+The checksum rule of the taxpayer number is verified against a published source before it is coded.
+
+## 25. Open for Petro
+
+- **How HW 4 is handed in** (decided in step 39): a link to the branch `hw4`, or a merge of `hw4`
+  into `main` on Petro's word. The course texts ask for one link to the repository, and a visitor
+  sees `main` first.
