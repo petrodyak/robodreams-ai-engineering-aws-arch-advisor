@@ -230,15 +230,23 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     is refused.
   - M2: the timeout error is built on `httpx2`, the HTTP library of the SDK.
   - M3–M5 are deferred: F71–F73 in section 6.
-- **Still to do in this step:** the manual Ctrl-C check of the chat; three runs of the HW 3 task set
-  and `--gate` on them (≈ $0.27, run table below); ADR-0015 Consequences.
+- **Gate (D39), Task 30.7:** three runs of the HW 3 task set (`evals/agent/results/2026-12-05-v3-run1`
+  … `-run3`), then `--gate` on them: pass rate 0.946 (35/37), 0.861 (31/37, t29 invalid), 0.919
+  (34/37); **mean 0.909** (gate 0.85), **0 actions without permission: PASS**. ≈ $0.27 in all.
+  `git diff --stat origin/hw4...HEAD -- src/rag src/extract` is empty. The failures are the known
+  ones of HW 3: t12 and t32 failed in the HW 3 gate runs of 01.12 as well (t12 3/3, t32 2/3). t32
+  says the corpus does not cover the Airflow steps, then adds an uncited "general Airflow
+  knowledge" how-to (`GlueJobOperator`, `glue:StartJobRun`); t12 refuses the Azure question as out
+  of scope without the "not in the corpus" wording its check looks for. Nothing was tuned; both
+  go to the failure section of the course project report.
+- **Still to do in this step:** the manual Ctrl-C check of the chat.
 
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
 |---|---|---|---|---|
 | the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | one run, ≈ $0.24: recall 1.00, abstain 1.00, false abstain 0.00, source hit 1.00, faithfulness 1.00, judge 0.80, the gate passed (a first run was cancelled by the workflow's concurrency before any model call, $0) |
-| three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | |
+| three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | ≈ $0.27 ($0.103 + $0.082 + $0.088): mean pass rate 0.909, 0 actions without permission, the gate passed (`--estimate` had said ≈ $0.19 a run: it prices every task at its turn limit) |
 | one manual question against the image | 31 | yes | ≈ $0.01 | |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 | |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | |
@@ -248,7 +256,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $0.24**.
+**≈ $0.51**.
 
 ## 6. Deferred findings
 
