@@ -76,8 +76,8 @@ the plan under the same number.
 | # | Step | Branch | Points (HW criterion) | By | Status |
 |---|---|---|---|---|---|
 | 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | repository (2, part) | 05.12 | ✅ PR #63 (c2e7bcc) |
-| 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | 🔄 PR #64 |
-| 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ⬜ |
+| 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | ✅ PR #64 (a98a240) |
+| 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | 🔄 `hw4-step-29-dependencies` |
 | 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ⬜ |
 | 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ⬜ |
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ⬜ |
@@ -163,6 +163,23 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   - One wording of the spec to read with care in step 30: §6 says no HW 3 assertion is weakened,
     and §12 adds the fault `503:model`, which an HW 3 test refuses today. The plan names that one
     test as the deliberate change (Task 30.3).
+
+### Step 29 — dependencies
+
+- **Goal:** the packages of the service are in the lock file in a pull request of their own, so the
+  HW 2 live gate that a change of `uv.lock` starts in CI measures the dependency change alone, before
+  step 30 rewrites the agent (spec D44; it is also the HW 2 half of D39 for step 30).
+- **Files:** `pyproject.toml` and `uv.lock` (through `uv add`; the pytest option `asyncio_mode =
+  "auto"` by hand, it is a setting and not a dependency), `tests/test_api_deps.py` (new, 2 tests).
+- **Packages:** runtime `fastapi` 0.165.2, `uvicorn` 0.54.0, `redis` 8.2.0, `prometheus-client`
+  0.26.0; dev `httpx` 0.28.1, `fakeredis` 2.41.0, `pytest-asyncio` 1.5.0. `uvicorn` (through `mcp`)
+  and `httpx` (through `langfuse`, `ollama` and `qdrant-client`) were already installed; now they are
+  direct ones. The lock file only gains lines: no package already in it changed its version. `fastapi.sse` (`EventSourceResponse`,
+  `ServerSentEvent`), which the stream of Task 31.5 is written on, is present.
+- **Tests:** written first and seen failing (`ModuleNotFoundError: fakeredis`; "async def functions
+  are not natively supported"), then green after the packages. `make check`: 815 passed (813 + 2),
+  no new warning.
+- **Cost:** the HW 2 live gate in CI, about $0.24 a run (one or two runs, the run table below).
 
 ## 5. Run matrix and budget
 
