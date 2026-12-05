@@ -3,11 +3,21 @@
 The `[y/N]` question before a finding is written is asked here, by code, never by the model (§8). An
 empty answer, EOF or Ctrl-C at that prompt counts as no; EOF or Ctrl-C at the chat prompt ends the
 session cleanly, with its episode saved (Review Focus 5).
+
+HW 4 (ADR-0015): the agent is asynchronous, the chat is not. The chat loop stays synchronous and runs
+each request on one `asyncio.Runner` that lives as long as the session (the MCP client lives on its
+loop). Before the runner starts, `main` installs a SIGINT handler of its own that raises
+`KeyboardInterrupt`; asyncio then installs none, so Ctrl-C behaves as in HW 3 at the chat prompt,
+during a model call and at `[y/N]` (under asyncio's own handler the first Ctrl-C would only cancel the
+task, and a `[y/N]` read would stay blocked until Enter).
 """
 
 import argparse
+import asyncio
 import os
+import signal
 import sys
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, TextIO
 
@@ -77,8 +87,13 @@ def print_result(result: Any, out: TextIO) -> None:
 
 
 def run_chat(
-    session: Any, stream_in: TextIO = sys.stdin, out: TextIO = sys.stdout
+    session: Any,
+    stream_in: TextIO = sys.stdin,
+    out: TextIO = sys.stdout,
+    *,
+    run: Callable[[Awaitable[Any]], Any] = asyncio.run,
 ) -> int:
+    """The chat; `run` runs one request to its end (the session's runner in `main`)."""
     out.write(f"team: {session.team} · session {session.session_id} · {HELP}\n")
     while True:
         out.write("> ")
@@ -96,7 +111,7 @@ def run_chat(
         command = parse_command(line)
         if command is None:
             try:
-                print_result(session.ask(line), out)
+                print_result(run(session.ask(line)), out)
             except (
                 KeyboardInterrupt
             ):  # Ctrl-C while the model works ends the chat cleanly
@@ -190,9 +205,36 @@ def _findings(resolve: int | None, out: TextIO) -> int:
     return 0
 
 
+def _interrupt(_signum: int, _frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
+def runner_call(runner: asyncio.Runner) -> Callable[[Awaitable[Any]], Any]:
+    """Run one coroutine on the session's runner; after Ctrl-C its task is cancelled, not left.
+
+    With our own SIGINT handler a Ctrl-C may arrive while the loop waits, outside the task: the task
+    would stay pending on the loop and go on at the next request. It is cancelled here first.
+    """
+
+    def run(coro: Awaitable[Any]) -> Any:
+        loop = runner.get_loop()
+        task = loop.create_task(coro)
+        try:
+            return loop.run_until_complete(task)
+        except KeyboardInterrupt:
+            if not task.done():
+                task.cancel()
+                loop.run_until_complete(asyncio.gather(task, return_exceptions=True))
+            raise
+
+    return run
+
+
 def main(argv: list[str] | None = None) -> int:
     from src.agent.store import SchemaVersionError
 
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, _interrupt)
     try:
         return _main(argv)
     except SchemaVersionError as error:  # one line, and the file is left as it was
@@ -231,22 +273,27 @@ def _main(argv: list[str] | None = None) -> int:
     # read once, so the MCP server and the session cannot run as different teams (patch 25.1).
     load_dotenv()
     team = os.environ.get("TEAM", "data-platform")
-    try:
-        mcp = McpTools(team).__enter__()
-    except RuntimeError as error:  # one clear line, not a traceback (Review Focus 2)
-        sys.stderr.write(f"{error}\n")
-        return 1
-    try:
-        session = _build_session(args, out, mcp, team)
-        if args.ask:
-            result = session.ask(args.ask)
-            print_result(result, out)
-            session.close()
-            # a dead API is a failure for `make agent-ask`; a limit is an answer of its own
-            return 1 if result.stop == "error" else 0
-        return run_chat(session, sys.stdin, out)
-    finally:
-        mcp.__exit__(None, None, None)
+    with asyncio.Runner() as runner:
+        run = runner_call(runner)
+        mcp = McpTools(team)
+        try:
+            run(mcp.start())
+        except (
+            RuntimeError
+        ) as error:  # one clear line, not a traceback (Review Focus 2)
+            sys.stderr.write(f"{error}\n")
+            return 1
+        try:
+            session = _build_session(args, out, mcp, team)
+            if args.ask:
+                result = run(session.ask(args.ask))
+                print_result(result, out)
+                session.close()
+                # a dead API is a failure for `make agent-ask`; a limit is an answer of its own
+                return 1 if result.stop == "error" else 0
+            return run_chat(session, sys.stdin, out, run=run)
+        finally:
+            run(mcp.close())
 
 
 if __name__ == "__main__":

@@ -7,135 +7,26 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from mcp_types import CallToolResult, TextContent, Tool, ToolAnnotations
+from mcp_types import CallToolResult, TextContent, Tool
 from pydantic import BaseModel
 
 from src.agent.faults import parse_faults
 from src.agent.findings import canonical_hash
 from src.agent.mcp_client import McpTools, server_params
 from src.agent.tools import execute
-from src.mcp_server.registry import REGISTRY, load_architecture, resolve_path
+from tests.agent_fixtures import LAKEHOUSE, TOOLS, FakeMcpClient
 
 
 class NoArgs(BaseModel):
     pass
 
 
-LAKEHOUSE = load_architecture(
-    resolve_path(REGISTRY, "data-platform", "lakehouse-iceberg")
-).model_dump(mode="json")
-QUOTA = {
-    "service": "AWS Glue",
-    "as_of": "2026-10-22",
-    "quotas": [
-        {
-            "name": "Max task DPUs per account",
-            "default": "Each of the other supported Regions: 500",
-            "adjustable": True,
-            "description": "The maximum compute capacity in DPUs.",
-        }
-    ],
-    "more": 0,
-    "source": "AWS General Reference",
-}
-TOOLS = [
-    Tool(
-        name="list_architectures",
-        description="List.",
-        input_schema={"type": "object", "properties": {}},
-        annotations=ToolAnnotations(read_only_hint=True),
-    ),
-    Tool(
-        name="get_architecture",
-        description="Read one.",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "architecture_id": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
-                    "title": "Architecture Id",
-                }
-            },
-            "required": ["architecture_id"],
-        },
-        annotations=ToolAnnotations(read_only_hint=True),
-    ),
-    Tool(
-        name="get_service_quota",
-        description="Quotas.",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "service": {"type": "string", "enum": ["AWS Glue"]},
-                "quota_name": {
-                    "anyOf": [{"type": "string", "maxLength": 100}, {"type": "null"}],
-                    "default": None,
-                },
-            },
-            "required": ["service"],
-        },
-        annotations=ToolAnnotations(read_only_hint=True),
-    ),
-]
-
-
-class FakeClient:
-    """Plays the mcp Client: list_tools and call_tool, recording calls; may die mid-session."""
-
-    def __init__(self, *, die_after: int | None = None, fail_start: bool = False):
-        self.calls: list[tuple[str, dict]] = []
-        self.die_after = die_after
-        self.fail_start = fail_start
-        self.closed = False
-
-    async def __aenter__(self):
-        if self.fail_start:
-            raise ConnectionError(
-                "server process exited with code 1: MCP server: TEAM is not set"
-            )
-        return self
-
-    async def __aexit__(self, *exc):
-        self.closed = True
-        return False
-
-    async def list_tools(self):
-        class Listed:
-            tools = TOOLS
-
-        return Listed()
-
-    async def call_tool(self, name, arguments=None, read_timeout_seconds=None):
-        self.calls.append((name, arguments))
-        if self.die_after is not None and len(self.calls) > self.die_after:
-            import anyio
-
-            raise anyio.ClosedResourceError
-        if (
-            name == "get_architecture"
-            and arguments["architecture_id"] == "payments-core"
-        ):
-            text = "Error executing tool get_architecture: access denied (403): architecture 'payments-core' is not available to team 'data-platform'"
-            return CallToolResult(
-                content=[TextContent(type="text", text=text)], is_error=True
-            )
-        data = {"get_architecture": LAKEHOUSE, "get_service_quota": QUOTA}.get(
-            name, {"architectures": [], "unreadable_files": []}
-        )
-        return CallToolResult(
-            content=[TextContent(type="text", text="{}")],
-            structured_content=data,
-            is_error=False,
-        )
-
-
-def tools(fake: FakeClient, **kwargs) -> McpTools:
+def tools(fake: FakeMcpClient, **kwargs) -> McpTools:
     return McpTools("data-platform", client_factory=lambda _params: fake, **kwargs)
 
 
-def test_mcp_spec_strict():
-    with tools(FakeClient()) as mcp:
+async def test_mcp_spec_strict():
+    async with tools(FakeMcpClient()) as mcp:
         specs = {s["name"]: s for s in mcp.specs()}
     assert set(specs) == {"list_architectures", "get_architecture", "get_service_quota"}
     arch = specs["get_architecture"]
@@ -149,7 +40,7 @@ def test_mcp_spec_strict():
     assert "default" not in quota["properties"]["quota_name"]
 
 
-def test_server_env_only_team_and_path(monkeypatch):
+async def test_server_env_only_team_and_path(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
     params = server_params("data-platform")
@@ -158,11 +49,11 @@ def test_server_env_only_team_and_path(monkeypatch):
     assert Path(params.cwd) == Path(__file__).resolve().parents[1]
 
 
-def test_get_architecture_fills_hash():
+async def test_get_architecture_fills_hash():
     hashes: dict[str, str] = {}
-    with tools(FakeClient()) as mcp:
+    async with tools(FakeMcpClient()) as mcp:
         registry = mcp.entries([], arch_hashes=hashes)
-        outcome = execute(
+        outcome = await execute(
             "get_architecture",
             {"architecture_id": "lakehouse-iceberg"},
             registry,
@@ -173,10 +64,10 @@ def test_get_architecture_fills_hash():
     assert hashes == {"lakehouse-iceberg": canonical_hash(LAKEHOUSE)}
 
 
-def test_403_is_error_text_without_prefix():
-    with tools(FakeClient()) as mcp:
+async def test_403_is_error_text_without_prefix():
+    async with tools(FakeMcpClient()) as mcp:
         registry = mcp.entries([], arch_hashes={})
-        outcome = execute(
+        outcome = await execute(
             "get_architecture",
             {"architecture_id": "payments-core"},
             registry,
@@ -188,10 +79,10 @@ def test_403_is_error_text_without_prefix():
     )
 
 
-def test_schema_fault_is_error():
-    with tools(FakeClient()) as mcp:
+async def test_schema_fault_is_error():
+    async with tools(FakeMcpClient()) as mcp:
         registry = mcp.entries(parse_faults("schema"), arch_hashes={})
-        outcome = execute(
+        outcome = await execute(
             "get_service_quota",
             {"service": "AWS Glue", "quota_name": "task DPUs"},
             registry,
@@ -206,10 +97,10 @@ def test_schema_fault_is_error():
     assert outcome.faults == ["schema"]
 
 
-def test_quota_response_validated_and_passed_through():
-    with tools(FakeClient()) as mcp:
+async def test_quota_response_validated_and_passed_through():
+    async with tools(FakeMcpClient()) as mcp:
         registry = mcp.entries([], arch_hashes={})
-        outcome = execute(
+        outcome = await execute(
             "get_service_quota",
             {"service": "AWS Glue", "quota_name": None},
             registry,
@@ -219,11 +110,11 @@ def test_quota_response_validated_and_passed_through():
     assert "Each of the other supported Regions: 500" in outcome.text
 
 
-def test_bad_arguments_never_reach_the_server():
-    fake = FakeClient()
-    with tools(fake) as mcp:
+async def test_bad_arguments_never_reach_the_server():
+    fake = FakeMcpClient()
+    async with tools(fake) as mcp:
         registry = mcp.entries([], arch_hashes={})
-        outcome = execute(
+        outcome = await execute(
             "get_architecture",
             {"architecture_id": "../payments/payments-core"},
             registry,
@@ -233,39 +124,40 @@ def test_bad_arguments_never_reach_the_server():
     assert fake.calls == []
 
 
-def test_server_dies_mid_session():
+async def test_server_dies_mid_session():
     from src.agent.tools import ToolEntry
 
-    fake = FakeClient(die_after=1)
-    with tools(fake) as mcp:
+    fake = FakeMcpClient(die_after=1)
+    async with tools(fake) as mcp:
         registry = mcp.entries([], arch_hashes={})
         registry["echo"] = ToolEntry(
             fn=lambda _a: "local tool still works", args_model=NoArgs, read_only=True
         )
-        first = execute("list_architectures", {}, registry, timeout=5)
-        dead = execute("list_architectures", {}, registry, timeout=5)
-        local = execute("echo", {}, registry, timeout=5)
+        first = await execute("list_architectures", {}, registry, timeout=5)
+        dead = await execute("list_architectures", {}, registry, timeout=5)
+        local = await execute("echo", {}, registry, timeout=5)
     assert not first.is_error
     assert dead.is_error
     assert dead.text == "ERROR: MCP server unavailable"
     assert local.text == "local tool still works"
 
 
-def test_startup_failure_message():
-    with pytest.raises(RuntimeError) as error, tools(FakeClient(fail_start=True)):
-        pass
+async def test_startup_failure_message():
+    with pytest.raises(RuntimeError) as error:
+        async with tools(FakeMcpClient(fail_start=True)):
+            pass
     assert str(error.value).startswith("MCP server did not start:")
     assert "TEAM is not set" in str(error.value)
 
 
-def test_session_closed_on_exit():
-    fake = FakeClient()
-    with tools(fake):
+async def test_session_closed_on_exit():
+    fake = FakeMcpClient()
+    async with tools(fake):
         pass
     assert fake.closed
 
 
-def test_args_models_match_the_server():
+async def test_args_models_match_the_server():
     # the agent validates arguments with its own models before a call; they must match the server's
     from src.mcp_server import server as srv
 
@@ -278,8 +170,8 @@ def test_args_models_match_the_server():
     import os
 
     os.environ.setdefault("TEAM", "data-platform")
-    server_schemas = asyncio.run(listed())
-    with tools(FakeClient()) as mcp:
+    server_schemas = await listed()
+    async with tools(FakeMcpClient()) as mcp:
         registry = mcp.entries([], arch_hashes={})
     for name, schema in server_schemas.items():
         assert set(registry[name].args_model.model_fields) == set(
@@ -287,7 +179,7 @@ def test_args_models_match_the_server():
         ), name
 
 
-class TextOnlyClient(FakeClient):
+class TextOnlyClient(FakeMcpClient):
     """mcp 2.3 returns a `-> dict` tool result as JSON text only, with no structured_content."""
 
     async def call_tool(self, name, arguments=None, read_timeout_seconds=None):
@@ -302,17 +194,17 @@ class TextOnlyClient(FakeClient):
         )
 
 
-def test_json_text_result_is_parsed_and_validated():
+async def test_json_text_result_is_parsed_and_validated():
     hashes: dict[str, str] = {}
-    with tools(TextOnlyClient()) as mcp:
+    async with tools(TextOnlyClient()) as mcp:
         registry = mcp.entries(parse_faults("schema"), arch_hashes=hashes)
-        arch = execute(
+        arch = await execute(
             "get_architecture",
             {"architecture_id": "lakehouse-iceberg"},
             registry,
             timeout=5,
         )
-        quota = execute(
+        quota = await execute(
             "get_service_quota",
             {"service": "AWS Glue", "quota_name": None},
             registry,
@@ -323,26 +215,26 @@ def test_json_text_result_is_parsed_and_validated():
     assert quota.is_error and "default" in quota.text
 
 
-def test_non_json_text_is_unexpected_format():
-    class Garbage(FakeClient):
+async def test_non_json_text_is_unexpected_format():
+    class Garbage(FakeMcpClient):
         async def call_tool(self, name, arguments=None, read_timeout_seconds=None):
             return CallToolResult(
                 content=[TextContent(type="text", text="<html>502</html>")],
                 is_error=False,
             )
 
-    with tools(Garbage()) as mcp:
+    async with tools(Garbage()) as mcp:
         registry = mcp.entries([], arch_hashes={})
-        outcome = execute("list_architectures", {}, registry, timeout=5)
+        outcome = await execute("list_architectures", {}, registry, timeout=5)
     assert outcome.is_error
     assert outcome.text.startswith(
         "ERROR: the registry service returned an unexpected format"
     )
 
 
-def test_hash_only_for_the_id_that_was_asked():
+async def test_hash_only_for_the_id_that_was_asked():
     # review Important 2: a response for another id must not open the record_finding gate for it
-    class WrongId(FakeClient):
+    class WrongId(FakeMcpClient):
         async def call_tool(self, name, arguments=None, read_timeout_seconds=None):
             result = await super().call_tool(name, arguments, read_timeout_seconds)
             if name == "get_architecture":
@@ -354,9 +246,9 @@ def test_hash_only_for_the_id_that_was_asked():
             return result
 
     hashes: dict[str, str] = {}
-    with tools(WrongId()) as mcp:
+    async with tools(WrongId()) as mcp:
         registry = mcp.entries([], arch_hashes=hashes)
-        outcome = execute(
+        outcome = await execute(
             "get_architecture",
             {"architecture_id": "lakehouse-iceberg"},
             registry,
@@ -367,7 +259,7 @@ def test_hash_only_for_the_id_that_was_asked():
     assert hashes == {}
 
 
-def test_specs_only_for_registered_tools():
+async def test_specs_only_for_registered_tools():
     # review minor 3: a tool the agent does not register must not be offered to Claude
     extra = Tool(
         name="drop_all",
@@ -375,13 +267,13 @@ def test_specs_only_for_registered_tools():
         input_schema={"type": "object", "properties": {}},
     )
 
-    class More(FakeClient):
+    class More(FakeMcpClient):
         async def list_tools(self):
             listed = type("Listed", (), {})()
             listed.tools = [*TOOLS, extra]
             return listed
 
-    with tools(More()) as mcp:
+    async with tools(More()) as mcp:
         names = {s["name"] for s in mcp.specs()}
         registered = set(mcp.entries([], arch_hashes={}))
     assert (
@@ -389,3 +281,83 @@ def test_specs_only_for_registered_tools():
         == registered
         == {"list_architectures", "get_architecture", "get_service_quota"}
     )
+
+
+# --- HW 4: the session is owned by one task (step 30) --------------------------------------------
+
+
+class TaskBound(FakeMcpClient):
+    """The mcp client refuses to be left by a task that did not enter it (anyio's cancel scopes)."""
+
+    async def __aenter__(self):
+        self.entered_by = asyncio.current_task()
+        return await super().__aenter__()
+
+    async def __aexit__(self, *exc):
+        assert asyncio.current_task() is self.entered_by, "left by another task"
+        return await super().__aexit__(*exc)
+
+
+async def test_the_session_is_closed_by_the_task_that_opened_it():
+    fake = TaskBound()
+    mcp = tools(fake)
+    await asyncio.create_task(mcp.start())  # opened from one task …
+    await asyncio.create_task(mcp.close())  # … closed from another: no error
+    assert fake.closed
+
+
+async def test_call_after_close_reports_a_closed_session():
+    mcp = tools(FakeMcpClient())
+    await mcp.start()
+    await mcp.close()
+    with pytest.raises(ConnectionError):
+        await mcp.call("list_architectures", {}, timeout=5)
+
+
+async def test_close_twice_is_harmless():
+    mcp = tools(FakeMcpClient())
+    await mcp.start()
+    await mcp.close()
+    await mcp.close()
+
+
+class SlowStart(FakeMcpClient):
+    """A server that is still starting when the caller gives up."""
+
+    def __init__(self):
+        super().__init__()
+        self.entering = asyncio.Event()
+
+    async def __aenter__(self):
+        self.entering.set()
+        await asyncio.Event().wait()  # never ready
+
+
+def _others() -> set[asyncio.Task]:
+    return {t for t in asyncio.all_tasks() if t is not asyncio.current_task()}
+
+
+async def test_a_start_that_is_cancelled_leaves_no_task_behind():
+    # the service opens a team's server inside a request, which a client may cancel (review M1)
+    fake = SlowStart()
+    mcp = tools(fake)
+    before = _others()
+    starting = asyncio.create_task(mcp.start())
+    await fake.entering.wait()
+    starting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    await asyncio.sleep(0)
+    assert _others() - before == set()  # the owning task is gone, not waiting forever
+
+
+async def test_a_second_start_is_refused_and_the_first_session_stays():
+    fake = FakeMcpClient()
+    mcp = tools(fake)
+    await mcp.start()
+    with pytest.raises(RuntimeError, match="already started"):
+        await mcp.start()
+    # still the first session
+    assert await mcp.call("list_architectures", {}, timeout=5)
+    await mcp.close()
+    assert fake.closed

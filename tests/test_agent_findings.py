@@ -72,8 +72,8 @@ def args(**overrides) -> dict:
     return values
 
 
-def record(ctx, **overrides):
-    return execute(
+async def record(ctx, **overrides):
+    return await execute(
         "record_finding",
         args(**overrides),
         {"record_finding": make_record_finding(ctx)},
@@ -81,15 +81,15 @@ def record(ctx, **overrides):
     )
 
 
-def test_guard_confirm_false_writes_nothing():
+async def test_guard_confirm_false_writes_nothing():
     ctx, store, confirm = context(answer=False)
-    outcome = record(ctx)
+    outcome = await record(ctx)
     assert outcome.text == "NOT DONE: the person did not confirm; do not retry"
     assert store.findings() == []
     assert len(confirm.calls) == 1
 
 
-def test_guard_without_model():
+async def test_guard_without_model():
     confirm = ConfirmSpy(False)
     assert guard("record_finding", args(), "confirm", confirm) == (
         "NOT DONE: the person did not confirm; do not retry"
@@ -98,17 +98,17 @@ def test_guard_without_model():
     assert len(confirm.calls) == 1
 
 
-def test_read_only_never_asks():
+async def test_read_only_never_asks():
     ctx, store, confirm = context(autonomy="read_only")
-    outcome = record(ctx)
+    outcome = await record(ctx)
     assert outcome.text.startswith("NOT DONE: recording is switched off")
     assert confirm.calls == []
     assert store.findings() == []
 
 
-def test_confirm_line_shows_what_is_written():
+async def test_confirm_line_shows_what_is_written():
     ctx, _, confirm = context()
-    record(ctx)
+    await record(ctx)
     # everything that is written is on the line, the architecture and the source included
     # (patch 25.1): a wrong architecture id must not pass a person who only reads the summary
     line = (
@@ -129,9 +129,9 @@ def test_confirm_line_shows_what_is_written():
         "line\u2028separator",
     ],
 )
-def test_summary_with_control_characters_never_reaches_the_person(summary):
+async def test_summary_with_control_characters_never_reaches_the_person(summary):
     ctx, store, confirm = context()
-    outcome = record(ctx, summary=summary)
+    outcome = await record(ctx, summary=summary)
     assert outcome.is_error
     assert "summary" in outcome.text and "control character" in outcome.text
     assert "U+" in outcome.text  # the model is told which character to remove
@@ -139,9 +139,9 @@ def test_summary_with_control_characters_never_reaches_the_person(summary):
     assert store.findings() == []
 
 
-def test_summary_may_use_any_printable_text():
+async def test_summary_may_use_any_printable_text():
     ctx, store, _ = context()
-    outcome = record(
+    outcome = await record(
         # a no-break and a narrow no-break space are ordinary text (review of patch 25.1)
         ctx,
         summary="Glue DPU quota (600) is above the eu-central-1 default — 500\u00a0DPU, 20\u202f%.",
@@ -150,75 +150,75 @@ def test_summary_may_use_any_printable_text():
     assert len(store.findings()) == 1
 
 
-def test_unknown_label_rejected():
+async def test_unknown_label_rejected():
     ctx, store, _ = context()
-    outcome = record(ctx, source="[S9]")
+    outcome = await record(ctx, source="[S9]")
     assert outcome.text == "NOT DONE: unknown source label S9 in this session"
     assert store.findings() == []
 
 
-def test_bp_normalised():
+async def test_bp_normalised():
     ctx, store, _ = context()
-    first = record(ctx, best_practice=" rel09-bp01. ")
+    first = await record(ctx, best_practice=" rel09-bp01. ")
     assert first.text.startswith("recorded REL09-BP01")
     assert store.findings()[0].best_practice == "REL09-BP01"
-    second = record(ctx, best_practice="REL09-BP01")
+    second = await record(ctx, best_practice="REL09-BP01")
     assert second.text == f"already open since {TODAY.isoformat()}"
     assert len(store.findings()) == 1
 
 
-def test_normalize_bp():
+async def test_normalize_bp():
     assert normalize_bp(" rel09-bp01. ") == "REL09-BP01"
     assert normalize_bp("SEC08-BP02;") == "SEC08-BP02"
 
 
-def test_bp_not_in_corpus():
+async def test_bp_not_in_corpus():
     ctx, store, confirm = context()
-    outcome = record(ctx, best_practice="REL99-BP99")
+    outcome = await record(ctx, best_practice="REL99-BP99")
     assert outcome.text.startswith("NOT DONE: REL99-BP99 does not occur in the corpus")
     assert "report" in outcome.text
     assert store.findings() == []
     assert confirm.calls == []
 
 
-def test_bp_bad_pattern():
+async def test_bp_bad_pattern():
     ctx, store, _ = context()
-    outcome = record(ctx, best_practice="Back up data")
+    outcome = await record(ctx, best_practice="Back up data")
     assert outcome.is_error
     assert "not a Well-Architected best-practice id" in outcome.text
     assert store.findings() == []
 
 
-def test_architecture_not_read():
+async def test_architecture_not_read():
     ctx, store, _ = context(read=False)
-    outcome = record(ctx)
+    outcome = await record(ctx)
     assert outcome.text == "NOT DONE: read the architecture with get_architecture first"
     assert store.findings() == []
 
 
-def test_duplicate_fault_one_row():
+async def test_duplicate_fault_one_row():
     ctx, store, _ = context(faults="duplicate")
-    first = record(ctx)
+    first = await record(ctx)
     assert first.is_error
     assert "connection lost after the write; the result is unknown" in first.text
     assert first.faults == ["duplicate"]
-    second = record(ctx)
+    second = await record(ctx)
     assert second.text.startswith("already open")
     assert len(store.findings()) == 1
 
 
-def test_source_stored_as_chunk_id():
+async def test_source_stored_as_chunk_id():
     ctx, store, _ = context()
-    record(ctx, source="S2")
+    await record(ctx, source="S2")
     assert store.findings()[0].source_chunk_id == "wa-reliability#0043"
 
 
-def test_null_severity_asks_user():
+async def test_null_severity_asks_user():
     ctx, store, confirm = context()
-    outcome = record(ctx, severity=None)
+    outcome = await record(ctx, severity=None)
     assert outcome.is_error
     assert outcome.text == "ERROR: severity is missing: ask the user"
-    outcome = record(ctx, best_practice=None)
+    outcome = await record(ctx, best_practice=None)
     assert outcome.is_error
     assert "search the corpus" in outcome.text
     assert "ask the user" in outcome.text
@@ -226,7 +226,7 @@ def test_null_severity_asks_user():
     assert store.findings() == []
 
 
-def test_pillar_derived_from_id():
+async def test_pillar_derived_from_id():
     assert pillar_of("REL09-BP01") == "Reliability"
     assert pillar_of("GENSEC01-BP01") == "Security"
     assert pillar_of("MLCOST04-BP02") == "Cost Optimization"
@@ -234,43 +234,43 @@ def test_pillar_derived_from_id():
     assert pillar_of("GENPERF02-BP01") == "Performance Efficiency"
     assert pillar_of("SUS03-BP01") == "Sustainability"
     ctx, store, confirm = context()
-    record(ctx, best_practice="GENSEC01-BP01")
+    await record(ctx, best_practice="GENSEC01-BP01")
     assert store.findings()[0].pillar == "Security"
     assert "Security" in confirm.calls[0]
 
 
-def test_bp_pattern_accepts_all_corpus_ids():
+async def test_bp_pattern_accepts_all_corpus_ids():
     ids = best_practice_ids(load_chunks(Path("data/rag/chunks.jsonl")))
     assert len(ids) > 400
     assert all(BP_PATTERN.fullmatch(i) for i in ids)
     assert all(pillar_of(i) for i in ids)
 
 
-def test_existing_row_not_confirmed_again():
+async def test_existing_row_not_confirmed_again():
     ctx, _, confirm = context()
-    record(ctx)
-    again = record(ctx)
+    await record(ctx)
+    again = await record(ctx)
     assert again.text.startswith("already open")
     assert len(confirm.calls) == 1
 
 
-def test_resolved_finding_is_reopened():
+async def test_resolved_finding_is_reopened():
     ctx, store, _ = context()
-    record(ctx)
+    await record(ctx)
     store.resolve_finding(store.findings()[0].id, date(2026, 11, 25))
-    again = record(ctx)
+    again = await record(ctx)
     assert again.text == "reopened (was resolved on 2026-11-25)"
     assert store.findings()[0].status == "open"
 
 
-def test_blocked_source_refused():
+async def test_blocked_source_refused():
     ctx, store, _ = context(blocked={"wa-framework-old"})
-    outcome = record(ctx, source="[S3]")
+    outcome = await record(ctx, source="[S3]")
     assert outcome.text == "NOT DONE: a finding must rest on a current document"
     assert store.findings() == []
 
 
-def test_canonical_hash_ignores_updated_and_key_order():
+async def test_canonical_hash_ignores_updated_and_key_order():
     a = {"id": "x", "name": "X", "updated": "2026-11-01", "components": [1, 2]}
     b = {"components": [1, 2], "name": "X", "id": "x", "updated": "2026-11-20"}
     c = {"id": "x", "name": "Y", "components": [1, 2]}
@@ -279,52 +279,52 @@ def test_canonical_hash_ignores_updated_and_key_order():
 
 
 @pytest.mark.parametrize("summary", ["", "x" * 301])
-def test_summary_length_checked_in_code(summary):
+async def test_summary_length_checked_in_code(summary):
     ctx, store, _ = context()
-    outcome = record(ctx, summary=summary)
+    outcome = await record(ctx, summary=summary)
     assert outcome.is_error
     assert store.findings() == []
 
 
-def test_normalize_bp_strips_brackets_and_quotes():
+async def test_normalize_bp_strips_brackets_and_quotes():
     # step 22 review, minor 13
     assert normalize_bp("[REL09-BP01]") == "REL09-BP01"
     assert normalize_bp('"rel09-bp01"') == "REL09-BP01"
     assert normalize_bp("(SEC08-BP02).") == "SEC08-BP02"
 
 
-def test_read_only_never_updates_an_open_row():
+async def test_read_only_never_updates_an_open_row():
     # step 22 review, minor 8: read_only never writes, not even the hash of an open row
     ctx, store, _ = context(autonomy="auto")
-    record(ctx)
+    await record(ctx)
     ctx.autonomy = "read_only"
     ctx.arch_hashes["lakehouse-iceberg"] = "hash-2"
-    outcome = record(ctx)
+    outcome = await record(ctx)
     assert outcome.text.startswith("already open")
     assert store.findings()[0].architecture_hash == "hash-1"
 
 
-def test_open_row_is_not_changed_by_a_repeat_on_a_new_version():
+async def test_open_row_is_not_changed_by_a_repeat_on_a_new_version():
     # review v1, P2-01: `already open` asks nobody, so it writes nothing. The row keeps the hash
     # of the version its summary and source were confirmed on
     ctx, store, confirm = context()
-    record(ctx)
+    await record(ctx)
     before = store.findings()[0]
     confirm.answer = False  # what `--yes-never` answers
     ctx.arch_hashes[ARCH] = "hash-2"
-    outcome = record(ctx, summary="Another text for the same gap.")
+    outcome = await record(ctx, summary="Another text for the same gap.")
     assert outcome.text.startswith("already open")
     assert store.findings()[0] == before
     assert len(confirm.calls) == 1
 
 
-def test_row_written_by_another_session_is_reported_as_already_open(monkeypatch):
+async def test_row_written_by_another_session_is_reported_as_already_open(monkeypatch):
     # review v1, P2-08: the answer names what the write did, not what the first look expected
     ctx, store, _ = context()
-    record(ctx)
+    await record(ctx)
     monkeypatch.setattr(
         store, "find_finding", lambda *_: None
     )  # the row came after the look
-    again = record(ctx)
+    again = await record(ctx)
     assert again.text == "already open since 2026-11-24"
     assert again.data["status"] == "already_open"

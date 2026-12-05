@@ -53,3 +53,8 @@ event loop in a background thread. Petro decided on the full rewrite (spec D27, 
 - The event loop must never be blocked by local work: anything slow and local goes through a thread,
   and the benchmark measures concurrent requests to show it.
 - The CLI still blocks its loop while it waits for `[y/N]`; it has one user, so nothing else waits.
+- The `fixed_rag` ablation still runs its search on the event loop without the tool timeout (F73);
+  only the ablation does, and the service never runs it.
+- The gate was met on 05.12 (step 30): 862 tests green, and three runs of the HW 3 task set at a
+  mean pass rate of 0.909 (0.946, 0.861, 0.919) with no action without permission. The tasks that
+  failed (t12, t32 and a few single misses) had failed in the HW 3 gate runs as well.

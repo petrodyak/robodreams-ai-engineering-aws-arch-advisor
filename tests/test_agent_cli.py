@@ -37,7 +37,7 @@ class FakeSession:
         self.forgotten: list[str] = []
         self.feedback: list[tuple] = []
 
-    def ask(self, question: str) -> TurnResult:
+    async def ask(self, question: str) -> TurnResult:
         self.asked.append(question)
         return TurnResult(
             answer=f"answer to {question}",
@@ -110,7 +110,7 @@ class RaisingSession(FakeSession):
         super().__init__()
         self.error = error
 
-    def ask(self, question: str) -> TurnResult:
+    async def ask(self, question: str) -> TurnResult:
         self.asked.append(question)
         raise self.error
 
@@ -161,10 +161,10 @@ def test_team_from_dotenv_reaches_the_server_and_the_session(monkeypatch):
         def __init__(self, team):
             seen["server"] = team
 
-        def __enter__(self):
-            return self
+        async def start(self):
+            return None
 
-        def __exit__(self, *_exc):
+        async def close(self):
             seen["closed"] = True
 
     def build(args, out, mcp, team):
@@ -188,13 +188,12 @@ def _ask_through_main(monkeypatch, stop: str) -> int:
     class Server:
         def __init__(self, team): ...
 
-        def __enter__(self):
-            return self
+        async def start(self): ...
 
-        def __exit__(self, *_exc): ...
+        async def close(self): ...
 
     class Session:
-        def ask(self, _question):
+        async def ask(self, _question):
             return TurnResult(
                 answer="text",
                 stop=stop,
@@ -232,3 +231,54 @@ def test_schema_version_error_is_one_line_not_a_traceback(monkeypatch, capsys):
         capsys.readouterr().err
         == "var/agent.db has schema version 2, this code needs 1\n"
     )
+
+
+# --- HW 4: requests run on the session's runner (step 30) -----------------------------------------
+
+
+def test_ctrl_c_while_the_loop_waits_cancels_the_request_it_interrupted():
+    # with the CLI's own SIGINT handler a Ctrl-C can land while the loop waits, outside the task; the
+    # interrupted request must not go on at the next one (it could still write a finding)
+    import asyncio
+
+    import pytest
+
+    from src.agent.cli import runner_call
+
+    state = {"finished": False}
+
+    async def request():
+        await asyncio.sleep(10)
+        state["finished"] = True
+
+    def ctrl_c():
+        raise KeyboardInterrupt
+
+    with asyncio.Runner() as runner:
+        run = runner_call(runner)
+        runner.get_loop().call_later(0.01, ctrl_c)
+        with pytest.raises(KeyboardInterrupt):
+            run(request())
+        assert run(asyncio.sleep(0, result="next")) == "next"
+        assert all(t.done() for t in asyncio.all_tasks(runner.get_loop()))
+    assert state["finished"] is False
+
+
+def test_main_installs_a_sigint_handler_that_raises(monkeypatch):
+    import signal
+
+    from src.agent import cli
+
+    installed = {}
+    monkeypatch.setattr(signal, "getsignal", lambda _s: signal.default_int_handler)
+    monkeypatch.setattr(signal, "signal", lambda s, h: installed.setdefault(s, h))
+    monkeypatch.setattr(cli, "_main", lambda _argv: 0)
+    assert cli.main([]) == 0
+    handler = installed[signal.SIGINT]
+    assert (
+        handler is not signal.default_int_handler
+    )  # else asyncio would install its own
+    import pytest
+
+    with pytest.raises(KeyboardInterrupt):
+        handler(signal.SIGINT, None)

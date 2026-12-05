@@ -9,9 +9,9 @@ window with its summary arrive in Task 24.3; the MCP tools in Task 23.3 (`mcp=No
 prefix stays stable (spec §6).
 """
 
+import asyncio
 import json
-import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -37,7 +37,7 @@ from src.agent.search_tool import (
 )
 from src.agent.store import Store
 from src.agent.tools import ToolEntry, load_descriptions, tool_spec
-from src.agent.tracing import Tracer
+from src.agent.tracing import RequestTrace, Tracer
 from src.rag.config import RagConfig, load_config
 from src.rag.index import Index
 
@@ -89,7 +89,7 @@ class AgentSession:
         mcp: Any = None,
         rag_cfg: RagConfig | None = None,
         supersedes: dict[str, str] | None = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_tool: Callable[[Any], None] = lambda _: None,
         run_id: str | None = None,
         candidates_path: Path = Path("evals/agent/feedback_candidates.jsonl"),
@@ -316,7 +316,18 @@ class AgentSession:
         """`/forget <key>`: delete one fact (D24)."""
         return self.store.delete_fact(key)
 
-    def ask(self, question: str) -> TurnResult:
+    async def ask(
+        self,
+        question: str,
+        *,
+        trace: RequestTrace | None = None,
+        on_event: Callable[[str, dict], None] | None = None,
+    ) -> TurnResult:
+        """One request. With `trace`, the caller owns the trace: it opened it and writes its line.
+
+        `on_event` receives every loop event after the session's own handling (HW 4: the service
+        streams `token`, `tool_start` and `retry` to its client).
+        """
         self._question = question  # what `remember` checks a value against (D24)
         self.search_tool.new_request()
         meta = {
@@ -328,79 +339,100 @@ class AgentSession:
             "prompt_version": self.cfg.prompt_version,
             "faults": [f"{f.kind}:{f.tool}" if f.tool else f.kind for f in self.faults],
         }
-        with self.tracer.request(self.session_id, question, meta) as trace:
+        if trace is None:
+            with self.tracer.request(self.session_id, question, meta) as own:
+                result = await self._run(question, own, on_event)
+            trace = own
+        else:
+            trace.fill(self.session_id, meta)
+            result = await self._run(question, trace, on_event)
+        return self._after(question, trace, result)
 
-            def on_event(kind: str, data: dict) -> None:
-                if kind == "model_call":
-                    trace.model_call(data["turn"])
-                elif kind == "tool_call":
-                    trace.tool_call(data["record"])
-                    self.on_tool(data["record"])
-                elif kind == "critic":
-                    trace.critic(data["problems"])
+    async def _run(
+        self,
+        question: str,
+        trace: RequestTrace,
+        forward: Callable[[str, dict], None] | None,
+    ) -> TurnResult:
+        """The request inside its trace: the loop, its events recorded, the trace ended."""
 
-            self._fixed_context = ""
-            if self.ablation == "fixed_rag":
-                # one search with the raw question, before the loop, traced like a tool call so
-                # the trace keeps its labels and retrieved chunks (step 25 review, I7)
-                args = SearchArgs(
-                    query=question[:200], doc_types=None, published_from=None
+        def on_event(kind: str, data: dict) -> None:
+            if kind == "model_call":
+                trace.model_call(data["turn"])
+            elif kind == "tool_call":
+                trace.tool_call(data["record"])
+                self.on_tool(data["record"])
+            elif kind == "critic":
+                trace.critic(data["problems"])
+            if forward is not None:
+                forward(kind, data)
+
+        self._fixed_context = ""
+        if self.ablation == "fixed_rag":
+            # one search with the raw question, before the loop, traced like a tool call so
+            # the trace keeps its labels and retrieved chunks (step 25 review, I7)
+            args = SearchArgs(query=question[:200], doc_types=None, published_from=None)
+            outcome = self.search_tool.label(self.search_tool.search(args))
+            trace.tool_call(
+                CallRecord(
+                    step=0,
+                    name="search_corpus",
+                    input=args.model_dump(mode="json"),
+                    outcome=outcome,
+                    ms=0,
                 )
-                outcome = self.search_tool.label(self.search_tool.search(args))
-                trace.tool_call(
-                    CallRecord(
-                        step=0,
-                        name="search_corpus",
-                        input=args.model_dump(mode="json"),
-                        outcome=outcome,
-                        ms=0,
-                    )
-                )
-                self._fixed_context = outcome.text
-            messages = self._messages(question)
-
-            # the texts a number may come from (spec §10, check 3): this request's tool results,
-            # the history and the question (the string messages), the memory block, the system prompt
-            texts = [m["content"] for m in messages if isinstance(m["content"], str)]
-
-            def check(answer: str, state: Any) -> list[str]:
-                # a search counts only if it found something relevant: an honest "not found"
-                # after an empty or all-low search needs no citation (review I5)
-                ok_searches = [
-                    c
-                    for c in state.calls
-                    if c.name == "search_corpus"
-                    and not c.outcome.is_error
-                    and (c.outcome.data or {}).get("labels")
-                    and (
-                        self.cfg.relevance_threshold is None
-                        or 'relevance="high"' in c.outcome.text
-                    )
-                ]
-                return critic(
-                    answer,
-                    label_map=self.store.label_map(self.session_id),
-                    searched=bool(ok_searches),
-                    number_sources=[c.outcome.text for c in state.calls]
-                    + texts
-                    + [self.system[0]["text"]],
-                    rejected_bp=self.rejected_bp(),
-                    tools_failed=service_stopped(state.calls),
-                )
-
-            result = run_turn(
-                # a fault on the model call is per request: its first call fails twice (patch 25.4)
-                model_with_faults(self.llm, self.faults),
-                self.system,
-                self.tools,
-                messages,
-                self.registry,
-                self.cfg.limits,
-                critic=check,
-                critic_retries=self.cfg.critic_retries,
-                on_event=on_event,
             )
-            trace.end(result)
+            self._fixed_context = outcome.text
+        messages = self._messages(question)
+
+        # the texts a number may come from (spec §10, check 3): this request's tool results,
+        # the history and the question (the string messages), the memory block, the system prompt
+        texts = [m["content"] for m in messages if isinstance(m["content"], str)]
+
+        def check(answer: str, state: Any) -> list[str]:
+            # a search counts only if it found something relevant: an honest "not found"
+            # after an empty or all-low search needs no citation (review I5)
+            ok_searches = [
+                c
+                for c in state.calls
+                if c.name == "search_corpus"
+                and not c.outcome.is_error
+                and (c.outcome.data or {}).get("labels")
+                and (
+                    self.cfg.relevance_threshold is None
+                    or 'relevance="high"' in c.outcome.text
+                )
+            ]
+            return critic(
+                answer,
+                label_map=self.store.label_map(self.session_id),
+                searched=bool(ok_searches),
+                number_sources=[c.outcome.text for c in state.calls]
+                + texts
+                + [self.system[0]["text"]],
+                rejected_bp=self.rejected_bp(),
+                tools_failed=service_stopped(state.calls),
+            )
+
+        result = await run_turn(
+            # a fault on the model call is per request (patch 25.4, HW 4)
+            model_with_faults(self.llm, self.faults),
+            self.system,
+            self.tools,
+            messages,
+            self.registry,
+            self.cfg.limits,
+            critic=check,
+            critic_retries=self.cfg.critic_retries,
+            on_event=on_event,
+        )
+        trace.end(result)
+        return result
+
+    def _after(
+        self, question: str, trace: RequestTrace, result: TurnResult
+    ) -> TurnResult:
+        """What the session keeps of a finished request: the ids, the history row."""
         self.last_trace_id = trace.trace_id
         self.last_result = result
         self.last_question = question

@@ -249,9 +249,10 @@ the HW 1 Golden Set, enforcing Team access in one place (ADR-0009).
 _Avoid_: API, backend, service
 
 **Stop Reason**:
-Why a request ended, written to every Trace as one of `answer`, `truncated`, `refusal`, `error` or a
-limit (`max_steps`, `max_tokens`, `max_usd`, `max_seconds`, `max_repeats`). The API's `end_turn` is
-recorded as `answer`.
+Why a request ended, written to every Trace as one of `answer`, `truncated`, `refusal`, `error`,
+`no_answer` or a limit (`max_steps`, `max_tokens`, `max_usd`, `max_seconds`, `max_repeats`). The API's
+`end_turn` is recorded as `answer`; a turn that ends with no tool call and no text, or for any other
+reason, is `no_answer` and is never shown as an answer.
 _Avoid_: exit code, status
 
 **Partial Result**:
@@ -262,8 +263,9 @@ _Avoid_: truncated answer, timeout error
 **Fault**:
 A failure injected by the `FAULTS=` wrapper (timeout, 503, 429, schema, duplicate) to test that the agent
 retries only read-only Tools, reports an unavailable service honestly and sees a format change.
-One Fault targets the model call and not a Tool: `429:model` fails the first two attempts of a
-request's first model call, so that a run shows the backoff of the model call.
+Two Faults target the model call and not a Tool: `429:model` fails the first two attempts of a
+request's first model call, so that a run shows the backoff of the model call; `503:model` fails every
+attempt of every model call, so that the Service shows what a client gets during a provider outage.
 _Avoid_: error, bug, chaos
 
 **Critic**:
