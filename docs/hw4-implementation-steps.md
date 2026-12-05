@@ -76,7 +76,7 @@ the plan under the same number.
 | # | Step | Branch | Points (HW criterion) | By | Status |
 |---|---|---|---|---|---|
 | 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | repository (2, part) | 05.12 | ✅ PR #63 (c2e7bcc) |
-| 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | 🔄 `hw4-step-28-spec-and-plan` |
+| 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | 🔄 PR #64 |
 | 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ⬜ |
 | 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ⬜ |
 | 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ⬜ |
