@@ -86,10 +86,11 @@ RULES: tuple[_Rule, ...] = (
     ),
     (
         "PHONE",
-        # +380 / 380 / none, then 0XX (in brackets or not), then 3-2-2 digits
+        # +380 / 380 / 38 / none, then 0 and the operator code (in brackets or not, with a space
+        # or a dash between them or not), then the seven digits of the number in any grouping
         re.compile(
-            r"(?<![\w+])(?:\+?38[ -]?)?(?:0[ -]?\(\d{2}\)|\(0\d{2}\)|0\d{2})"
-            r"[ -]?\d{3}[ -]?\d{2}[ -]?\d{2}(?!\d)"
+            r"(?<![\w+])(?:\+?38[ -]?)?(?:0[ -]?\(\d{2}\)|\(0\d{2}\)|0[ -]?\d{2})"
+            r"[ -]?\d(?:[ -]?\d){6}(?!\d)"
         ),
         0,
         None,
