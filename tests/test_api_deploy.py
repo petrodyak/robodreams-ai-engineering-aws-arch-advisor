@@ -86,3 +86,11 @@ def test_the_port_is_published_on_the_local_interface_only():
         "api"
     ]
     assert api["ports"] == ["127.0.0.1:8000:8000"]
+
+
+def test_the_container_keeps_its_databases_on_the_volume_whatever_env_says():
+    # a VAR_DIR in .env names a folder of the host; inside the container it must be the volume
+    api = yaml.safe_load(Path("compose.yaml").read_text(encoding="utf-8"))["services"][
+        "api"
+    ]
+    assert api["environment"]["VAR_DIR"] == "/app/var/api"

@@ -7,6 +7,9 @@
 - A `key_limits` name that names no key is only a warning: the shipped file names `demo` and
   `bench`, and a deployment may have neither.
 - Of `ANTHROPIC_API_KEY` only its presence is read: the SDK reads the key itself.
+- `VAR_DIR` replaces `var_dir` of `config/api.yaml` (the team databases and approvals), `~` expanded.
+  A checkout inside a folder a sync client watches (OneDrive) needs it: the client moved an open
+  SQLite file away, and SQLite then refuses every write (F75). Empty = the value of the file.
 """
 
 import logging
@@ -91,6 +94,9 @@ def load_settings(
     registry: Path = REGISTRY,
 ) -> Settings:
     api = ApiConfig.model_validate(yaml.safe_load(api_path.read_text(encoding="utf-8")))
+    var_dir = env.get("VAR_DIR", "").strip()
+    if var_dir:
+        api = api.model_copy(update={"var_dir": Path(var_dir).expanduser()})
     keys = KeyTable.parse(env.get("API_KEYS", ""))
     for team in sorted(keys.teams):
         if not (registry / team).is_dir():

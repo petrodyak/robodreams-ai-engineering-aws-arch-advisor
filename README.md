@@ -495,6 +495,11 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
 - **Docker.** `compose.yaml` needs Docker Compose 2.24 or later (its `env_file` entries say which
   file is optional). The port is published on `127.0.0.1` only: until the rate limits and budgets
   of step 32, a caller who reaches it spends the model key.
+- **A checkout in OneDrive or another synced folder:** set `VAR_DIR` in `.env` to a folder outside
+  it (e.g. `~/.local/state/aws-arch-advisor`). The team databases live there; a sync client can move
+  an open SQLite file away, and every write then fails with "attempt to write a readonly database".
+  The traces stay in `var/traces/` of the checkout: they are only appended to, which a sync client
+  disturbs less, but a line written to a file it has just moved would be lost.
 - **Keys.** `API_KEYS` in `.env` holds `name:key:team` entries, each key at least 16 characters;
   the service keeps only a hash of each key, and only the key's name reaches logs and traces. With `DEMO_KEY_NAME` set, a request
   without a key is the demo key's request; its team is the *sandbox*, rebuilt from

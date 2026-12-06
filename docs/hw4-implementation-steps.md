@@ -79,7 +79,8 @@ the plan under the same number.
 | 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | ✅ PR #64 (a98a240) |
 | 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ✅ PR #65 (bb4cd4a) |
 | 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ✅ PR #66 (f095425) |
-| 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | 🔄 PR #67 |
+| 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ✅ PR #67 (07b8a3c) |
+| 31.1 | Patch: `VAR_DIR` keeps the team databases out of a synced folder (F75) | `hw4-patch-31.1-var-dir` | — | 06.12 | 🔄 PR #68 |
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ⬜ |
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ⬜ |
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
@@ -300,22 +301,47 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   question with the example demo key (≈ $0.01), and the build time in the README: Docker is not
   installed on this machine.
 
+### Patch 31.1 — `VAR_DIR` (F75)
+
+- **Problem:** on Petro's laptop every `/v1/ask` of the demo team was a 500, `OperationalError:
+  attempt to write a readonly database`, in `store.add_exchange` at the end of the run.
+- **Root cause:** the checkout lives in a OneDrive folder (`~/Library/CloudStorage/…`). The service
+  renames the sandbox database to `.prev` at every start and creates a new one at the team's first
+  request; OneDrive's File Provider then moved the open file into its own `wharf/delete/` folder
+  (seen in `lsof` of the server process). SQLite sees that the file under its connection moved
+  (`SQLITE_READONLY_DBMOVED`) and refuses every write. Not a code defect: the tests, the test
+  client and a run from another shell pass; HW 3's `var/agent.db` was never renamed, so it never
+  met this; in Docker `var/` is a volume.
+- **Change:** `VAR_DIR` in the environment replaces `var_dir` of `config/api.yaml`, `~` expanded;
+  empty keeps `var/api`. `compose.yaml` sets `VAR_DIR=/app/var/api`, so a host's `.env` cannot
+  move the container's databases off the volume. `.env.example` and the README say when to set it.
+- **Tests:** 986 (980 + 6): 5 new test functions (4 in `test_api_settings.py`, one of them
+  parametrized twice, and 1 in `test_api_deploy.py`). The moved folder, `~` and compose tests were
+  seen failing first; the empty-value and `.env.example` tests guard the default. A live check
+  through `uvicorn` with `VAR_DIR` outside OneDrive: two questions answered with sources, ≈ $0.0015.
+- **Review:** nothing critical or important; its doc remarks are fixed here; where `alerts.jsonl`
+  lives (`.env.example` says `var/api/`, the spec `var/`) is decided in step 35.
+- **Also here:** row 31 is ✅; the live HW 2 gate that PR #67 started (its `uv.lock` changed) is in
+  section 5 and in the plan change log.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
 |---|---|---|---|---|
 | the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | one run, ≈ $0.24: recall 1.00, abstain 1.00, false abstain 0.00, source hit 1.00, faithfulness 1.00, judge 0.80, the gate passed (a first run was cancelled by the workflow's concurrency before any model call, $0) |
 | three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | ≈ $0.27 ($0.103 + $0.082 + $0.088): mean pass rate 0.909, 0 actions without permission, the gate passed (`--estimate` had said ≈ $0.19 a run: it prices every task at its turn limit) |
+| the HW 2 live gate in CI, started by PR #67 (`uv.lock` changed: `anyio`) | 31 | no (a side effect: D44 broken, see section 8) | — | ≈ $0.24 (the log prints no cost; the estimate of step 29): recall 1.00, abstain 1.00, false abstain 0.00, faithfulness 0.98, judge 0.80, the gate passed (a first run was cancelled after 24 s, before any model call, $0) |
 | one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream; the run against the image is still to do |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 | |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
-| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | |
+| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0025: the manual questions of 06.12 that met F75 (≈ $0.001) and the live check of patch 31.1 (≈ $0.0015) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $0.51**.
+**≈ $0.76** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+≈ $0.0025 of the manual checks of 06.12).
 
 ## 6. Deferred findings
 
@@ -329,6 +355,7 @@ it or the reason it stays open.
 | F72 | The SIGINT handler that `cli.main` installs changes nothing: `runner_call` never calls `Runner.run()`, so asyncio installs no handler of its own, and `_interrupt` acts as the default one; the docstring gives a reason that does not hold | step 30 review (M4) | — | open: reword the docstring |
 | F73 | The `fixed_rag` ablation runs its search synchronously on the event loop without the tool timeout (as in HW 3) | step 30 review (M5) | — | open: only the ablation; the service does not run it |
 | F74 | A streamed request's Langfuse trace is opened in the request's task (the admission) and closed in the stream's task: OpenTelemetry logs "Failed to detach context" twice (`start_as_current_observation` and `propagate_attributes` attach to the current context); the request and the local trace are not affected | step 31 manual run | step 35 (the trace stages) | open |
+| F75 | With the checkout in a OneDrive folder, every request of the sandbox team failed with `attempt to write a readonly database`: OneDrive's File Provider moved the open SQLite file into its `wharf/delete/` folder after the start renamed the old one to `.prev`, and SQLite refuses writes to a moved file | manual `make serve` run, 06.12 | patch 31.1 (`VAR_DIR`) | closed by patch 31.1 once merged: `VAR_DIR` outside the synced folder; the traces (`var/traces/`, append-only, never renamed) stay in the checkout |
 
 ## 7. Risks
 
@@ -349,6 +376,7 @@ it or the reason it stays open.
 |---|---|
 | 05.12 | First version, written in step 27 before the spec. Decided by Petro on 05.12: the report names, the asynchronous agent, the approval queue, a simple Web UI with a server-side demo key, `main` frozen, the integration branch `hw4`, branch names `hw4-step-<n>-<slug>` (all in `hw4-brief.md`). Steps 29–39 are a draft until step 28 |
 | 05.12 | Step 28: the spec is approved and the plan is written. The steps table is rewritten from spec §19: the dependencies became a step of their own (29, D44), so every later number moved by one (the asynchronous agent is 30, the report 39, the course project 40). `.env.example` moved from step 28 to step 31. New since the brief: D46 (memory is read-only over the API, from a seed in Git) and D47 (the demo team is a sandbox). Two items on the list of improvements after the pitch, both on Petro's word: a conversation over the API, a worker process |
+| 06.12 | Step 31 broke D44 ("every dependency of HW 4 arrives in one PR", step 29): the review fix M2 imports `anyio`, and Petro decided that a dependency a feature needs is added with `uv add` without asking, so `anyio` was added to `pyproject.toml` in step 31. Its `uv.lock` change started the live HW 2 gate (≈ $0.24, passed). From now on a step that adds a dependency states the paid gate run as part of its estimate. Patch 31.1 added after the merge of step 31 (F75) |
 
 ## 9. AI-first log
 

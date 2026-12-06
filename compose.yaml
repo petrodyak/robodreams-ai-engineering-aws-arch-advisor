@@ -11,6 +11,7 @@ services:
         required: false
     environment:
       REDIS_URL: redis://redis:6379/0
+      VAR_DIR: /app/var/api     # the volume, whatever VAR_DIR a host's .env names
     ports:
       # this machine only: until the limits of step 32, a caller who reaches the port spends the
       # model key. The env_file form with `required` needs Docker Compose 2.24 or later.
