@@ -1,0 +1,39 @@
+INFO:     Started server process [45313]
+INFO:     Waiting for application startup.
+config/api.yaml has limits for the key 'bench', which API_KEYS does not list
+config/api.yaml has limits for the key 'demo', which API_KEYS does not list
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8036 (Press CTRL+C to quit)
+INFO:     127.0.0.1:52272 - "GET /healthz HTTP/1.1" 200 OK
+{"ts": "2026-12-06T20:29:49.164018+00:00", "trace_id": "a4a0b6146bea419086fa1a18a7938e5a", "key": "rec", "endpoint": "/v1/ask", "status": 200, "ms": 3303, "usd": 0, "stop": "error"}
+INFO:     127.0.0.1:52274 - "POST /v1/ask HTTP/1.1" 200 OK
+{"ts": "2026-12-06T20:29:52.404071+00:00", "trace_id": "615ff961f6564952a4e6ac8be7010a85", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 3055, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52278 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:30:05.690196+00:00", "trace_id": "91cf3097b6e94a11843c80727e3f5b6d", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 3064, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52280 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:30:15.910404+00:00", "trace_id": "ba47b5e99cfd47dfbcef57079056ea36", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52282 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:30:26.128529+00:00", "trace_id": "64ea25c143bc4cfc8d959971e48707fb", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52284 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:30:39.408380+00:00", "trace_id": "656ad7f1fde4471a923a6e2ac566c178", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 3062, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52287 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:30:49.667272+00:00", "trace_id": "c8d01009eb604e5597a2f302e1353551", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52289 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:30:59.876780+00:00", "trace_id": "428d024ae1164cfca9850cee55f9a9ab", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52291 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:31:13.151582+00:00", "trace_id": "1909cb0b670d49e3a718bcb404a30329", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 3063, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52295 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"alert": "provider_failure_rate", "state": "firing", "ts": "2026-12-06T20:31:14.031973+00:00", "calls": 5, "failed_share": 1.0, "what_to_do": "Check the provider's status page. The circuit is open and clients get cached answers or 503. If it lasts, raise the cache TTL and tell the clients. A 'resolved' line follows when it clears."}
+{"ts": "2026-12-06T20:31:23.369489+00:00", "trace_id": "f62735bc9ee64bd9836b2b85592ca807", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52298 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:31:33.589082+00:00", "trace_id": "6c94ffbd75ee45ebba9ef0aecb9a1120", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52304 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:31:46.861452+00:00", "trace_id": "0a4632adb49b4fad8b3b1724e10e7e9a", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 3063, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52306 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+{"ts": "2026-12-06T20:31:57.080835+00:00", "trace_id": "fd803e92028a4d7088f34eca39a592ff", "key": "rec", "endpoint": "/v1/ask", "status": 503, "ms": 2, "usd": 0, "stop": "provider_unavailable"}
+INFO:     127.0.0.1:52310 - "POST /v1/ask HTTP/1.1" 503 Service Unavailable
+INFO:     127.0.0.1:52312 - "GET /metrics HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [45313]

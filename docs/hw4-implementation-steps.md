@@ -658,6 +658,51 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   refusal counted as an answer, no cache decision, the Langfuse start not deferred — each fails a
   test (the deadline cause survived first; a test was added).
 
+### Step 36 — fallback
+
+- **Branch:** `hw4-step-36-fallback` from `origin/hw4` at 09e9c2b (after PR #73), in a worktree
+  outside the synced folder (`~/worktrees/aws-arch-advisor-hw4-step-36`).
+- **Task 36.1, the circuit and the order after a failure.** `src/api/failover.py`: `classify`
+  (`outage`: what HW 3 retries; `not_configured`: a 401 or 403; `bug`: the rest), `Circuit` in Redis
+  (`aaa:circuit:failures`, `open_until`, `probe`; three failed calls in a row open it for 30 s, then
+  one probe, whose key expires after 30 s if its request never reports; a Redis that is down counts
+  as closed, with a warning), `after_failure` (a queued approval → the partial result; else a cached
+  answer, stale allowed; else 503). `handle_ask` asks the circuit before the run slot and tells it
+  how the run's calls ended: the failure the run stopped on (the alert's own rule,
+  `provider_failure`), else a success when a call returned. The response for an outage: 200 partial with
+  `degraded: true` and the approval; the cached answer with `cached`, `degraded`, `cached_age_s` and
+  what the run spent; 503 `provider_unavailable` with `Retry-After: 30` (an `error` event in a
+  stream, `failed` in a job). A refused key: 503 `not_configured`, logged at error level, the circuit
+  untouched. Another 4xx of the provider: 500. A degraded answer is never written to the cache.
+  The trace gets a `fallback` stage (`answer`, `circuit_open`). `aaa_circuit_open` reads the circuit.
+  **Variant A (Petro, 06.12):** with `FAULTS` set the admission serves no hit, only the fallback
+  reads the cache, so a fault run reaches the model's failure.
+- **Decisions of this step:** an exception of the model client that is not the provider's answer
+  (a `RuntimeError`) keeps the HW 3 partial result (200), as the cache test of step 32 pins; only a
+  provider 4xx is a 500. A run stopped by `max_seconds` on the provider's timeouts is counted by the
+  circuit and the alert and stays its HW 3 partial result. The gauge is 1 while requests skip the
+  model, 0 in the probe's time. Three tests of step 35 changed with what §12 replaces: a provider
+  failure and a refused key were a 200 `stop: "error"` and are now 503, and the alert's sink test
+  raises `circuit_failures` so that its five calls reach the model (the open circuit spares calls
+  four and five); the alert's own assertions are unchanged.
+- **Task 36.2, the recorded run** (`evals/failover/`, $0.0015). A throwaway key `rec` of the team
+  `payments` set through the environment (the keys of `.env` were not read): one live answer, then a
+  restart with `FAULTS=503:model`. The same question came back from the cache with `degraded: true`
+  (age 17 s); new questions got 503 with `Retry-After: 30`; the circuit opened after the third failed
+  call (later requests in 2 ms, a probe every ≈ 30 s); the alert fired at the fifth failed call.
+  No `resolved` line (the window lives in the process; the fake-clock test shows it). README: the
+  five layers as a Mermaid diagram with where each keeps its state, and the fallback order;
+  `make serve FAULTS=…` passes the fault through.
+- **Review** (a fresh reviewer, whole branch): nothing critical. Fixed here (Petro, 06.12): a run
+  whose first calls returned and whose next call failed told the circuit a success first, which
+  closed a circuit other requests had opened, and a failed probe did not open it again (now the
+  failure alone is told); a refusal (`not_configured`, another 4xx) after an approval was queued
+  did not raise the team's state version, so the cached answers made before it kept matching
+  (bumped before the refusal); `evals/failover/README.md` named `make serve` for a run on port
+  8036. A test pins that a stream voids its preview (`retry`) before a degraded `done`: the HW 3
+  loop already sends `retry` when a turn with text ends in a tool call. Deferred: F83–F86.
+- **Tests:** 1354 before the step, 1394 after it: `tests/test_api_failover.py` (40).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -669,7 +714,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 (`--estimate` for t15–t19, t25, t29: ≈ $0.045; t17, t18, t18b are not run, ≈ $0.031) | ≈ $0.054 in three runs: `2026-12-06-v3-queue-run1` ($0.0195: t15, t16, t25 passed; t19 and t29 hit F76), `-run2` ($0.0142: t19 passed, t29 hit F76 again), and t29 once with its files outside the synced folder ($0.0199, not kept: passed — the precondition held, the model read the rejection and wrote no finding). t17, t18, t18b not applicable. In t16 the model called `record_finding` once and said the finding waits for a person |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | ≈ $0.0052 (`evals/guardrails/results/live-2026-12-06.json`): the attack through the planted document $0.0043 (withheld, no approval), the normal request $0.0009 |
 | the `record_finding` and feedback tasks after patch 34.1: t15–t19, t29, t33–t35, three runs in `confirm`, one in `queue`; after the review fixes one more in each mode | 34.1 | yes | ≈ $0.30 (`--estimate`: ≈ $0.065 a run), then ≈ $0.08 | ≈ $0.22. After the review: `2026-12-06-v3-run4` ($0.0441, 9 of 10, t15) and `2026-12-06-v3-queue-run4` ($0.0283, 6 of 6 applicable). Before it, ≈ $0.148: `2026-12-06-v3-run1` ($0.0438, 9 of 10), `-run2` ($0.0402, 8 of 10, t29 invalid), `-run3` ($0.0334, 8 of 10, t29 invalid), `2026-12-06-v3-queue-run3` ($0.0306, 5 of 6 applicable). The only failure is t15 in all four (F78). Run from a worktree outside the synced folder, so F76 did not occur |
-| the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
+| the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | ≈ $0.0015 (`evals/failover/`): one live answer; under the fault 13 requests, nothing paid |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0059: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012) and the live check of step 35 (≈ $0.0022) |
@@ -677,7 +722,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
 **≈ $1.04** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
-live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1).
+live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
 ## 6. Deferred findings
 
@@ -699,6 +744,10 @@ it or the reason it stays open.
 | F80 | A review job cancelled at a shut-down is logged and counted with status 499 ("the client went away"), though the service stopped it | step 35 review (finding 3) | — | open: only the code of a line in the log and the metrics |
 | F81 | A stream whose run does not stop within `STOP_WAIT_S` after its client left is closed by the admission's backstop: logged and counted as 200 with no stop, and its Langfuse trace is closed in another task than the one that opened it (F74 can come back on this path) | step 35 review (finding 5) | — | open: a run that ignores its cancel for 10 s |
 | F82 | A cache hit of a "the corpus has nothing" answer counts in `aaa_answers_total` but not in `aaa_not_found_answers_total` (the flag is not cached), so the share is understated when such answers repeat | step 35 review (finding 7) | — | open |
+| F83 | The probe's key lives `circuit_open_s` (30 s), a run up to `ask_max_seconds` (90 s; a review 240 s): a slow probe that is still running lets a second one through, and a probe that never reports (refused `busy` after it took the key, cancelled, a refused key or a bug) holds the others off for up to 30 s | step 36 review (M1) | — | open: bounded; "exactly one probe" holds per 30 s |
+| F84 | No metric counts degraded answers or 503 `provider_unavailable` (it is not in `REJECTIONS`); a cached answer served after a run that spent money keeps the run's `stop: "error"` in the trace, the log and `aaa_answers_total`, while the client gets the stored `stop`; the trace's `fallback` stage says what was served | step 36 review (M2) | — | open |
+| F85 | Under `FAULTS` (variant A) a key whose daily budget is spent gets 429 `budget_exhausted` and not the degraded cached answer, because the admission serves no hit and the reservation comes first | step 36 review (M4) | — | open: development runs only |
+| F86 | `aaa_circuit_open` is 0 while the probe holds the circuit, though requests are refused then and their trace's `fallback` stage says `circuit_open: true` | step 36 review (M6) | — | open: a decision of step 36 |
 
 ## 7. Risks
 

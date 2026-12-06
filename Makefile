@@ -189,8 +189,9 @@ check: schema
 	exit $$status
 
 # HW 4: the service without Docker, for development (spec §15); `docker compose up` is the one command
+# `make serve FAULTS=503:model`: the provider outage of spec §12 (the fallback, the circuit, the alert)
 serve:
-	uv run uvicorn src.api.main:create_app --factory --host 127.0.0.1 --port 8000
+	$(if $(FAULTS),FAULTS=$(FAULTS)) uv run uvicorn src.api.main:create_app --factory --host 127.0.0.1 --port 8000
 
 # HW 4 guardrail evals (spec §10): the input check over evals/guardrails/cases.jsonl, no model call
 guardrail-eval:

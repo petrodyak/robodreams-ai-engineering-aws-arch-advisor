@@ -10,6 +10,7 @@ budget. A Redis that is down leaves the budget gauges at their last value; the r
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response
@@ -17,6 +18,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from redis.exceptions import RedisError
 
 from src.api.deps import ResourcesDep, require_ready
+from src.api.failover import circuit_of
 from src.api.limits import budget_share
 from src.api.runs import Resources
 
@@ -66,7 +68,8 @@ async def metrics(res: ResourcesDep) -> Response:
         waiting=res.slots.waiting,
         jobs_queued=jobs.queued if jobs is not None else 0,
         jobs_running=jobs.running if jobs is not None else 0,
-        circuit_open=False,  # the circuit breaker comes with step 36
+        circuit_open=res.redis is not None
+        and await circuit_of(res).is_open(now=time.time()),
         budget_shares=await _budget_shares(res),
     )
     return Response(res.metrics.render(), media_type=CONTENT_TYPE_LATEST)
