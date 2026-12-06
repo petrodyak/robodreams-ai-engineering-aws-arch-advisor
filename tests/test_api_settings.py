@@ -98,3 +98,24 @@ def test_env_example_starts_in_demo_mode_with_a_key_for_each_team():
     assert s.sandbox_team == "data-platform"
     assert s.keys.teams == {"data-platform", "payments"}
     assert not s.model_configured
+
+
+def test_var_dir_moves_the_team_databases_out_of_a_synced_folder(tmp_path):
+    # F75: a sync client (OneDrive) moved an open SQLite file away; the databases go elsewhere
+    s = load_settings({**ENV, "VAR_DIR": str(tmp_path / "state")})
+    assert s.api.var_dir == tmp_path / "state"
+
+
+def test_var_dir_expands_the_home_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    s = load_settings({**ENV, "VAR_DIR": "~/.local/state/aws-arch-advisor"})
+    assert s.api.var_dir == tmp_path / ".local/state/aws-arch-advisor"
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_an_empty_var_dir_keeps_the_one_of_config_api_yaml(value):
+    assert load_settings({**ENV, "VAR_DIR": value}).api.var_dir == Path("var/api")
+
+
+def test_env_example_leaves_var_dir_empty():
+    assert dotenv_values(".env.example")["VAR_DIR"] == ""
