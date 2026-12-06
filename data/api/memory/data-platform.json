@@ -1,0 +1,10 @@
+{
+  "facts": {
+    "region": "eu-central-1",
+    "focus_pillars": "Reliability, Cost Optimization",
+    "answer_style": "short"
+  },
+  "rules": [
+    "End each answer with a short checklist of the next steps."
+  ]
+}

@@ -34,6 +34,9 @@ TRACE_KEYS = (
     "ts",
     "session_id",
     "run_id",
+    "key_name",
+    "endpoint",
+    "job_id",
     "team",
     "model",
     "effort",
@@ -96,7 +99,8 @@ def _tool_call(r: CallRecord) -> dict:
 class RequestTrace:
     def __init__(self, tracer: "Tracer", session_id: int, question: str, meta: dict):
         self.tracer = tracer
-        self.trace_id = uuid.uuid4().hex
+        # the service decides a request's id when the request arrives (HW 4, the X-Trace-Id header)
+        self.trace_id = meta.get("trace_id") or uuid.uuid4().hex
         self._started = time.perf_counter()
         # `ts` is the wall clock at the start of the request, in UTC: it orders the lines of a day
         # and is not the frozen `today` of config/agent.yaml, which only the prompt sees.
@@ -106,6 +110,10 @@ class RequestTrace:
             "ts": tracer.now().isoformat(),
             "session_id": session_id,
             "run_id": meta.get("run_id"),
+            # HW 4: the service's key name (never the key), endpoint and job; None in the CLI
+            "key_name": meta.get("key_name"),
+            "endpoint": meta.get("endpoint"),
+            "job_id": meta.get("job_id"),
             "team": meta.get("team"),
             "model": meta.get("model"),
             "effort": meta.get("effort"),

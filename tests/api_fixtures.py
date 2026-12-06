@@ -1,0 +1,100 @@
+"""Shared fakes for the API tests: no network, no model download, no Redis server (plan Task 31.3).
+
+Two rules for every API test. The application runs on another thread than the test, and a team's
+`Store` belongs to that thread: a test that looks into a database opens its own `Store` on the file.
+The model is replaced through `app.dependency_overrides[get_llm]`.
+"""
+
+import dataclasses
+from contextlib import contextmanager
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from src.agent.mcp_client import McpTools
+from src.agent.tracing import Tracer
+from src.api.auth import Caller
+from src.api.main import create_app
+from src.api.runs import Resources, RunSlots, Teams
+from src.api.settings import Settings, load_settings
+from src.rag.index import Index
+from tests.agent_fixtures import FakeMcpClient, turn
+from tests.rag_search_fixtures import CHUNKS, fake_embed
+
+KEYS = "demo:k-demo-0123456789:data-platform,pay-ci:k-pay-0123456789:payments"
+KEY = {"X-API-Key": "k-pay-0123456789"}
+DEMO = Caller(name="demo", team="data-platform", demo=True)
+PAY = Caller(name="pay-ci", team="payments", demo=False)
+
+
+def fake_rerank(query: str, docs: list[str]) -> list[float]:
+    """Word overlap with the query: enough to order the test chunks (as in the HW 3 tests)."""
+    words = set(query.lower().split())
+    return [float(len(words & set(d.lower().split()))) for d in docs]
+
+
+def test_index() -> Index:
+    return Index(CHUNKS, embed_fn=fake_embed, rerank_fn=fake_rerank)
+
+
+test_index.__test__ = False  # a fixture, not a test
+
+
+def settings(tmp_path: Path, *, demo: bool = True, **env: str) -> Settings:
+    """Two keys (`demo` → data-platform, `pay-ci` → payments); state and traces under tmp_path."""
+    s = load_settings(
+        {"API_KEYS": KEYS, "DEMO_KEY_NAME": "demo" if demo else "", **env}
+    )
+    return dataclasses.replace(
+        s,
+        api=s.api.model_copy(update={"var_dir": tmp_path / "var" / "api"}),
+        agent=s.agent.model_copy(update={"traces_dir": tmp_path / "traces"}),
+    )
+
+
+def fake_mcp(team: str, client: FakeMcpClient | None = None) -> McpTools:
+    """The real MCP client of step 30 over a fake session (no server process)."""
+    return McpTools(team, client_factory=lambda _params: client or FakeMcpClient())
+
+
+def resources(tmp_path: Path, s: Settings | None = None, **fields) -> Resources:
+    s = s or settings(tmp_path)
+    res = Resources(
+        settings=s,
+        tracer=Tracer(s.agent.traces_dir / "api.jsonl"),
+        teams=Teams(s, mcp_factory=fake_mcp),
+        slots=RunSlots(s.api.max_concurrent_runs, s.api.run_wait_s),
+        index=test_index(),
+    )
+    return dataclasses.replace(res, **fields)
+
+
+def search_turn(query: str = "back up all data"):
+    """A model turn that calls search_corpus once."""
+    return turn(
+        tool_uses=[
+            (
+                "search_corpus",
+                {"query": query, "doc_types": None, "published_from": None},
+            )
+        ]
+    )
+
+
+@contextmanager
+def app_client(tmp_path: Path, *, demo: bool = True, **fields):
+    """The application over `resources(...)`, run by the test client (lifespan included).
+
+    `fields` replace fields of the Resources (`index=None`, `llm=None`, …). The model is a
+    placeholder unless the test overrides `get_llm`. Server errors become responses, as in
+    production, instead of being raised into the test.
+    """
+    s = settings(tmp_path, demo=demo)
+    fields.setdefault("llm", object())
+
+    async def build(_settings: Settings) -> Resources:
+        return resources(tmp_path, s, **fields)
+
+    app = create_app(s, build=build)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        yield client, app
