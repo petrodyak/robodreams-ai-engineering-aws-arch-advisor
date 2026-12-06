@@ -23,8 +23,12 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import anyio
+from redis.exceptions import RedisError
 
 from src.agent.critic import CITE
 from src.agent.loop import TurnResult
@@ -33,9 +37,18 @@ from src.agent.session import AgentSession
 from src.agent.store import Store
 from src.agent.tracing import RequestTrace, Tracer
 from src.api.auth import Caller
+from src.api.cache import (
+    AnswerCache,
+    CachedAnswer,
+    cache_key,
+    cacheable,
+    state_version,
+    team_files_hash,
+)
 from src.api.errors import ApiError
+from src.api.limits import check_rate, reserve, settle
 from src.api.schemas import AskResponse, Source, Usage
-from src.api.seed import SEED_DIR, apply_seed, load_seed
+from src.api.seed import SEED_DIR, apply_seed, load_seed, seed_hash
 from src.api.settings import Settings
 from src.rag.index import Index
 
@@ -70,6 +83,9 @@ class Teams:
         self._seed_dir = seed_dir
         # read now, so a broken seed stops the start instead of failing every request of its team
         self._seeds = {t: load_seed(t, seed_dir) for t in sorted(settings.keys.teams)}
+        # hashed with the seed that is applied: a file edited later must not change the cache key
+        # of answers made over the old seed
+        self._seed_hashes = {t: seed_hash(t, seed_dir) for t in self._seeds}
         self._runtimes: dict[str, TeamRuntime] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._retry_at: dict[
@@ -83,6 +99,11 @@ class Teams:
         # no entry: its first start is still in progress (the request waits for the lock)
         retry_at = self._retry_at.get(runtime.team, -math.inf)
         return runtime.mcp is not None or self._clock() < retry_at
+
+    def seed_hash(self, team: str) -> str:
+        """The hash of the team's seed as read at the start: part of the cache key (spec §8)."""
+        known = self._seed_hashes.get(team)
+        return known if known is not None else seed_hash(team, self._seed_dir)
 
     async def get(self, team: str) -> TeamRuntime:
         runtime = self._runtimes.get(team)
@@ -176,7 +197,7 @@ class Resources:
     index_error: str | None = None
     corpus_hash: str = ""
     llm: Any = None  # ToolUseLLM, or None when no model key is set
-    redis: Any = None  # step 32
+    redis: Any = None  # redis.asyncio.Redis: limits, budget, cache
     index_task: Any = None  # the background task that builds the index at start-up
 
 
@@ -281,10 +302,21 @@ class Admission:
     endpoint: str
     trace: RequestTrace
     question: str  # as the agent will see it (masked from step 34 on)
-    reservation: Any = None  # step 32
+    reservation: Any = None  # limits.Reservation of the daily budget, settled once
+    cached: AskResponse | None = (
+        None  # a cache hit found at the admission: no reservation, no run
+    )
+    cache: Any = None  # the AnswerCache a cacheable run is written to; None: no cache
+    cache_key: str | None = None
     masker: Any = None  # step 34
     _exit: Any = None  # the __exit__ of the trace's context manager
     _closed: bool = False
+    _settled: bool = False
+
+    @property
+    def spent_usd(self) -> float:
+        """What the request's model calls cost so far: also known after a cancel or a failure."""
+        return sum(c["usd"] for c in self.trace.line["model_calls"])
 
     def close(self, error: BaseException | None = None) -> None:
         """Write the trace line; a second call does nothing.
@@ -313,6 +345,7 @@ async def admit(
     endpoint: str,
     job_id: str | None = None,
     trace_id: str | None = None,
+    use_cache: bool = False,
 ) -> Admission:
     meta = {
         "trace_id": trace_id,
@@ -333,12 +366,62 @@ async def admit(
         _exit=manager.__exit__,
     )
     try:
-        # 32: rate limit, budget reservation
+        limits = res.settings.limits_for(caller.name)
+        # first: nothing that costs runs for a request over its rate
+        await check_rate(
+            res.redis, caller.name, limits.requests_per_minute, now=time.time()
+        )
+        # a hit is free (spec §8): looked up before the reservation, it is served also to a key
+        # whose budget is spent. Questions only: a review job is never cached.
+        if use_cache and res.settings.cache_enabled:
+            await _lookup(adm, res)
+            if adm.cached is not None:
+                return adm
+        adm.reservation = await reserve(
+            res.redis,
+            caller.name,
+            res.settings.agent.limits.max_usd,
+            limits.daily_usd,
+            now=datetime.now(UTC),
+        )
         # 34: mask, injection check
         return adm
     except BaseException as error:
-        adm.close(error)  # a refused request still has its trace line
+        await abandon(adm, res, error)  # a refused request gives its reservation back
         raise
+
+
+SETTLE_TIMEOUT_S = 5
+
+
+async def release(adm: Admission, res: Resources) -> None:
+    """Replaces the budget reservation by what the request spent; a second call does nothing.
+
+    Shielded from cancellation: a client that leaves must not keep the reservation for the rest
+    of the day. A Redis error is logged, never raised: the answer is already paid for (Review
+    Focus 3).
+    """
+    if adm._settled or adm.reservation is None:
+        return
+    adm._settled = True
+    with anyio.CancelScope(shield=True):
+        try:
+            with anyio.fail_after(SETTLE_TIMEOUT_S):
+                await settle(res.redis, adm.reservation, adm.spent_usd)
+        except (RedisError, TimeoutError) as error:
+            log.warning(
+                "request %s: the budget reservation was not settled: %s",
+                adm.trace.trace_id,
+                error,
+            )
+
+
+async def abandon(
+    adm: Admission, res: Resources, error: BaseException | None = None
+) -> None:
+    """An admission that will not reach `handle_ask`: settle what it spent and close it."""
+    await release(adm, res)
+    adm.close(error)
 
 
 def _usage(trace: RequestTrace, steps: int) -> Usage:
@@ -348,6 +431,89 @@ def _usage(trace: RequestTrace, steps: int) -> Usage:
         output_tokens=sum(c["output_tokens"] for c in calls),
         steps=steps,
     )
+
+
+# the answer cache (spec §8) -------------------------------------------------------------------------
+#
+# A Redis error in the cache is logged and the request goes on without it: the limits fail closed,
+# the cache fails open (an optimisation that is down costs money, not correctness).
+
+CACHED_FIELDS = {"answer", "sources", "stop", "partial"}
+
+
+async def _lookup(adm: Admission, res: Resources) -> None:
+    """Sets the admission's cache, key and hit; on any error of the cache, none of them."""
+    team = adm.caller.team
+    api = res.settings.api
+    cache = AnswerCache(res.redis, ttl_s=api.cache_ttl_s, stale_s=api.cache_stale_s)
+    try:
+        key = cache_key(
+            team=team,
+            question=adm.question,
+            agent=res.settings.agent,
+            corpus_hash=res.corpus_hash,
+            # file reads off the event loop; an unreadable file (OneDrive) is an OSError
+            files_hash=await asyncio.to_thread(team_files_hash, team),
+            seed_hash=res.teams.seed_hash(team),
+            state_version=await state_version(res.redis, team),
+        )
+        hit = await cache.get(key, now=time.time())
+        # built here, inside the guard: an entry of another shape is a miss, not a 500
+        cached = None if hit is None else _from_cache(adm, hit)
+    except (RedisError, OSError, ValueError, KeyError, TypeError) as error:
+        # ValueError covers a JSON decode error and pydantic's ValidationError
+        log.warning(
+            "request %s: the answer cache was not read: %s: %s",
+            adm.trace.trace_id,
+            type(error).__name__,
+            error,
+        )
+        return
+    adm.cache, adm.cache_key, adm.cached = cache, key, cached
+
+
+async def _store(adm: Admission, response: AskResponse) -> None:
+    try:
+        await adm.cache.put(
+            adm.cache_key, response.model_dump(include=CACHED_FIELDS), now=time.time()
+        )
+    except RedisError as error:
+        log.warning(
+            "request %s: the answer was not written to the cache: %s",
+            adm.trace.trace_id,
+            error,
+        )
+
+
+def _from_cache(adm: Admission, hit: CachedAnswer) -> AskResponse:
+    """A hit: the stored answer, nothing spent, this request's trace id."""
+    # 34: unmask the hit too (the stored body is the masked response, spec §8)
+    return AskResponse(
+        **hit.body,
+        cached=True,
+        cached_age_s=hit.age_s,
+        usage=Usage(input_tokens=0, output_tokens=0, steps=0),
+        cost_usd=0.0,
+        trace_id=adm.trace.trace_id,
+    )
+
+
+def _trace_hit(adm: Admission, res: Resources) -> None:
+    """The trace line of a hit: the stored answer, what would have run it, nothing spent."""
+    line = adm.trace.line
+    agent = res.settings.agent
+    line["prompt_version"] = agent.prompt_version
+    line["tools_version"] = agent.tools_version
+    line["stop"] = adm.cached.stop
+    line["answer"] = adm.cached.answer
+    line["totals"] = {
+        "steps": 0,
+        "tokens": 0,
+        "usd": 0.0,
+        "ms": round((time.perf_counter() - adm.trace._started) * 1000),
+        "partial": adm.cached.partial,
+        "cached": True,
+    }
 
 
 async def handle_ask(
@@ -360,7 +526,9 @@ async def handle_ask(
 ) -> AskResponse:
     error: BaseException | None = None
     try:
-        # 32: cache lookup
+        if adm.cached is not None:  # found at the admission: no run slot, no model call
+            _trace_hit(adm, res)
+            return adm.cached
         # 36: circuit
         async with res.slots.slot():
             run = await run_agent(
@@ -373,11 +541,8 @@ async def handle_ask(
                 max_seconds=max_seconds,
             )
         # 34: output check
-        # 32: cache write
-        # 32: settle
-        # 34: unmask
         state = run.result.state
-        return AskResponse(
+        response = AskResponse(
             answer=run.result.answer,
             sources=[Source(**s) for s in run.sources],
             stop=run.result.stop,
@@ -386,8 +551,13 @@ async def handle_ask(
             cost_usd=round(state.usd, 6),
             trace_id=adm.trace.trace_id,
         )
+        if adm.cache is not None and cacheable(run, res.settings):
+            await _store(adm, response)
+        # 34: unmask
+        return response
     except BaseException as caught:
         error = caught
         raise
     finally:
+        await release(adm, res)
         adm.close(error)
