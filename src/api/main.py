@@ -35,12 +35,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from src.agent.llm import ToolUseLLM
 from src.agent.search_tool import build_agent_index
 from src.agent.tracing import Tracer, make_langfuse
+from src.api.alerts import alert_loop
 from src.api.cache import bump_state, corpus_hash
 from src.api.deps import require_ready, trace_id_of
 from src.api.errors import ApiError
 from src.api.guardrails import pii
 from src.api.jobs import Jobs
-from src.api.logs import install_redaction
+from src.api.logs import install_redaction, log_requests_to_stdout
 from src.api.routes import approvals, ask, ops, reviews
 from src.api.runs import Resources, RunSlots, Teams
 from src.api.seed import rebuild_sandbox
@@ -173,6 +174,10 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
 
 
 async def _shut_down(res: Resources) -> None:
+    for task in (res.alert_task,):
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     if res.jobs is not None:
         await res.jobs.close()
     task = res.index_task
@@ -195,6 +200,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         # first: the lines of the start-up are redacted too; restored however the process ends
         restore_logging = install_redaction(pii.redact)
+        stop_request_log = log_requests_to_stdout()  # one JSON line per request (§11)
         try:
             s = settings
             if s is None:
@@ -202,6 +208,10 @@ def create_app(
                 s = load_settings()
             res = await build(s)
             app.state.resources = res
+            # the alert's evaluation every alert_every_s (spec §11)
+            res.alert_task = asyncio.create_task(
+                alert_loop(res.alert, s.api.alert_every_s)
+            )
             try:
                 if (
                     res.jobs is not None
@@ -211,6 +221,7 @@ def create_app(
             finally:
                 await _shut_down(res)
         finally:
+            stop_request_log()
             restore_logging()
 
     app = FastAPI(

@@ -151,3 +151,31 @@ def test_flush_returns_what_was_held():
     u = Unmasker(Masker())
     assert u.feed("x <PHO") == "x "
     assert u.flush() == "<PHO"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a4111111111111111b",  # a card number inside hex
+        "0671234567abcdef",  # a phone at the start of hex
+        f"f{VALID_TAX_ID}e",  # a taxpayer number inside hex
+        "card4111111111111111",  # the price: glued to a word, it is not masked
+    ],
+)
+def test_digits_glued_to_a_latin_letter_are_not_masked(text):
+    # step 35 review, finding 6: a hex trace id lost its value in the log
+    assert Masker().mask(text) == text
+
+
+def test_no_trace_id_is_changed_by_the_redaction():
+    import random
+    import uuid
+
+    rng = random.Random(35)
+    ids = [uuid.UUID(int=rng.getrandbits(128), version=4).hex for _ in range(20_000)]
+    assert [i for i in ids if redact(i) != i] == []
+
+
+def test_a_value_next_to_cyrillic_or_punctuation_is_still_masked():
+    assert Masker().mask("тел.0671234567") == "тел.<PHONE_1>"
+    assert Masker().mask("(4111 1111 1111 1111)") == "(<CARD_1>)"

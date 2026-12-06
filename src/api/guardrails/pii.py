@@ -110,6 +110,18 @@ def _between_colons(m: re.Match[str]) -> bool:
     return before == ":" and after == ":"
 
 
+# the kinds that are digits only: a run of them glued to a Latin letter is part of a token (a hex
+# trace id, an ARN's resource id, a hash), not a value written in prose (step 35 review, finding 6)
+_DIGIT_KINDS = {"CARD", "PHONE", "TAX_ID"}
+
+
+def _glued_to_a_letter(m: re.Match[str]) -> bool:
+    text = m.string
+    before = text[m.start() - 1] if m.start() > 0 else ""
+    after = text[m.end()] if m.end() < len(text) else ""
+    return any(ch.isascii() and ch.isalpha() for ch in (before, after))
+
+
 class Masker:
     """One per request: masks values and gives them back; the same value gets the same mask."""
 
@@ -152,6 +164,8 @@ class Masker:
         if check is not None and not check(value):
             return m.group(0)
         if kind == "PHONE" and _between_colons(m):
+            return m.group(0)
+        if kind in _DIGIT_KINDS and _glued_to_a_letter(m):
             return m.group(0)
         whole = m.group(0)
         start, end = m.start(group) - m.start(0), m.end(group) - m.start(0)

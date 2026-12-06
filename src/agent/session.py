@@ -61,6 +61,22 @@ def service_stopped(calls: list) -> bool:
     return any(c.outcome.is_error and c.outcome.text.startswith(reasons) for c in calls)
 
 
+def relevant_searches(
+    calls: list[CallRecord], relevance_threshold: float | None
+) -> list[CallRecord]:
+    """The searches that found something relevant: a labelled hit, in the high band when a
+    threshold was measured. An honest "not found" after none of them needs no citation (review I5);
+    the service counts such answers apart (HW 4, spec §11)."""
+    return [
+        c
+        for c in calls
+        if c.name == "search_corpus"
+        and not c.outcome.is_error
+        and (c.outcome.data or {}).get("labels")
+        and (relevance_threshold is None or 'relevance="high"' in c.outcome.text)
+    ]
+
+
 def rejection_note(rows: list[dict]) -> str:
     """`Rejected by the user for this version: REL01-BP01 (<reason>). …`, or "" (spec §6.1).
 
@@ -110,6 +126,8 @@ class AgentSession:
         propose: Callable[[Proposal], ToolOutcome] | None = None,
         # HW 4: the service's check of retrieved text (spec §10); off in the CLI and the evals
         chunk_guard: Callable[[str], str | None] | None = None,
+        # HW 4: the search reports the time of its parts (spec §11); off in the CLI and the evals
+        search_timings: bool = False,
     ):
         self.cfg = cfg
         self.llm = llm
@@ -141,6 +159,7 @@ class AgentSession:
         self.today_fn = today_fn
         self.propose = propose
         self.chunk_guard = chunk_guard
+        self.search_timings = search_timings
         self.blocked_docs: set[str] = set(self.supersedes) | {OVERLAY_DOC}
         # ids of current documents only: not of the planted chunk or a superseded edition (review M9)
         self.known_bp = best_practice_ids(
@@ -183,6 +202,7 @@ class AgentSession:
             relevance_threshold=self.cfg.relevance_threshold,
             supersedes=self.supersedes,
             chunk_guard=self.chunk_guard,
+            timings=self.search_timings,
         )
         self.findings_ctx = FindingContext(
             store=self.store,
@@ -416,17 +436,7 @@ class AgentSession:
         def check(answer: str, state: Any) -> list[str]:
             # a search counts only if it found something relevant: an honest "not found"
             # after an empty or all-low search needs no citation (review I5)
-            ok_searches = [
-                c
-                for c in state.calls
-                if c.name == "search_corpus"
-                and not c.outcome.is_error
-                and (c.outcome.data or {}).get("labels")
-                and (
-                    self.cfg.relevance_threshold is None
-                    or 'relevance="high"' in c.outcome.text
-                )
-            ]
+            ok_searches = relevant_searches(state.calls, self.cfg.relevance_threshold)
             return critic(
                 answer,
                 label_map=self.store.label_map(self.session_id),

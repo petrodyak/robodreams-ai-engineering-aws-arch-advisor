@@ -57,15 +57,18 @@ async def review(
             on_end=lambda error: abandon(adm, res, error),
         )
     except BaseException as error:
-        await abandon(adm, res, error)
-        if isinstance(error, RedisError):
-            raise ApiError(
-                503,
-                "not_ready",
-                "the job could not be recorded; try again shortly",
-                retry_after=NOT_READY_RETRY_S,
-            ) from None
-        raise
+        if not isinstance(error, RedisError):
+            await abandon(adm, res, error)
+            raise
+        # the refusal the client gets, so the trace, the log and the metrics say 503, not a bug
+        refused = ApiError(
+            503,
+            "not_ready",
+            "the job could not be recorded; try again shortly",
+            retry_after=NOT_READY_RETRY_S,
+        )
+        await abandon(adm, res, refused)
+        raise refused from None
     return JSONResponse({"job_id": job.id, "status": job.status}, status_code=202)
 
 

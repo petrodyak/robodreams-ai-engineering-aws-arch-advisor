@@ -609,7 +609,9 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
     see the masks; the client gets its own values back, also in the stream. **Not masked:**
     twelve-digit AWS account ids (the corpus and the architectures are full of them; one between
     the colons of an ARN is not taken for a phone either), names and
-    street addresses; a card in the 4-6-5 grouping; the text of a traceback in the log. A pending
+    street addresses; a card in the 4-6-5 grouping; a card, phone or taxpayer number glued to a
+    Latin letter (`card4111…`: it reads as part of a token such as a hex trace id, which the log
+    must keep whole); the text of a traceback in the log. A pending
     approval keeps the masked summary: `GET /v1/approvals` shows `<EMAIL_1>`, not the address.
   - *Prompt injection.* A question that reads as an instruction to the model (overriding earlier
     instructions, claiming a system role, asking for the system prompt, asking to send or record
@@ -639,6 +641,34 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   finding) needs a person. The summary of a pending approval is shown as the model wrote it, links
   included: a person reads it before anything is written. What the input check misses is limited in code all the same: retrieved
   text is data (ADR-0011), and the critic checks the answer's citations and numbers.
+- **Observability** (spec §11).
+  - *Trace.* Every request writes one line to `var/traces/api.jsonl` (mirrored to Langfuse when its
+    keys are set) under the id of its `X-Trace-Id` header, refusals included. Its `stages` list
+    says where the time went, each with its start and duration in milliseconds and its decision:
+    `rate_limit`, `guard_input` (masks made, blocked), `cache` (hit), one `model` per call (tokens,
+    cost, time to first token, attempts, backoff), one `tool` per call (a search split into
+    `embed_ms`, `retrieve_ms`, `rerank_ms`), `critic`, `guard_output` (links removed), `total`.
+    Lines written before step 35 have no `stages`; the readers do not need it.
+  - *Log.* One JSON line per request on standard output (logger `api.request`): trace id, key
+    name, endpoint, status, duration, cost, stop reason. No question and no answer.
+  - *Metrics.* `GET /metrics` (no key) in the Prometheus text format, by the four signals:
+    latency (`aaa_request_seconds`, `aaa_ttft_seconds`, `aaa_stage_seconds`), traffic
+    (`aaa_requests_total`, `aaa_tokens_total`, `aaa_cost_usd_total`), errors
+    (`aaa_provider_errors_total` by 429 / 5xx / timeout, `aaa_guardrail_blocks_total` by rule
+    family, `aaa_answers_total` by stop reason, `aaa_not_found_answers_total`,
+    `aaa_internal_errors_total`), saturation (`aaa_rejections_total`, `aaa_budget_used_share` per
+    key name, `aaa_runs`, `aaa_jobs`, `aaa_circuit_open`). The counters live in the process and
+    start from zero at a restart. A "not found" answer is one after searches that found nothing in
+    the high relevance band, the critic's own rule. A refusal before the key is known (401, 422)
+    is not counted: it has no trace; uvicorn's access log has it.
+  - *The alert* — model calls failing:
+
+    | | |
+    |---|---|
+    | Condition | more than 20 % of the model calls of the last five minutes failed, with at least five calls in them (`config/api.yaml`); evaluated every 30 s; it fires once when this becomes true and writes one `resolved` line when it clears |
+    | What counts | each model call once, after its retries; a failure is the provider's (429, 5xx, a timeout, a broken connection, or its timeouts using up the request's time); a refused model key or a bug is not |
+    | Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set |
+    | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker of step 36); if it lasts, raise `cache_ttl_s` and tell the clients; the `resolved` line says when it is over |
 - **Why the index is built into the image.** The embedding cache is not in Git, and embedding the
   2,869 chunks on a CPU takes minutes; `RUN python -m src.api.warm` pays that once per build, so a
   container starts with a warm index. The build time is measured on the first build (not yet done).

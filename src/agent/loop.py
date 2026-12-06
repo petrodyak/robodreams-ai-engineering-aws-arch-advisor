@@ -333,8 +333,11 @@ async def run_turn(
             if (
                 critic is not None
             ):  # code checks of the final answer (spec §10, Task 24.1)
+                started = time.perf_counter()
                 problems = critic(t.text, state)
-                on_event("critic", {"problems": problems})
+                # HW 4: its time is a stage of the service's trace (spec §11)
+                ms = round((time.perf_counter() - started) * 1000)
+                on_event("critic", {"problems": problems, "ms": ms})
                 # no retry when the next call would be the wrap-up or over a limit: the full
                 # answer is kept and the problems stay in the trace (review I4)
                 next_ok = (

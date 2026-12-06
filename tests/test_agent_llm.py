@@ -320,6 +320,52 @@ async def test_backoff_is_cut_to_the_time_left():
     assert clock.now - 500.0 <= 30
 
 
+async def test_a_deadline_after_a_provider_error_keeps_that_error_as_its_cause():
+    # HW 4 (step 35 review, finding 1): the provider was overloaded, its backoff used up the
+    # time, and the next attempt had none left. The deadline names the provider's error, so the
+    # service counts the request as a failure of the provider (src/api/alerts.py).
+    from src.agent.llm import DeadlineExceeded
+
+    clock = FakeClock()
+
+    class Busy(TimingOut):
+        def stream(self, **kwargs):
+            clock.now += 5
+            raise anthropic.APIStatusError(
+                "overloaded",
+                response=httpx.Response(
+                    529,
+                    headers={"retry-after": "60"},
+                    request=httpx.Request("POST", "https://api.anthropic.com"),
+                ),
+                body=None,
+            )
+
+    model = ToolUseLLM(
+        "claude-haiku-5-5",
+        "medium",
+        4000,
+        client=Busy(clock),
+        sleep=clock.sleep,
+        clock=clock,
+    )
+    with pytest.raises(DeadlineExceeded) as raised:
+        await model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=30, deadline_s=30)
+    cause = raised.value.__cause__
+    assert isinstance(cause, anthropic.APIStatusError) and cause.status_code == 529
+
+
+async def test_a_deadline_before_any_attempt_failed_has_no_cause():
+    from src.agent.llm import DeadlineExceeded
+
+    model = ToolUseLLM(
+        "claude-haiku-5-5", "medium", 4000, client=TimingOut(FakeClock())
+    )
+    with pytest.raises(DeadlineExceeded) as raised:
+        await model.call(SYSTEM, TOOLS, MESSAGES, timeout_s=30, deadline_s=0)
+    assert raised.value.__cause__ is None
+
+
 async def test_without_a_deadline_the_retries_are_as_before():
     clock = FakeClock()
     client = TimingOut(clock)
