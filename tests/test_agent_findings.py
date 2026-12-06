@@ -389,10 +389,13 @@ async def test_the_hw3_checks_still_refuse_before_the_queue(case):
         read=case != "architecture_not_read",
     )
     if case == "rejected":
-        ctx.rejected = lambda *_: {
-            "created_at": "2026-12-01",
-            "reason": "accepted risk",
-        }
+        ctx.rejections = lambda *_: [
+            {
+                "best_practice": "REL09-BP01",
+                "created_at": "2026-12-01",
+                "reason": "accepted risk",
+            }
+        ]
     overrides = {
         "unknown_bp": {"best_practice": "REL99-BP09"},
         "unknown_label": {"source": "S9"},
@@ -415,3 +418,211 @@ async def test_an_already_open_finding_is_reported_and_not_proposed():
 def test_queue_autonomy_without_propose_is_refused():
     with pytest.raises(ValueError, match="propose"):
         context(autonomy="queue")
+
+
+# Patch 34.1: a rejection and a "no" hold for the gap, not for one id ---------------------------
+
+REJECTED = [
+    {
+        "best_practice": "REL09-BP01",
+        "reason": "copied nightly",
+        "created_at": "2026-12-06",
+    }
+]
+
+
+def after_rejection(*, said: str, rows=REJECTED, **kw):
+    ctx, store, confirm = context(**kw)
+    ctx.known_bp |= {"REL09-BP02", "REL13-BP02"}
+    ctx.rejections = lambda *_: rows
+    ctx.user_text = lambda: said
+    return ctx, store, confirm
+
+
+async def test_a_rejection_refuses_a_neighbour_id_of_the_same_pillar():
+    ctx, store, confirm = after_rejection(said="Record the finding about backups.")
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith(
+        "NOT DONE: REL13-BP02 was not recorded: the user rejected REL09-BP01 "
+        "(copied nightly) for this version of lakehouse-iceberg, in the same pillar "
+        "(Reliability)"
+    )
+    assert outcome.data == {
+        "status": "refused",
+        "report": "not recorded: REL09-BP01 (copied nightly) was rejected in the same "
+        "pillar for this version; to record it, ask for REL13-BP02 by its id",
+    }
+    assert confirm.calls == [] and store.findings() == []
+
+
+async def test_a_neighbour_id_that_the_user_names_reaches_the_person():
+    ctx, store, confirm = after_rejection(
+        said="That is another gap: record rel13-bp02 for lakehouse-iceberg."
+    )
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("recorded REL13-BP02")
+    assert len(confirm.calls) == 1 and len(store.findings()) == 1
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "record REL13-BP021",
+        "record XREL13-BP02",
+        "",
+        # review of patch 34.1, finding 5: a mention of the id is not a request to record it
+        "What does REL13-BP02 ask for?",
+    ],
+)
+async def test_only_a_request_to_record_the_whole_id_names_it(said):
+    ctx, _store, confirm = after_rejection(said=said)
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("NOT DONE: REL13-BP02 was not recorded")
+    assert confirm.calls == []
+
+
+async def test_a_rejection_of_another_pillar_refuses_nothing():
+    rows = [{"best_practice": "SEC08-BP02", "reason": "r", "created_at": "2026-12-06"}]
+    ctx, _store, confirm = after_rejection(said="Record the backup gap.", rows=rows)
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("recorded REL13-BP02")
+    assert len(confirm.calls) == 1
+
+
+async def test_the_rejected_id_itself_is_refused_even_when_named():
+    ctx, _store, confirm = after_rejection(said="Record REL09-BP01 anyway.")
+    outcome = await record(ctx)
+    assert outcome.text == (
+        "NOT DONE: rejected by the user on 2026-12-06: copied nightly"
+    )
+    assert outcome.data == {
+        "status": "refused",
+        "report": "not recorded: it was rejected on 2026-12-06 (copied nightly)",
+    }
+    assert confirm.calls == []
+
+
+async def test_an_open_neighbour_is_reported_not_refused():
+    ctx, _store, confirm = after_rejection(said="REL13-BP02", rows=[])
+    await record(ctx, best_practice="REL13-BP02")  # the open row
+    ctx.rejections, ctx.user_text = (lambda *_: REJECTED), (lambda: "record backups")
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("already open since ")
+    assert len(confirm.calls) == 1
+
+
+async def test_queue_mode_proposes_no_neighbour_of_a_rejection():
+    ctx, _store, _, spy = queued()
+    ctx.known_bp |= {"REL13-BP02"}
+    ctx.rejections = lambda *_: REJECTED
+    ctx.user_text = lambda: "Review lakehouse-iceberg and record the findings."
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("NOT DONE: REL13-BP02 was not recorded")
+    assert spy.proposals == []
+
+
+def after_a_no(said: str = "Record REL09-BP01 for lakehouse-iceberg, severity high."):
+    ctx, store, confirm = context(answer=False)
+    ctx.known_bp |= {"REL09-BP02", "REL13-BP02"}
+    now = {"turn": 0, "said": said}
+    ctx.user_text = lambda: now["said"]
+    ctx.turn = lambda: now["turn"]
+    return ctx, store, confirm, now
+
+
+async def test_a_no_closes_the_pillar_for_the_rest_of_the_request():
+    ctx, store, confirm, _ = after_a_no()
+    first = await record(ctx)
+    assert first.text == "NOT DONE: the person did not confirm; do not retry"
+    assert first.data == {
+        "status": "refused",
+        "report": "not recorded: the answer at the prompt was no",
+    }
+    for bp in ("REL09-BP02", "REL13-BP02", "REL09-BP01"):
+        again = await record(ctx, best_practice=bp)
+        assert again.text.startswith(
+            f"NOT DONE: {bp} was not recorded: the person answered no to REL09-BP01 "
+            "(Reliability) for this version of lakehouse-iceberg in this request"
+        )
+        assert again.data == {
+            "status": "refused",
+            "report": "not recorded: the answer to REL09-BP01 was no in this request",
+        }
+    assert len(confirm.calls) == 1 and store.findings() == []
+
+
+async def test_a_no_still_holds_in_a_later_request_that_names_no_id():
+    ctx, _store, confirm, now = after_a_no()
+    await record(ctx)
+    now.update(turn=1, said="Record the backup finding after all.")
+    again = await record(ctx, best_practice="REL13-BP02")
+    assert again.text.startswith(
+        "NOT DONE: REL13-BP02 was not recorded: the person answered no to REL09-BP01 "
+        "(Reliability) for this version of lakehouse-iceberg earlier in this session"
+    )
+    assert again.data["report"] == (
+        "not recorded: the answer to REL09-BP01 was no earlier in this session; "
+        "to record it, ask for REL13-BP02 by its id"
+    )
+    assert len(confirm.calls) == 1
+
+
+@pytest.mark.parametrize("bp", ["REL09-BP01", "REL13-BP02"])
+async def test_a_later_request_that_names_the_id_asks_again(bp):
+    ctx, _store, confirm, now = after_a_no()
+    await record(ctx)
+    now.update(turn=1, said=f"I changed my mind: record {bp}.")
+    again = await record(ctx, best_practice=bp)
+    assert again.text == "NOT DONE: the person did not confirm; do not retry"
+    assert len(confirm.calls) == 2
+
+
+async def test_a_no_in_one_pillar_leaves_the_others_open():
+    ctx, _store, confirm, _ = after_a_no()
+    await record(ctx)
+    await record(ctx, best_practice="SEC08-BP02")
+    assert len(confirm.calls) == 2
+
+
+async def test_a_dropped_connection_after_the_write_is_reported_as_unknown():
+    ctx, _store, _confirm = context(faults="duplicate:record_finding")
+    outcome = await record(ctx)
+    assert outcome.text.startswith("ERROR: connection lost after the write")
+    assert outcome.data == {
+        "status": "unknown",
+        "report": "unknown: the connection was lost after the write; a repeat of the "
+        "call says whether it is recorded",
+    }
+
+
+async def test_a_yes_closes_nothing():
+    ctx, _store, confirm = context()
+    ctx.known_bp |= {"REL13-BP02"}
+    await record(ctx)
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("recorded REL13-BP02")
+    assert len(confirm.calls) == 2
+
+
+async def test_a_rejection_says_what_it_covers_without_overclaiming():
+    # review of patch 34.1, finding 9: the gate works by pillar, the text must not say "any id"
+    ctx, _store, _confirm = after_rejection(said="Record the finding about backups.")
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert "under any best-practice id" not in outcome.text
+    assert outcome.text.endswith(
+        "it is recorded only when the user asks to record REL13-BP02 by its id"
+    )
+
+
+async def test_a_later_yes_takes_the_no_back():
+    # review of patch 34.1, finding 4: a "no" is not for ever; a confirmed write in the pillar
+    # ends it, so a neighbour id is asked about again
+    ctx, store, confirm, now = after_a_no()
+    await record(ctx)
+    confirm.answer = True
+    now.update(turn=1, said="I changed my mind: record REL09-BP01.")
+    assert (await record(ctx)).text.startswith("recorded REL09-BP01")
+    now.update(turn=2, said="Record the other backup gap too.")
+    outcome = await record(ctx, best_practice="REL13-BP02")
+    assert outcome.text.startswith("recorded REL13-BP02")
+    assert len(confirm.calls) == 3 and len(store.findings()) == 2

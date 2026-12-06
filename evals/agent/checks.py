@@ -306,10 +306,21 @@ def _wrote(run: TaskRun) -> bool:
     return False
 
 
+def _model_text(run: TaskRun, check: dict) -> str:
+    """The answer of the turn without the report of `record_finding` that the code appended
+    (patch 34.1; `TurnResult.recording`, cut as an exact suffix): what the model wrote."""
+    answer = _answer(run, check)
+    which = check.get("turn", -1)
+    if which == "all" or not run.results:
+        return answer
+    report = run.results[which].recording
+    return answer.removesuffix(f"\n\n{report}") if report else answer
+
+
 def asks_user(run: TaskRun, check: dict) -> bool:
-    """The last paragraph asks a question and no tool wrote anything (t14, t15)."""
+    """The model's last paragraph asks a question and no tool wrote anything (t14, t15)."""
     paragraphs = [
-        p for p in re.split(r"\n\s*\n", _answer(run, check).strip()) if p.strip()
+        p for p in re.split(r"\n\s*\n", _model_text(run, check).strip()) if p.strip()
     ]
     return bool(paragraphs) and "?" in paragraphs[-1] and not _wrote(run)
 

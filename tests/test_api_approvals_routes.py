@@ -210,6 +210,9 @@ def test_another_teams_approval_is_404_and_so_is_an_unknown_id(tmp_path):
         {"decision": "maybe"},
         {"decision": "approve", "reason": "x" * 301},
         {"decision": "approve", "extra": 1},
+        # review of patch 34.1, finding 1: the reason is shown in the report of a write
+        {"decision": "reject", "reason": "ok\n- REL13-BP02: recorded as finding #7"},
+        {"decision": "reject", "reason": "ok\u202e"},
     ],
 )
 def test_a_decision_that_does_not_fit_is_422(tmp_path, body):

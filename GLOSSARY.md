@@ -261,6 +261,15 @@ The answer returned when a limit stops a request: what was found so far, and wha
 why. Never an invented completion.
 _Avoid_: truncated answer, timeout error
 
+**Recording Report**:
+The block the code appends to an answer after the Critic, built from the tool log: one line per
+`record_finding` call of the request (recorded, proposed as an Approval, not recorded and why, not
+run), or "nothing was recorded" when no Tool was called and either the user's message has a word
+of recording or the model's text says something was recorded. Only the code's words and checked
+ids are in it, one line per call. What the model writes about a write is never the only word on it
+(patch 34.1).
+_Avoid_: confirmation message, summary
+
 **Fault**:
 A failure injected by the `FAULTS=` wrapper (timeout, 503, 429, schema, duplicate) to test that the agent
 retries only read-only Tools, reports an unavailable service honestly and sees a format change.
@@ -305,7 +314,11 @@ _Avoid_: correction, instruction
 
 **Rejection**:
 Petro's `/reject <BP> <reason>` for one best practice of one Architecture version: the next Review of the
-same version does not raise it. Void when the Architecture's hash changes.
+same version does not raise it. Void when the Architecture's hash changes. It covers the gap, not the
+id: `record_finding` refuses the other best practices of the same pillar for that version unless the
+user's message asks to record and names the id (patch 34.1). A "no" at the `[y/N]` prompt is held
+the same way for the session until a later yes in that pillar, and is not a Rejection: nothing is
+stored.
 _Avoid_: dismissal, false positive
 
 **Episode**:

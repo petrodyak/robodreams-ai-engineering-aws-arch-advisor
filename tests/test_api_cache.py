@@ -12,6 +12,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src.agent.config import load_agent_config
 from src.agent.faults import parse_faults
+from src.agent.recording import NOTHING
 from src.api.cache import (
     AnswerCache,
     bump_state,
@@ -254,6 +255,7 @@ def _never_cached(tmp_path, case):
     s = settings(tmp_path)
     turns = [search_turn(), turn("Use backups [S1].")]
     fields = {}
+    question = QUESTION
     if case == "partial":  # the step limit stops the run before an answer
         limits = s.agent.limits.model_copy(update={"max_steps": 1})
         fields["settings"] = dataclasses.replace(
@@ -270,13 +272,20 @@ def _never_cached(tmp_path, case):
         ]
     elif case == "fault_set":
         fields["settings"] = dataclasses.replace(s, faults=parse_faults("duplicate"))
+    elif case == "asked_to_record":
+        # patch 34.1: the model answered a request to record without calling the tool. The same
+        # request sent again must reach the model, not replay "nothing was recorded" for the TTL
+        question = {"question": "Record the backup finding for lakehouse-iceberg."}
+        turns = [turn("I can record it if you ask.")]
     cm, c, _model = _client(tmp_path, server, *turns, **fields)
-    r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    r = c.post("/v1/ask", json=question, headers=KEY)
     cm.__exit__(None, None, None)
     return r, server
 
 
-@pytest.mark.parametrize("case", ["partial", "error", "wrote", "fault_set"])
+@pytest.mark.parametrize(
+    "case", ["partial", "error", "wrote", "fault_set", "asked_to_record"]
+)
 def test_what_is_never_cached(tmp_path, case):
     r, server = _never_cached(tmp_path, case)
     assert r.status_code == 200
@@ -496,3 +505,43 @@ def test_the_trace_of_a_hit_names_the_configuration(tmp_path):  # review M7
     assert hit["totals"]["cached"] is True
     for field in ("model", "effort", "prompt_version", "tools_version"):
         assert hit[field] == getattr(AGENT, field)
+
+
+# review of patch 34.1, finding 6 -------------------------------------------------------------------
+
+RECORD_IT = {"question": "Record the backup finding for lakehouse-iceberg."}
+
+
+def test_a_question_that_only_mentions_a_record_is_cached(tmp_path):
+    # "record" the noun: the answer gets the report's true line, and it is still a question
+    server = FakeServer()
+    cm, c, model = _client(
+        tmp_path, server, search_turn(), turn("An alias record points at it [S1].")
+    )
+    question = {"question": "What is a Route 53 alias record?"}
+    first = c.post("/v1/ask", json=question, headers=KEY).json()
+    second = c.post("/v1/ask", json=question, headers=KEY).json()
+    cm.__exit__(None, None, None)
+    assert first["answer"].endswith(NOTHING)
+    assert second["cached"] is True and second["answer"] == first["answer"]
+    assert (
+        len(model.requests) == 2
+    )  # the search and the answer of the first request only
+
+
+def test_a_request_to_record_never_reads_the_cache(tmp_path, monkeypatch):
+    # an entry written before the rule existed (here: with the rule switched off) must not answer
+    # a request to act for the rest of its TTL
+    server = FakeServer()
+    cm, c, model = _client(tmp_path, server, turn("I can record it if you ask."))
+    with monkeypatch.context() as before_the_rule:
+        for name in ("asks_to_record", "requests_a_record"):
+            before_the_rule.setattr(
+                f"src.api.runs.{name}", lambda _q: False, raising=False
+            )
+        c.post("/v1/ask", json=RECORD_IT, headers=KEY)
+    assert len(_cache_keys(server)) == 1
+    again = c.post("/v1/ask", json=RECORD_IT, headers=KEY).json()
+    cm.__exit__(None, None, None)
+    assert again["cached"] is False
+    assert len(model.requests) == 2

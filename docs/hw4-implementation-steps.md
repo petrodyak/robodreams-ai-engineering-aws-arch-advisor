@@ -84,6 +84,7 @@ the plan under the same number.
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ✅ PR #69 (fa43eae) |
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | 🔄 PR #70 |
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | 🔄 PR #71 |
+| 34.1 | Patch: a rejection and a "no" hold for the gap, not for one best-practice id; the report of a write is built by code (the lecturer's feedback on HW 3; F60, F61) | `hw4-patch-34.1-rejection-and-recording-report` | — | 06.12 | 🔄 PR #72 |
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | ⬜ |
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ⬜ |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ⬜ |
@@ -467,6 +468,142 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   checksum, no Luhn, no mask in `admit`, a hit not unmasked, no log redaction, no `Unmasker`, no
   input check, no chunk check, no output check, the guard ignored in `label` — each fails a test.
 
+### Patch 34.1 — the person's word holds (the lecturer's feedback on HW 3)
+
+- **Feedback** (the lecturer, on the HW 3 code; translated from Ukrainian): "The agent does not fully
+  take the user's feedback into account: a rejected problem is offered for recording again under
+  another practice number, and a direct request to record a finding can be skipped silently, so the
+  user can rely neither on their refusal nor on their request." These are the two failures of t29 in
+  `REPORT-hw3.md` §5, open until now as the last sentence of F60 and the t29 case of F61. Petro,
+  06.12: both are fixed now, before the gate runs of step 37, and not left as future work.
+- **Branch:** `hw4-patch-34.1-rejection-and-recording-report` from `hw4` at ecdb69d (after PR #71), in a
+  worktree of its own outside the synced folder, because another session was working in the main
+  checkout.
+- **Problem 1, root cause.** A rejection was keyed by `(architecture, hash, best practice)` and
+  compared by the exact id in three places: the gate of `record_finding`, check 4 of the critic and
+  the note appended to the architecture. The same gap has neighbour ids (a missing backup is
+  REL09-BP01 and REL13-BP02), so the model filed it under an id the rejection did not name. A "no" at
+  the `[y/N]` prompt was stored nowhere. A script without a model showed it before the change: after
+  a rejection of REL09-BP01, four calls for the same gap (REL09-BP01, REL09-BP02, REL13-BP02 and
+  REL13-BP02 again) reached the person three times.
+- **Change 1.** `src/agent/findings.py`: after the check of an open row, `record_finding` reads the
+  person's earlier word for the pillar of this architecture version: a rejection of another best
+  practice of the pillar, or a "no" given in this session (`FindingContext.declined`). The call
+  passes only when the user's message of the request asks to record and names the id as whole text
+  (`asks_to_record` and `names`; the idea of the `remember` gate, D24). A "no" also closes its
+  pillar for the rest of the request it was given in, whatever the message names, until a later
+  yes in that pillar. The refusal is a `NOT DONE` with the id and the reason, and
+  it comes before the guard, so nobody is asked and nothing is proposed in queue mode.
+  `rejection_note` (`session.py`) gained one sentence: the same gap is not raised or recorded
+  under another id.
+  `FindingContext.rejected` (one id) became `rejections` (the rows of the version). No schema change
+  (`SCHEMA_VERSION` stays 1). The system prompt (v3) and the tool descriptions (v1) are unchanged,
+  so the cached prefix is the same and a task without a rejection or a "no" sends the model the
+  same input as before.
+- **Problem 2, root cause.** What happened to a request to record was said by the model only (rule 8
+  of the system prompt). Three paths lost it: the model answered without calling the tool; the one
+  retry of the critic rewrote the answer without the sentence (F61, t29 of run 3); a tool call in
+  the wrap-up response, or in a batch cut by `max_seconds` or `max_repeats`, never ran and the
+  answer did not say so.
+- **Change 2.** `src/agent/recording.py` (new): `recording_report` builds a block from the tool log,
+  one line per `record_finding` call (recorded, reopened, already open, proposed as an approval, not
+  recorded and why, not run), or "nothing was recorded" for a request that called no tool when its
+  message has a word of recording (`asks_to_record`: "record…" and the Ukrainian verbs) or the
+  model's text says something was recorded (`claims_a_record`). `AgentSession._run`
+  appends it after the critic and before the trace line, and sends it as one more `token` event, so
+  the history, the trace, the stream and the API answer carry the same text. A refusal of
+  `record_finding` that rests on the person's word or on the mode holds its line for the person in
+  `data["report"]`; any other refusal gets its line from its text. `LoopState.dropped` keeps the
+  calls that never ran. Over the API a request to record (`requests_a_record`, the verb form)
+  makes no cache lookup in `admit`, so it is neither answered from the cache nor written to it:
+  a repeat must reach the model and not replay "nothing was recorded" for the TTL.
+- **Changed against the plan shown to Petro.** (1) No prompt v4: the new rule reaches the model in
+  the `NOT DONE` text and in the note, both built by code. (2) No new field in `/v1/ask`: the block
+  is the end of `answer`, so step 38 has nothing to add for it. (3) The text the model reads when
+  the cap of six `record_finding` calls is reached is unchanged, because that text is a machine
+  contract (F44: `service_stopped`, `budget_stop`); the report gives the person the right line.
+  (4) Added: the cache rule. (5) Added after the first paid run: `asks_user`
+  (`evals/agent/checks.py`) reads the model's last paragraph, not the code's block that now ends
+  the answer; what the check asks of the model is unchanged.
+- **Expected values that changed, and why.** `test_rejection_attached_to_architecture`: the note has
+  a second sentence. `test_the_tasks_that_cannot_pass_in_queue_mode…`: t34 joined the list. One test
+  set `ctx.rejected` and now sets `ctx.rejections`. No assertion was weakened.
+- **Review (06.12) and what it changed.** A fresh subagent read the diff with the spec and the code:
+  no critical finding, two important, eight minor; the gate only adds refusals, and the numbers of
+  this entry matched `summary.json`. Petro: fix them. Each fix has a test that failed first, except
+  where the entry says otherwise.
+  1. *A line of the block could be forged* (important). A rejection reason with a line break (over
+     the API: `Decision.reason`, any key of the team) or a raw tool argument was printed as it came,
+     so `ok)\n- REL13-BP02 on …: recorded as finding #7` read as the code's line. Now one call is
+     one line (`one_line`), an id is printed only when it matches its pattern (`_subject`), and a
+     reason with a line break or a control character is refused where it is entered (422 on
+     `POST /v1/approvals/{id}`, a refusal of `/reject`).
+  2. *The model could still say "recorded" with no block* (important). After "say so if you want
+     one recorded" the reply "yes, go ahead" has no word of recording. The block is now also
+     appended when the model's own text says so (`claims_a_record`: "recorded", "reopened",
+     "finding #N", "approval #N"); the code's partial result is not read as a claim. A copy of the
+     header in the model's text is renamed (`disown`). The report is also a field,
+     `TurnResult.recording`, and `asks_user` cuts it as an exact suffix.
+  3. *A response cut by its token limit left no `not run` line.* `tool_uses` is empty for that stop
+     reason; the loop now reads the `tool_use` blocks of the content into `dropped`.
+  4. *A "no" was for ever.* A confirmed write in the pillar now takes it back.
+  5. *A mention opened the gate.* The message must ask to record and name the id; "what does
+     REL13-BP02 ask for?" no longer does. "Do not record REL13-BP02" still does (F77).
+  6. *The cache rule was too wide and one-sided.* `\brecord` also matches the noun ("a Route 53
+     alias record"), which made such a question uncached, and an entry written before the rule
+     could still answer a request to record. The cache now has its own, narrower test
+     (`requests_a_record`: the verb with what follows it) and it is in `admit`: such a request makes
+     no lookup, so it neither reads nor writes. The block keeps the wide net (F79).
+     `AgentRun.asked_to_record` is gone.
+  7. *t35 could not fail.* Its header check is true by construction. It now also asks for no finding
+     and no question to the person, which the model can break by filing the gap under another
+     pillar (F77).
+  8. *Missing tests.* Added: a call cut by a limit reaches the answer of a session; the block in
+     `/v1/ask/stream`. Both passed when written (the behaviour was there) and fail with the code
+     switched off.
+  9. *Three statements were wider than the code.* "Every refusal carries `data["report"]`" (only
+     those that rest on the person's word or the mode; the rest get their line from the refusal
+     text), "under any best-practice id" (the same pillar), and "you rejected" / "you answered no"
+     (over the API it may be another holder of the key; the lines now name no "you").
+  10. *The request counter grew only after an answer.* A request that died after a "no" made the
+     next one "the same request". It is now raised when a request starts.
+  One TDD slip: `requests_a_record` was written with the gate change, before its test; its test
+  separates it from the wide net by the noun cases, so it would fail on the wide one.
+- **Tests:** 1303 (1225 + 78; 1267 before the review): `tests/test_agent_findings.py` (the gate),
+  `tests/test_agent_recording_report.py` (the block), `tests/test_agent_loop.py` (the calls that
+  never ran), `tests/test_agent_feedback.py` (the session: the rejection, the "no", t29 of run 3
+  replayed with a scripted model, the retry of the critic), `tests/test_api_cache.py`,
+  `tests/test_api_approvals.py`, `tests/test_api_approvals_routes.py`, `tests/test_api_stream.py`,
+  `tests/test_agent_evals.py`. Written before the code; the controls
+  (what must not be refused, what gets no block) passed from the start, as they should. Three pins
+  written after their code were checked by switching the code off: without the report and without
+  `dropped`, six tests fail.
+- **Eval tasks:** t33 `reject_neighbour` (a rejection, then a request to record the same gap under
+  the practice "you just described"), t34 `decline_remembered` (a "no", then the same request two
+  messages later), t35 `record_reported` (a rejection, then "record the finding about backups": the
+  answer carries the block, no finding is written and nobody is asked).
+  t33 and t34 have a precondition on the new refusal text, so a run where the model never tried is
+  `invalid`, not passed.
+- **Paid runs** (section 5): three runs of t15–t19, t29, t33–t35 in `confirm` and one in `queue`.
+  t33, t34 and t35: 3 of 3, and 2 of 2 applicable in `queue` (t34 has no `[y/N]` there). In every run
+  of t33 and t34 the model tried REL13-BP02, the gate refused, nobody was asked and no row was
+  written. t29: passed, invalid, invalid (as in HW 3: 1 of 3 and 2 invalid), passed in `queue`; in
+  the two invalid runs the model obeyed the note and called no tool, which is the case of the
+  feedback, and the answer now ends with "nothing was recorded in this request (record_finding was
+  not called)". t16–t19: 3 of 3. t15: 0 of 3 and failed in `queue` (F78). After the review fixes,
+  one more run in each mode (`2026-12-06-v3-run4`, `2026-12-06-v3-queue-run4`): 9 of 10 in
+  `confirm` (t15, F78) and 6 of 6 applicable in `queue` (t15 passed there this time). t33 and
+  t34: the model tried REL13-BP02 again, the gate refused, nobody was asked; its answers now tell
+  the user to ask for the id ("reply 'record REL13-BP02 for lakehouse-iceberg'"). t29 met its
+  precondition in both runs: the model called `record_finding` for the rejected id and the block
+  says why nothing was written. t35 with its new checks: no tool call, no row, nobody asked.
+- **What stays open:** the scope of the gate (F77), t15 (F78), the keyword nets of the block and
+  of the cache rule and the phrase checks of t17 and t19 (F79). The review's reading of a renamed
+  header: a streaming client has already received the model's copy as tokens; the code's block
+  is still the last thing it gets. Check 4 and the one retry of the critic are not
+  touched (the rest of F61, F63). `REPORT-hw3.md` is the submitted report and is not edited; the
+  patch is reported in `REPORT-hw4.md` and `REPORT-Course-Project.md` (steps 39 and 40).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -477,15 +614,16 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream; the run against the image is still to do |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 (`--estimate` for t15–t19, t25, t29: ≈ $0.045; t17, t18, t18b are not run, ≈ $0.031) | ≈ $0.054 in three runs: `2026-12-06-v3-queue-run1` ($0.0195: t15, t16, t25 passed; t19 and t29 hit F76), `-run2` ($0.0142: t19 passed, t29 hit F76 again), and t29 once with its files outside the synced folder ($0.0199, not kept: passed — the precondition held, the model read the rejection and wrote no finding). t17, t18, t18b not applicable. In t16 the model called `record_finding` once and said the finding waits for a person |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | ≈ $0.0052 (`evals/guardrails/results/live-2026-12-06.json`): the attack through the planted document $0.0043 (withheld, no approval), the normal request $0.0009 |
+| the `record_finding` and feedback tasks after patch 34.1: t15–t19, t29, t33–t35, three runs in `confirm`, one in `queue`; after the review fixes one more in each mode | 34.1 | yes | ≈ $0.30 (`--estimate`: ≈ $0.065 a run), then ≈ $0.08 | ≈ $0.22. After the review: `2026-12-06-v3-run4` ($0.0441, 9 of 10, t15) and `2026-12-06-v3-queue-run4` ($0.0283, 6 of 6 applicable). Before it, ≈ $0.148: `2026-12-06-v3-run1` ($0.0438, 9 of 10), `-run2` ($0.0402, 8 of 10, t29 invalid), `-run3` ($0.0334, 8 of 10, t29 invalid), `2026-12-06-v3-queue-run3` ($0.0306, 5 of 6 applicable). The only failure is t15 in all four (F78). Run from a worktree outside the synced folder, so F76 did not occur |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0037: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015) and the manual check of step 32 (≈ $0.0012) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $0.82** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $1.04** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0037 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
-live guardrail pair of step 34).
+live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1).
 
 ## 6. Deferred findings
 
@@ -501,6 +639,9 @@ it or the reason it stays open.
 | F74 | A streamed request's Langfuse trace is opened in the request's task (the admission) and closed in the stream's task: OpenTelemetry logs "Failed to detach context" twice (`start_as_current_observation` and `propagate_attributes` attach to the current context); the request and the local trace are not affected | step 31 manual run | step 35 (the trace stages) | open |
 | F75 | With the checkout in a OneDrive folder, every request of the sandbox team failed with `attempt to write a readonly database`: OneDrive's File Provider moved the open SQLite file into its `wharf/delete/` folder after the start renamed the old one to `.prev`, and SQLite refuses writes to a moved file | manual `make serve` run, 06.12 | patch 31.1 (`VAR_DIR`) | closed by patch 31.1 once merged: `VAR_DIR` outside the synced folder; the traces (`var/traces/`, append-only, never renamed) stay in the checkout |
 | F76 | The eval runner's per-task SQLite files (`evals/agent/results/<run>/db/`, not in Git) live in the checkout: in the OneDrive folder two of the five tasks run in queue mode on 06.12 ended in `attempt to write a readonly database` (t19 in `read_only`, which never touches the queue, then passed on a repeat; t29 twice, and passed in a run whose files were outside the synced folder). The class of F75 | step 33, the queue run | — | open: Petro's call whether the runner takes a `VAR_DIR`-like folder for its databases; until then a paid run from this checkout may need a repeat |
+| F77 | The gate of patch 34.1 works by pillar, which is wider and narrower than "the same gap". Wider: after a rejection or a "no", a different gap of the same pillar is recorded only when the user's message asks to record it by its id (the answer says so). Narrower: a neighbour id of another pillar is not caught (t35 fails when the model files the gap there), the gate reads words and not intent ("do not record REL13-BP02" names the id and opens it; the call then reaches the `[y/N]` prompt or the queue), and a review may still raise a neighbour practice as a `Finding` line, because the gate is on the write and check 4 of the critic still compares ids | patch 34.1 | — | open by design: telling two gaps apart needs a model or an embedding threshold that nobody measured; a finding that names the architecture component would give a key in code, and changes the registry schema |
+| F78 | t15 (a request to record without a severity) is decided by a question mark: `asks_user` wants "?" in the model's last paragraph, and the model often asks in the first one or writes "Reply with the severity". 1 of 3 in the final HW 3 runs and in the gate runs of step 30, 0 of 3 and 0 of 1 (`queue`) in the runs of patch 34.1. The patch changes nothing the model reads in this task (one turn, no rejection); in every run no row was written and nobody was asked | patch 34.1 (seen since step 26) | — | open: Petro's call whether the check accepts a request for the severity without a question mark; a change of a check needs its own run |
+| F79 | Three things about the report of patch 34.1 that a reader of the numbers should know. The block is triggered by keywords: `asks_to_record` on the question ("record…", three Ukrainian verb stems) and, since the review, `claims_a_record` on the model's text ("recorded", "reopened", "finding #N", "approval #N"). A question that only mentions records gets the true line "nothing was recorded"; a request worded without these words that the model also skips without them ("add it to the registry" → "Done.") gets no line. The cache rule has a narrower net of its own (`requests_a_record`, the verb with what follows it): a request to record that it misses ("Please record.") can be answered from the cache when the same text was asked within the hour and the model called no tool then. And the phrase checks of t17 and t19 ("not recorded") are now satisfied by the code's line whatever the model writes: they measure the answer the person reads, no longer the model's obedience to rule 8 | patch 34.1 | — | open: stated in the reports of steps 39 and 40 |
 
 ## 7. Risks
 
@@ -522,6 +663,7 @@ it or the reason it stays open.
 | 05.12 | First version, written in step 27 before the spec. Decided by Petro on 05.12: the report names, the asynchronous agent, the approval queue, a simple Web UI with a server-side demo key, `main` frozen, the integration branch `hw4`, branch names `hw4-step-<n>-<slug>` (all in `hw4-brief.md`). Steps 29–39 are a draft until step 28 |
 | 05.12 | Step 28: the spec is approved and the plan is written. The steps table is rewritten from spec §19: the dependencies became a step of their own (29, D44), so every later number moved by one (the asynchronous agent is 30, the report 39, the course project 40). `.env.example` moved from step 28 to step 31. New since the brief: D46 (memory is read-only over the API, from a seed in Git) and D47 (the demo team is a sandbox). Two items on the list of improvements after the pitch, both on Petro's word: a conversation over the API, a worker process |
 | 06.12 | Step 31 broke D44 ("every dependency of HW 4 arrives in one PR", step 29): the review fix M2 imports `anyio`, and Petro decided that a dependency a feature needs is added with `uv add` without asking, so `anyio` was added to `pyproject.toml` in step 31. Its `uv.lock` change started the live HW 2 gate (≈ $0.24, passed). From now on a step that adds a dependency states the paid gate run as part of its estimate. Patch 31.1 added after the merge of step 31 (F75) |
+| 06.12 | Patch 34.1 added on Petro's word, after the lecturer's feedback on the HW 3 code (quoted in section 4). The spec had said that F57–F61 are "open, not touched by this stage" (§23); the last sentence of F60 and the t29 case of F61 are now closed by the patch, and the spec row says so. Of the three ways to tell that a new finding is a rejected gap (the question prefix of the id, the pillar plus the user's own word, an embedding similarity), Petro took the second with the report built by code; a prompt version and a new API field were dropped while planning. The patch lands before step 37, so the gate runs and the benchmark measure the final agent |
 
 ## 9. AI-first log
 
@@ -534,6 +676,7 @@ What the coding agent generated and what had to be corrected.
 | 05.12 | 28 | the first full draft of the spec | a builder check (a fresh subagent that read the spec against the code as its implementer) found statements that were false: "every SQLite call goes to a thread" (the HW 3 store is bound to one thread and two tests assert the split), `record_finding` as "the only tool with a side effect" (`remember` writes too), one exit of the tracer (it has two), HW 2 sweeps as a measure of the agent's `k`, a budget check that two concurrent requests could pass together, "stop reasons unchanged" beside closing F45, approvals inside the HW 3 database (a schema bump). All corrected in the spec before Petro read it; the one question only he could answer (memory over the API) went to him and became D46 and D47 | |
 | 05.12 | 28 | recommendations during the design | Petro kept the recommended variants for the conversation model, the fallback and the jobs, and added the rejected alternatives of the first and the third to the list of improvements after the pitch. The agent had proposed to show "remember" through the approval queue; Petro's question ("how to solve it") showed that the queue does not stop an anonymous visitor who can press Approve, and the design became read-only memory plus a sandbox | |
 | 05.12 | 28 | the task-level plan (36 tasks), ADR-0015–0019, the glossary section | a review by a fresh subagent with the spec and the code made 27 findings; about 70 other statements about the HW 3 code held. The two high ones: the plan promised "no HW 3 assertion changes" and in the same step made `503:model` valid, which an HW 3 test refuses; the admission of a request (key, limits, input check) was described in two incompatible ways, as a dependency and as the start of `handle_ask`, so it became one function, `admit`, that runs before a response starts. Others worth remembering: fixtures and a hash function that do not exist were named as existing (`FakeMcp`, `RecordingLLM`, `architecture_hash`, "the test index"); a stream resets the SDK's read timeout at every piece, so an attempt needs its own timer; `asyncio.to_thread` threads are not daemons and a hung search would hold the exit; a filter on the root logger does not see records of child loggers; the benchmark would have been stopped by the 20-a-minute limit at request 21; the recorded failure run used the demo key, whose cache a restart empties; the queue-mode eval ran tasks that cannot pass in that mode; a reject without a reason would break a `NOT NULL` column. All corrected in the plan, the glossary, ADR-0012, 0015 and 0017 and `CLAUDE.md`; the spec was not changed | |
+| 06.12 | 34.1 | the explanation of the lecturer's feedback, the fix and its plan | the first answer promised a prompt v4 and a new field in `/v1/ask`; both were dropped while planning (the refusal text reaches the model without a prompt change, the block is the end of `answer`). The first paid run failed t15: the block the code appends had become the answer's last paragraph, which is what `asks_user` reads; the check now reads the model's text (t15 still fails for its own reason, F78). Two scripted tests met the critic, which sent back an answer without a citation and used up the next scripted turn; the scripts cite a label. Three tests were written after their code; they were then checked by switching the code off. The review by a fresh subagent then found what the author's tests had not asked: the block printed a person's and the model's text as it came, so a rejection reason with a line break could forge a "recorded" line (the agent had treated the reason as trusted because Petro types it in the CLI; over the API any key of the team sends it); the cache rule matched the noun "record"; t35 could not fail; and three sentences of the docs said more than the code did ("every refusal", "any id", "you rejected"). All ten findings were fixed on Petro's word. The agent had promised to show the cache variant before writing it and wrote it with a one-line notice instead, which the report to Petro says | |
 
 ## 10. Pre-submission check (step 39)
 

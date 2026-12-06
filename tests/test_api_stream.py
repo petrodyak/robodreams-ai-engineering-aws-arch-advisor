@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from src.agent.recording import NOTHING
 from src.api.deps import get_llm
 from src.api.main import create_app
 from src.api.runs import RunSlots
@@ -260,3 +261,13 @@ async def test_the_stream_waits_for_the_run_to_stop_when_the_client_leaves(tmp_p
     await asyncio.wait_for(app(SCOPE, receive, send), 5)
     assert model.stopped  # the run had stopped when the request ended
     await res.teams.close()
+
+
+def test_the_stream_ends_with_the_report_of_a_request_to_record(make_client):
+    # review of patch 34.1, finding 8: the code's report is a token of its own and is in `done`
+    client = make_client(turn("I can record it if you ask."))
+    question = {"question": "Record the backup finding for lakehouse-iceberg."}
+    _r, events = sse(client, question)
+    assert [e.event for e in events] == ["token", "token", "done"]
+    assert events[1].data == {"text": f"\n\n{NOTHING}"}
+    assert events[-1].data["answer"] == f"I can record it if you ask.\n\n{NOTHING}"

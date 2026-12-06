@@ -32,7 +32,7 @@ import anyio
 from redis.exceptions import RedisError
 
 from src.agent.critic import CITE
-from src.agent.findings import PENDING, Proposal
+from src.agent.findings import PENDING, Proposal, requests_a_record
 from src.agent.loop import TurnResult
 from src.agent.mcp_client import McpTools
 from src.agent.session import AgentSession
@@ -428,8 +428,11 @@ async def admit(
                 "ask it as a question about your architecture or AWS",
             )
         # a hit is free (spec §8): looked up before the reservation, it is served also to a key
-        # whose budget is spent. Questions only: a review job is never cached.
-        if use_cache and res.settings.cache_enabled:
+        # whose budget is spent. Questions only: a review job is never cached, and neither is
+        # a request to record a finding (patch 34.1): it is a request to act, so it always
+        # reaches the agent, also when the model then calls no tool. Without a lookup there is
+        # no cache on the admission, so nothing is read and nothing is written.
+        if use_cache and res.settings.cache_enabled and not requests_a_record(question):
             await _lookup(adm, res)
             if adm.cached is not None:
                 return adm

@@ -1,5 +1,8 @@
 """The agent loop: tool calls, limits, wrap-up and the partial result (spec §6; src/agent/loop.py)."""
 
+from types import SimpleNamespace
+
+import pytest
 from pydantic import BaseModel, ConfigDict
 
 from src.agent.config import Limits
@@ -737,3 +740,89 @@ def test_the_partial_result_names_a_proposal_and_is_unchanged_without_one():
     assert lines.index("- proposed for approval: REL09-BP01 on lakehouse-iceberg") == (
         lines.index("- recorded in the findings registry: nothing") + 1
     )
+
+
+# --- patch 34.1: a tool call that was asked for and never ran is kept ---------------------------
+
+
+async def test_the_wrap_up_response_keeps_the_calls_it_did_not_run():
+    script = [
+        turn(tool_uses=[("search_corpus", {"query": f"q{i}"})]) for i in range(11)
+    ]
+    llm = FakeLLM(
+        *script,
+        turn(
+            "I am recording the finding now.",
+            [("record_finding", {"query": "x"})],
+            stop="tool_use",
+        ),
+    )
+    result, _ = await go(llm)
+    assert result.stop == "max_steps"
+    assert result.state.dropped == [("record_finding", {"query": "x"})]
+    assert result.state.per_tool["record_finding"] == 0
+
+
+async def test_a_batch_cut_by_the_deadline_keeps_the_calls_it_did_not_run():
+    clock = Clock()
+
+    def slow_search(args: Query) -> ToolOutcome:
+        clock.now += 250
+        return ToolOutcome(text="<document>a</document>", is_error=False)
+
+    reg = {
+        "search_corpus": ToolEntry(fn=slow_search, args_model=Query, read_only=True),
+        "record_finding": ToolEntry(
+            fn=lambda _a: "recorded", args_model=Query, read_only=False
+        ),
+    }
+    llm = FakeLLM(
+        turn(
+            tool_uses=[
+                ("search_corpus", {"query": "a"}),
+                ("record_finding", {"query": "x"}),
+                ("record_finding", {"query": "y"}),
+            ]
+        )
+    )
+    result, _ = await go(llm, reg=reg, clock=clock)
+    assert result.stop == "max_seconds"
+    assert result.state.dropped == [
+        ("record_finding", {"query": "x"}),
+        ("record_finding", {"query": "y"}),
+    ]
+
+
+async def test_a_batch_cut_by_a_repeat_keeps_the_calls_it_did_not_run():
+    same = ("search_corpus", {"query": "a"})
+    llm = FakeLLM(
+        turn(tool_uses=[same]),
+        turn(tool_uses=[same]),
+        turn(tool_uses=[same, ("record_finding", {"query": "x"})]),
+    )
+    result, _ = await go(llm)
+    assert result.stop == "max_repeats"
+    assert result.state.dropped == [same, ("record_finding", {"query": "x"})]
+
+
+async def test_an_answer_drops_nothing():
+    llm = FakeLLM(turn(tool_uses=[("search_corpus", {"query": "a"})]), turn("done"))
+    result, _ = await go(llm)
+    assert result.state.dropped == []
+
+
+@pytest.mark.parametrize("as_object", [False, True])
+async def test_a_response_cut_by_max_tokens_keeps_the_calls_it_did_not_run(as_object):
+    # review of patch 34.1, finding 3: `tool_uses` is empty for this stop reason, the blocks are
+    # in `content` (dicts in the tests, SDK objects from the API)
+    cut = turn(
+        "I am recording the finding now.",
+        [("record_finding", {"query": "x"})],
+        stop="max_tokens",
+    )
+    if as_object:
+        cut.content = [SimpleNamespace(**b) for b in cut.content]
+    result, _ = await go(FakeLLM(cut))
+    assert result.stop == "truncated"
+    assert result.state.dropped == [("record_finding", {"query": "x"})]
+    assert result.state.per_tool["record_finding"] == 0

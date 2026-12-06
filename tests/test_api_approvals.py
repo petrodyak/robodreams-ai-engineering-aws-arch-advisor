@@ -199,6 +199,21 @@ async def test_the_response_lists_the_pending_approvals_and_bumps_the_state(tmp_
     await res.teams.close()
 
 
+async def test_the_answer_ends_with_the_report_of_the_proposal(tmp_path):
+    # patch 34.1: what happened to the request to record is the code's line, not the model's
+    res = resources(tmp_path)
+    question = "Review lakehouse-iceberg and record the backup finding."
+    adm = await admit(question, DEMO, res=res, endpoint="/v1/ask")
+    response = await handle_ask(adm, res=res, llm=review_llm())
+    assert response.answer == (
+        "Proposed.\n\n"
+        "Recording, from the tool log (nothing else was recorded in this request):\n"
+        "- REL09-BP01 on lakehouse-iceberg: proposed as approval #1; it is recorded when a "
+        "person approves it"
+    )
+    await res.teams.close()
+
+
 async def test_a_request_that_proposes_nothing_leaves_the_state_alone(tmp_path):
     res = resources(tmp_path)
     adm = await admit("How do I back up?", DEMO, res=res, endpoint="/v1/ask")
