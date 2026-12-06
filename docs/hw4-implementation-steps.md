@@ -80,8 +80,8 @@ the plan under the same number.
 | 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ✅ PR #65 (bb4cd4a) |
 | 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ✅ PR #66 (f095425) |
 | 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ✅ PR #67 (07b8a3c) |
-| 31.1 | Patch: `VAR_DIR` keeps the team databases out of a synced folder (F75) | `hw4-patch-31.1-var-dir` | — | 06.12 | 🔄 PR #68 |
-| 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ⬜ |
+| 31.1 | Patch: `VAR_DIR` keeps the team databases out of a synced folder (F75) | `hw4-patch-31.1-var-dir` | — | 06.12 | ✅ PR #68 (a444b81) |
+| 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | 🔄 PR #69 |
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ⬜ |
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | ⬜ |
@@ -324,6 +324,49 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 - **Also here:** row 31 is ✅; the live HW 2 gate that PR #67 started (its `uv.lock` changed) is in
   section 5 and in the plan change log.
 
+### Step 32 — Redis: rate limit, daily budget, answer cache
+
+- **Branch:** `hw4-step-32-redis-cache-limits` from `hw4` at a444b81 (after patch 31.1).
+- **Task 32.1, rate limit.** `src/api/limits.py`: a fixed one-minute window per key name,
+  `INCR` and `EXPIRE` in one `MULTI`/`EXEC`; above the limit 429 `rate_limited` with the seconds
+  left in the minute. Redis down, or no client, is 503 `not_ready` (fail closed). The client has
+  2 s connect and socket timeouts; `/healthz` shows `"redis": "ok" | "down"` and stays 200.
+- **Task 32.2, daily budget.** Integer micro-dollars per key and UTC day; `reserve` adds the
+  agent's `max_usd` with `INCRBY` before the run (two requests at the edge cannot both pass) and
+  gives it back on 429 `budget_exhausted`; `release` replaces it by what the trace's model calls
+  cost. `release` is idempotent, shielded from cancellation and bounded to 5 s, and runs in
+  `handle_ask` and in the `get_admission` backstop, so a client that leaves mid-stream and a job
+  cancelled by its scope (step 33) both settle to what they spent.
+- **Task 32.3, answer cache.** `src/api/cache.py`: the key is a sha256 of the team, the
+  normalised question, model, effort, prompt and tool versions, `k`, the corpus hash (now over the
+  indexed chunk ids and texts), the team's architecture files, its seed and its state version
+  (`aaa:state:<team>`, bumped for the sandbox at every start). The lookup runs after the admission
+  and before the run slot; a hit is `cached: true`, zero usage and cost, this request's trace id,
+  `cached_age_s`, and its trace line has `"cached": true` in its totals. Only a complete answer of a
+  run with no side-effect tool and no faults is stored, for `cache_ttl_s + cache_stale_s`. The
+  cache fails open: a Redis error in it is logged and the request goes on. The "blocked" case of
+  the plan waits for the output check of step 34.
+- **Tests before the review:** 1041 (986 + 55): `tests/test_api_limits.py` (21), `tests/test_api_cache.py` (32 with
+  the parametrized cases), 2 start-up tests in `tests/test_api_app.py`, whose `build_resources`
+  tests now connect to a fake Redis (autouse), never to one of the machine. Mutations checked: no
+  `release` in `handle_ask`, no shield, each `cacheable` condition, no start-up bump.
+- **Manual check** against a real Redis 8 (brew) through `uvicorn`, demo key: the start bumped
+  `aaa:state:data-platform` to 1; one question answered with 2 sources for $0.001195, and the
+  day's budget key held exactly 1195 micro-dollars after it; the same question again, and once more
+  on the stream with other case and spaces, was a hit (`cached: true`, $0, one `done` event, trace
+  totals `cached: true`); the cache entry's TTL was 90000 s (`cache_ttl_s + cache_stale_s`); one
+  rate counter per minute, each with its 60 s expiry.
+- **Review** (a fresh reviewer, whole step): nothing critical; fixed here — a corrupt or
+  old-format cache entry was a 500 (now a miss; the entry format is in the key); a hit was refused
+  when the budget was spent (the lookup now runs at the admission, before the reservation; a hit
+  reserves nothing, a review job never reads the cache); the architecture files were read on the
+  event loop and an unreadable one was a 500; the seed was hashed per request instead of once with
+  the seed applied; `settle` could leave a budget key without an expiry; a hit's trace lacked the
+  prompt and tool versions. The cache is still read under `FAULTS` (spec §8 forbids only the
+  write; decided in step 36). Step 34 unmasks a hit too (marker in `_from_cache`); step 33 must
+  raise the team's state version on every write of findings, rejections and approvals (spec §8).
+  Tests: 1053 (1041 + 12).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -337,11 +380,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
-| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0025: the manual questions of 06.12 that met F75 (≈ $0.001) and the live check of patch 31.1 (≈ $0.0015) |
+| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0037: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015) and the manual check of step 32 (≈ $0.0012) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
 **≈ $0.76** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
-≈ $0.0025 of the manual checks of 06.12).
+≈ $0.0037 of the manual checks of 06.12).
 
 ## 6. Deferred findings
 

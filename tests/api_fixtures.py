@@ -9,6 +9,7 @@ import dataclasses
 from contextlib import contextmanager
 from pathlib import Path
 
+from fakeredis import FakeAsyncRedis, FakeServer
 from fastapi.testclient import TestClient
 
 from src.agent.mcp_client import McpTools
@@ -65,6 +66,9 @@ def resources(tmp_path: Path, s: Settings | None = None, **fields) -> Resources:
         teams=Teams(s, mcp_factory=fake_mcp),
         slots=RunSlots(s.api.max_concurrent_runs, s.api.run_wait_s),
         index=test_index(),
+        redis=FakeAsyncRedis(
+            server=FakeServer()
+        ),  # each call its own server: no shared state
     )
     return dataclasses.replace(res, **fields)
 

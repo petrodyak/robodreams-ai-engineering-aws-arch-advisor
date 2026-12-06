@@ -16,22 +16,24 @@
 """
 
 import asyncio
-import hashlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
+import redis.asyncio as aioredis
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
 from starlette.datastructures import MutableHeaders
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.agent.llm import ToolUseLLM
-from src.agent.search_tool import CHUNKS_PATH, OVERLAY_PATH, build_agent_index
+from src.agent.search_tool import build_agent_index
 from src.agent.tracing import Tracer, make_langfuse
+from src.api.cache import bump_state, corpus_hash
 from src.api.deps import require_ready, trace_id_of
 from src.api.errors import ApiError
 from src.api.routes import ask, ops
@@ -102,21 +104,13 @@ async def api_error_handler(request: Request, error: ApiError) -> JSONResponse:
     )
 
 
-def corpus_hash(overlay: bool) -> str:
-    """The sha256 of the indexed chunks (and of the overlay when it is on): part of the cache key."""
-    digest = hashlib.sha256(CHUNKS_PATH.read_bytes())
-    if overlay:
-        digest.update(OVERLAY_PATH.read_bytes())
-    return digest.hexdigest()
-
-
 async def _load_index(res: Resources) -> None:
     overlay = res.settings.overlay
     try:
         index = await asyncio.to_thread(
             build_agent_index, load_config(), overlay=overlay
         )
-        res.corpus_hash = await asyncio.to_thread(corpus_hash, overlay)
+        res.corpus_hash = await asyncio.to_thread(corpus_hash, index)
         res.index = index
         log.info("the search index is ready: %d chunks", len(index.chunks))
     except Exception as error:
@@ -144,12 +138,23 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
         tracer=Tracer(cfg.traces_dir / "api.jsonl", langfuse=make_langfuse()),
         teams=Teams(settings),
         slots=RunSlots(settings.api.max_concurrent_runs, settings.api.run_wait_s),
+        # no connection is made here: the first command connects (a Redis that is down at the
+        # start only fails the requests, it does not stop the process)
+        redis=aioredis.Redis.from_url(
+            settings.redis_url, socket_connect_timeout=2, socket_timeout=2
+        ),
         llm=(
             ToolUseLLM(cfg.model, cfg.effort, cfg.max_tokens_per_call)
             if settings.model_configured
             else None
         ),
     )
+    if settings.sandbox_team:
+        # the sandbox's rebuilt state: the answers cached over the old one stop matching (spec §8)
+        try:
+            await bump_state(res.redis, settings.sandbox_team)
+        except RedisError as error:
+            log.warning("the sandbox's cache state was not bumped: %s", error)
     if build_index:
         res.index_task = asyncio.create_task(_load_index(res))
     return res
@@ -176,9 +181,13 @@ def create_app(
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
             await res.teams.close()
-            close = getattr(res.llm, "aclose", None)
-            if close is not None:  # the model client's HTTP connections
-                await close()
+            for client in (
+                res.llm,
+                res.redis,
+            ):  # the model's HTTP and Redis connections
+                close = getattr(client, "aclose", None)
+                if close is not None:
+                    await close()
 
     app = FastAPI(
         title="aws-arch-advisor",

@@ -481,7 +481,7 @@ the agent runs on one event loop (ADR-0015). This section grows with each step o
 
 ```bash
 docker compose up --build            # the one command: the API on :8000 and Redis
-make serve                           # the API without Docker, for development (needs Redis from step 32)
+make serve                           # the API without Docker, for development (needs a Redis on :6379)
 ```
 
 ```bash
@@ -493,8 +493,31 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
 ```
 
 - **Docker.** `compose.yaml` needs Docker Compose 2.24 or later (its `env_file` entries say which
-  file is optional). The port is published on `127.0.0.1` only: until the rate limits and budgets
-  of step 32, a caller who reaches it spends the model key.
+  file is optional). The port is published on `127.0.0.1` only: the demo key needs no key at all,
+  and its limits below bound what a caller who reaches it can spend, not who can.
+- **Limits per key** (`config/api.yaml`, in Redis). A key may send `requests_per_minute` requests
+  a minute (a fixed one-minute window) and spend `daily_usd` a UTC day; above either the request is
+  429 `rate_limited` or `budget_exhausted` with a `Retry-After`. Before a run the request reserves
+  the agent's `max_usd` ($0.05) of the day's budget, so two requests at the edge cannot both pass;
+  after it the reservation is replaced by what the run cost, also when the client left mid-stream.
+  The edge is soft: the agent checks `max_usd` before each model call, so a run can end one model
+  call above it, and the day's spend by one such call above `daily_usd`; a model call cut off by a
+  client that left is not counted, though the provider bills what it produced.
+- **The answer cache.** A complete answer is kept in Redis for an hour (`cache_ttl_s`); the same
+  question of the same team (case and spaces do not count) is then answered from it, with
+  `cached: true`, no model call and no cost; it still counts against the rate limit, but not against
+  the budget (a key whose budget is spent still gets its cached answers). The key also
+  holds the model, its effort, the prompt and tool versions, `k`, a hash of the indexed corpus, of
+  the team's architecture files and of its memory seed, so a change to any of them is a miss. The
+  sandbox's state changes at every start, and so does its key. **Never cached:** a partial answer
+  (a limit stopped the run), an error, a run that called a tool with a side effect (it changed
+  state the key does not see), a run with `FAULTS` set, a review job. Two identical questions at
+  the same moment both run the model (no single-flight). `CACHE=off` in `.env` turns it off.
+- **Redis down.** The limits fail closed: every `/v1` call is 503 `not_ready` with a `Retry-After`,
+  because an unlimited service is what they exist to prevent; `/healthz` stays 200 and shows
+  `"redis": "down"`. The cache fails open: a Redis that fails after a request was admitted only
+  costs the cache (the request is answered, the error is logged). Without Docker, run Redis
+  yourself (`brew install redis && brew services start redis` on a Mac).
 - **A checkout in OneDrive or another synced folder:** set `VAR_DIR` in `.env` to a folder outside
   it (e.g. `~/.local/state/aws-arch-advisor`). The team databases live there; a sync client can move
   an open SQLite file away, and every write then fails with "attempt to write a readonly database".
