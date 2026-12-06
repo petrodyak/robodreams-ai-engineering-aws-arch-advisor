@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from src.agent.mcp_client import McpTools
 from src.agent.tracing import Tracer
 from src.api.auth import Caller
+from src.api.guardrails.pii import redact
 from src.api.jobs import Jobs
 from src.api.main import create_app
 from src.api.runs import Resources, RunSlots, Teams
@@ -63,7 +64,9 @@ def resources(tmp_path: Path, s: Settings | None = None, **fields) -> Resources:
     s = s or settings(tmp_path)
     res = Resources(
         settings=s,
-        tracer=Tracer(s.agent.traces_dir / "api.jsonl"),
+        tracer=Tracer(
+            s.agent.traces_dir / "api.jsonl", redact=redact
+        ),  # as the service
         teams=Teams(s, mcp_factory=fake_mcp),
         slots=RunSlots(s.api.max_concurrent_runs, s.api.run_wait_s),
         index=test_index(),

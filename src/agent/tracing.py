@@ -4,6 +4,11 @@ ADR-0013: one JSON line per request is written locally, always; Langfuse mirrors
 object with the methods `start`, `model_call`, `tool_call`, `end` and `score` (Task 22.9 plugs the
 Langfuse client in behind them). Every sink call goes through `_sink`, which catches and logs, so a
 missing key or a Langfuse outage never fails a request or a test.
+
+HW 4 (spec §10, ADR-0019): a tracer built with `redact` passes every string it hands to its two exits,
+the JSONL writer and the sink, through it (dicts and lists are walked). A call site cannot forget it:
+it has no other way to write. The CLI and the eval runner build theirs without `redact` (their traces
+stay as in HW 3; F62 stays open for them).
 """
 
 import json
@@ -52,6 +57,17 @@ TRACE_KEYS = (
     "totals",
     "answer",
 )
+
+
+def _redacted(value: Any, redact: Callable[[str], str]) -> Any:
+    """A copy of `value` with every string passed through `redact`."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: _redacted(v, redact) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_redacted(v, redact) for v in value]
+    return value
 
 
 def _clip(text: str) -> str:
@@ -206,10 +222,12 @@ class Tracer:
         *,
         langfuse: Any = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        redact: Callable[[str], str] | None = None,
     ):
         self.path = Path(path)
         self.langfuse = langfuse
         self.now = now
+        self.redact = redact
         self._warned = False
 
     @contextmanager
@@ -242,6 +260,8 @@ class Tracer:
         self._sink("score", trace_id, name, value, comment)
 
     def _write(self, line: dict) -> None:
+        if self.redact is not None:
+            line = _redacted(line, self.redact)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
@@ -250,6 +270,8 @@ class Tracer:
         """Call the sink if there is one; a failure is logged (once loudly), never raised."""
         if self.langfuse is None:
             return
+        if self.redact is not None:
+            args = tuple(_redacted(a, self.redact) for a in args)
         try:
             getattr(self.langfuse, method)(*args)
         except Exception as error:  # noqa: BLE001 - tracing never fails a request (D16)

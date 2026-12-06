@@ -3,7 +3,10 @@
 The stream sends the events of §3: `step {"tool"}` when a tool call starts, `token {"text"}` for a
 piece of answer text (a preview), `retry {"reason"}` when the text so far is void, `done {…}` with
 the same JSON as `/v1/ask`, `error {"code", "message", "retry_after"}` for a failure after the
-stream started (the status line is already sent). The admission is a dependency, so a refused key
+stream started (the status line is already sent). Token text goes through an `Unmasker` and then a
+`LinkHold` (spec §10): a mask split across two pieces is held until it closes, and a link until it
+ends and is checked, so the client never sees half a mask or a foreign link in the preview; a
+`retry` drops what they hold, and the rest goes out before `done`. The admission is a dependency, so a refused key
 or a body that does not fit is an ordinary HTTP error before any event.
 
 The run is a task the stream reads through a queue. When the client goes away, the stream's
@@ -23,7 +26,9 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from src.api.deps import AdmissionDep, LlmDep, ResourcesDep
 from src.api.errors import ApiError
-from src.api.runs import handle_ask
+from src.api.guardrails.output import LinkHold
+from src.api.guardrails.pii import Unmasker
+from src.api.runs import corpus_hosts, handle_ask
 from src.api.schemas import AskResponse
 
 log = logging.getLogger("src.api")
@@ -66,14 +71,26 @@ async def ask_stream(
     adm: AdmissionDep, res: ResourcesDep, llm: LlmDep
 ) -> AsyncIterator[ServerSentEvent]:
     queue: asyncio.Queue[ServerSentEvent | None] = asyncio.Queue()
+    unmasker = Unmasker(adm.masker)
+    links = LinkHold(
+        frozenset()
+    )  # its hosts are set inside the run: a failure there is an event
 
     def on_event(kind: str, data: dict) -> None:
+        if kind == "token":
+            data = {**data, "text": links.feed(unmasker.feed(data["text"]))}
+            if not data["text"]:
+                return  # all of it held: the start of a mask or of a link
+        elif kind == "retry":
+            unmasker.flush()  # the text so far is void, the held tails with it
+            links.drop()
         event = _streamed(kind, data)
         if event is not None:
             queue.put_nowait(event)
 
     async def run() -> None:
         try:
+            links.allowed = corpus_hosts(res)
             response = await handle_ask(
                 adm,
                 res=res,
@@ -81,6 +98,9 @@ async def ask_stream(
                 on_event=on_event,
                 max_seconds=res.settings.api.ask_max_seconds,
             )
+            tail = links.feed(unmasker.flush()) + links.flush()
+            if tail:
+                queue.put_nowait(ServerSentEvent(event="token", data={"text": tail}))
             queue.put_nowait(ServerSentEvent(event="done", data=response))
         except ApiError as error:
             queue.put_nowait(_error(error.code, error.message, error.retry_after))

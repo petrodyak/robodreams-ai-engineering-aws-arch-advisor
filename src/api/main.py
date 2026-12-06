@@ -8,6 +8,8 @@
   warning names every other key bound to that team: it shares the sandbox.
 - Every response carries `X-Trace-Id`. The id is decided when the request arrives, so a refusal, a
   422 and a 500 have one too; a request that reaches the agent writes its trace line under it.
+- Personal data (spec §10): the tracer is built with `redact`, and the lifespan wraps the log record
+  factory with it at start-up and restores the old one at shut-down.
 - Errors: an `ApiError` is its status and `{"error": {"code", "message", "trace_id"}}`, with
   `Retry-After` when set; FastAPI's own 422 body is kept; any other exception is a bug: logged with
   the trace id and answered 500 `internal`, without its text.
@@ -36,7 +38,9 @@ from src.agent.tracing import Tracer, make_langfuse
 from src.api.cache import bump_state, corpus_hash
 from src.api.deps import require_ready, trace_id_of
 from src.api.errors import ApiError
+from src.api.guardrails import pii
 from src.api.jobs import Jobs
+from src.api.logs import install_redaction
 from src.api.routes import approvals, ask, ops, reviews
 from src.api.runs import Resources, RunSlots, Teams
 from src.api.seed import rebuild_sandbox
@@ -136,7 +140,9 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
     cfg = settings.agent
     res = Resources(
         settings=settings,
-        tracer=Tracer(cfg.traces_dir / "api.jsonl", langfuse=make_langfuse()),
+        tracer=Tracer(
+            cfg.traces_dir / "api.jsonl", langfuse=make_langfuse(), redact=pii.redact
+        ),
         teams=Teams(settings),
         slots=RunSlots(settings.api.max_concurrent_runs, settings.api.run_wait_s),
         # no connection is made here: the first command connects (a Redis that is down at the
@@ -166,6 +172,20 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
     return res
 
 
+async def _shut_down(res: Resources) -> None:
+    if res.jobs is not None:
+        await res.jobs.close()
+    task = res.index_task
+    if task is not None and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    await res.teams.close()
+    for client in (res.llm, res.redis):  # the model's HTTP and Redis connections
+        close = getattr(client, "aclose", None)
+        if close is not None:
+            await close()
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -173,31 +193,25 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        s = settings
-        if s is None:
-            load_dotenv()
-            s = load_settings()
-        res = await build(s)
-        app.state.resources = res
-        if res.jobs is not None:  # the tasks of the last process are gone (spec §9)
-            await res.jobs.fail_interrupted()
+        # first: the lines of the start-up are redacted too; restored however the process ends
+        restore_logging = install_redaction(pii.redact)
         try:
-            yield
+            s = settings
+            if s is None:
+                load_dotenv()
+                s = load_settings()
+            res = await build(s)
+            app.state.resources = res
+            try:
+                if (
+                    res.jobs is not None
+                ):  # the tasks of the last process are gone (spec §9)
+                    await res.jobs.fail_interrupted()
+                yield
+            finally:
+                await _shut_down(res)
         finally:
-            if res.jobs is not None:
-                await res.jobs.close()
-            task = res.index_task
-            if task is not None and not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-            await res.teams.close()
-            for client in (
-                res.llm,
-                res.redis,
-            ):  # the model's HTTP and Redis connections
-                close = getattr(client, "aclose", None)
-                if close is not None:
-                    await close()
+            restore_logging()
 
     app = FastAPI(
         title="aws-arch-advisor",

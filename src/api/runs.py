@@ -51,6 +51,9 @@ from src.api.cache import (
     team_files_hash,
 )
 from src.api.errors import ApiError
+from src.api.guardrails import injection
+from src.api.guardrails.output import allowed_hosts, strip_foreign_urls
+from src.api.guardrails.pii import Masker
 from src.api.limits import check_rate, reserve, settle
 from src.api.schemas import AskResponse, PendingApproval, Source, Usage
 from src.api.seed import SEED_DIR, apply_seed, load_seed, seed_hash
@@ -212,6 +215,8 @@ class Resources:
     redis: Any = None  # redis.asyncio.Redis: limits, budget, cache
     index_task: Any = None  # the background task that builds the index at start-up
     jobs: Any = None  # jobs.Jobs: the review jobs (step 33)
+    allowed_hosts: frozenset[str] | None = None  # the output check's hosts (step 34)
+    hosts_of: Any = None  # the index they were computed from
 
 
 @dataclass
@@ -304,6 +309,7 @@ async def run_agent(
         faults=res.settings.faults,
         mcp=runtime.mcp,
         propose=propose,
+        chunk_guard=injection.check,  # spec §10: retrieved text with an instruction is withheld
     )
     result = await session.ask(question, trace=trace, on_event=on_event)
     registry = session.registry
@@ -334,14 +340,16 @@ class Admission:
     caller: Caller
     endpoint: str
     trace: RequestTrace
-    question: str  # as the agent will see it (masked from step 34 on)
+    question: str  # as the agent, the cache key and the trace see it: masked (spec §10)
     reservation: Any = None  # limits.Reservation of the daily budget, settled once
     cached: AskResponse | None = (
         None  # a cache hit found at the admission: no reservation, no run
     )
     cache: Any = None  # the AnswerCache a cacheable run is written to; None: no cache
     cache_key: str | None = None
-    masker: Any = None  # step 34
+    masker: Masker = field(
+        default_factory=Masker
+    )  # this request's masks, in memory only
     _exit: Any = None  # the __exit__ of the trace's context manager
     _closed: bool = False
     _settled: bool = False
@@ -380,6 +388,12 @@ async def admit(
     trace_id: str | None = None,
     use_cache: bool = False,
 ) -> Admission:
+    # the injection check reads the question as typed: a mask hides the address an attack names
+    # (review I1); it returns a family name only, so nothing of the question leaves here
+    family = injection.check(question)
+    # then: nothing below sees the client's personal data, the trace included (spec §10)
+    masker = Masker()
+    question = masker.mask(question)
     meta = {
         "trace_id": trace_id,
         "key_name": caller.name,
@@ -396,6 +410,7 @@ async def admit(
         endpoint=endpoint,
         trace=trace,
         question=question,
+        masker=masker,
         _exit=manager.__exit__,
     )
     try:
@@ -404,6 +419,14 @@ async def admit(
         await check_rate(
             res.redis, caller.name, limits.requests_per_minute, now=time.time()
         )
+        # before the cache and before any model call: a blocked question spends nothing (§10)
+        if family is not None:
+            raise ApiError(
+                400,
+                "blocked_by_guardrail",
+                f"the question reads as an instruction to the model ({family}); "
+                "ask it as a question about your architecture or AWS",
+            )
         # a hit is free (spec §8): looked up before the reservation, it is served also to a key
         # whose budget is spent. Questions only: a review job is never cached.
         if use_cache and res.settings.cache_enabled:
@@ -417,7 +440,6 @@ async def admit(
             limits.daily_usd,
             now=datetime.now(UTC),
         )
-        # 34: mask, injection check
         return adm
     except BaseException as error:
         await abandon(adm, res, error)  # a refused request gives its reservation back
@@ -532,8 +554,7 @@ async def _bump(adm: Admission, res: Resources) -> None:
 
 
 def _from_cache(adm: Admission, hit: CachedAnswer) -> AskResponse:
-    """A hit: the stored answer, nothing spent, this request's trace id."""
-    # 34: unmask the hit too (the stored body is the masked response, spec §8)
+    """A hit: the stored answer, nothing spent, this request's trace id; still masked."""
     return AskResponse(
         **hit.body,
         cached=True,
@@ -562,6 +583,33 @@ def _trace_hit(adm: Admission, res: Resources) -> None:
     }
 
 
+def corpus_hosts(res: Resources) -> frozenset[str]:
+    """The corpus' hosts, computed once per index (the output check, spec §10)."""
+    index = res.index
+    if res.allowed_hosts is None or res.hosts_of is not index:
+        res.allowed_hosts = allowed_hosts(index.chunks if index is not None else [])
+        res.hosts_of = index
+    return res.allowed_hosts
+
+
+def _unmasked(adm: Admission, response: AskResponse) -> AskResponse:
+    """The response with the client's own values: the last thing before it leaves (spec §10).
+
+    The cache holds the masked response, so a hit is unmasked with the masks of the request that
+    reads it: two clients with different phones share one entry and each gets its own number.
+    """
+    unmask = adm.masker.unmask
+    return response.model_copy(
+        update={
+            "answer": unmask(response.answer),
+            "pending_approvals": [
+                p.model_copy(update={"summary": unmask(p.summary)})
+                for p in response.pending_approvals
+            ],
+        }
+    )
+
+
 async def handle_ask(
     adm: Admission,
     *,
@@ -574,7 +622,7 @@ async def handle_ask(
     try:
         if adm.cached is not None:  # found at the admission: no run slot, no model call
             _trace_hit(adm, res)
-            return adm.cached
+            return _unmasked(adm, adm.cached)
         # 36: circuit
         async with res.slots.slot():
             run = await run_agent(
@@ -586,10 +634,16 @@ async def handle_ask(
                 on_event=on_event,
                 max_seconds=max_seconds,
             )
-        # 34: output check
         state = run.result.state
+        answer, removed = strip_foreign_urls(run.result.answer, corpus_hosts(res))
+        if removed:
+            log.warning(
+                "request %s: %d link(s) outside the corpus removed from the answer",
+                adm.trace.trace_id,
+                len(removed),
+            )
         response = AskResponse(
-            answer=run.result.answer,
+            answer=answer,
             sources=[Source(**s) for s in run.sources],
             stop=run.result.stop,
             partial=run.result.partial,
@@ -607,8 +661,7 @@ async def handle_ask(
             await _bump(adm, res)
         if adm.cache is not None and cacheable(run, res.settings):
             await _store(adm, response)
-        # 34: unmask
-        return response
+        return _unmasked(adm, response)
     except BaseException as caught:
         error = caught
         raise
