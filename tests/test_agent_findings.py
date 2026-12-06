@@ -8,7 +8,9 @@ import pytest
 from src.agent.faults import parse_faults
 from src.agent.findings import (
     BP_PATTERN,
+    PENDING,
     FindingContext,
+    Proposal,
     canonical_hash,
     guard,
     make_record_finding,
@@ -17,7 +19,7 @@ from src.agent.findings import (
 )
 from src.agent.search_tool import best_practice_ids
 from src.agent.store import Store
-from src.agent.tools import execute
+from src.agent.tools import ToolOutcome, execute
 from src.rag.index import load_chunks
 
 TODAY = date(2026, 11, 24)
@@ -328,3 +330,88 @@ async def test_row_written_by_another_session_is_reported_as_already_open(monkey
     again = await record(ctx)
     assert again.text == "already open since 2026-11-24"
     assert again.data["status"] == "already_open"
+
+
+# HW 4, Task 33.1: autonomy `queue` (spec §9, ADR-0016) --------------------------------------------
+
+
+class ProposeSpy:
+    """The service's `propose`: records the proposal and answers as the queue does."""
+
+    def __init__(self):
+        self.proposals: list[Proposal] = []
+
+    def __call__(self, proposal: Proposal) -> ToolOutcome:
+        self.proposals.append(proposal)
+        n = len(self.proposals)
+        return ToolOutcome(
+            text=PENDING.format(id=n),
+            is_error=False,
+            data={"approval_id": n, "status": "pending"},
+        )
+
+
+def queued(**kw):
+    ctx, store, confirm = context(**kw)
+    spy = ProposeSpy()
+    # set after the construction: `context` builds with `confirm`, and `queue` needs a propose
+    ctx.propose, ctx.autonomy = spy, "queue"
+    return ctx, store, confirm, spy
+
+
+async def test_queue_mode_proposes_with_every_value_of_the_row_and_writes_nothing():
+    ctx, store, confirm, spy = queued()
+    outcome = await record(ctx, best_practice="rel09-bp01.", source="[S1]")
+    assert outcome.text.startswith("PENDING: the finding is proposed as approval #1")
+    assert outcome.data == {"approval_id": 1, "status": "pending"}
+    assert spy.proposals == [
+        Proposal(
+            architecture_id=ARCH,
+            best_practice="REL09-BP01",
+            pillar="Reliability",
+            severity="high",
+            summary="The Glue Data Catalog has no backup.",
+            source_label="S1",
+            source_chunk_id="wa-reliability#0042",
+            architecture_hash="hash-1",
+        )
+    ]
+    assert store.findings() == [] and confirm.calls == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["unknown_bp", "unknown_label", "blocked_doc", "architecture_not_read", "rejected"],
+)
+async def test_the_hw3_checks_still_refuse_before_the_queue(case):
+    ctx, store, _, spy = queued(
+        blocked={"wa-reliability"} if case == "blocked_doc" else None,
+        read=case != "architecture_not_read",
+    )
+    if case == "rejected":
+        ctx.rejected = lambda *_: {
+            "created_at": "2026-12-01",
+            "reason": "accepted risk",
+        }
+    overrides = {
+        "unknown_bp": {"best_practice": "REL99-BP09"},
+        "unknown_label": {"source": "S9"},
+    }.get(case, {})
+    outcome = await record(ctx, **overrides)
+    assert outcome.text.startswith("NOT DONE")
+    assert spy.proposals == [] and store.findings() == []
+
+
+async def test_an_already_open_finding_is_reported_and_not_proposed():
+    ctx, store, _, spy = queued()
+    ctx.autonomy = "auto"
+    await record(ctx)  # the open row, written the HW 3 way
+    ctx.autonomy = "queue"
+    outcome = await record(ctx)
+    assert outcome.text.startswith("already open")
+    assert spy.proposals == [] and len(store.findings()) == 1
+
+
+def test_queue_autonomy_without_propose_is_refused():
+    with pytest.raises(ValueError, match="propose"):
+        context(autonomy="queue")

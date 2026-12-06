@@ -40,3 +40,11 @@ the API process for the case (spec D30, 05.12).
   review and a short question compete. A worker would separate them.
 - The job runner is one module with one entry point, so moving it behind a queue later changes where
   the task starts, not what it does.
+
+## Measured (step 33, 06.12)
+
+- The restart path is covered by a test: a record left `running` in Redis is `failed` with
+  `interrupted_by_restart` after the next start, and leaves the set of active jobs.
+- A job takes one of the service's run slots, as a question does. With all `max_concurrent_runs`
+  slots held longer than `run_wait_s` (5 s), a job ends `failed` with `busy` instead of waiting:
+  the competition named above, made visible. The benchmark of step 37 shows how often it happens.

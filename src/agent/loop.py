@@ -147,6 +147,11 @@ def partial_result(state: LoopState, stop: str, why: str = AT_A_LIMIT) -> str:
         for c in ok("record_finding")
         if (c.outcome.data or {}).get("status") in ("recorded", "reopened")
     ]
+    proposed = [
+        f"{c.input.get('best_practice')} on {c.input.get('architecture_id')}"
+        for c in ok("record_finding")
+        if (c.outcome.data or {}).get("status") == "pending"
+    ]
     lines = [
         (f"Stopped ({stop}): {why}. What was done, from the trace:"),
         f"- architectures listed: {listed}",
@@ -155,6 +160,10 @@ def partial_result(state: LoopState, stop: str, why: str = AT_A_LIMIT) -> str:
         f"- sources retrieved: {', '.join(dict.fromkeys(labels)) or 'none'}",
         f"- tools that failed: {'; '.join(failed) or 'none'}",
         f"- recorded in the findings registry: {'; '.join(recorded) or 'nothing'}",
+        *(
+            # HW 4: only a run of the service's queue proposes, so every HW 3 text is unchanged
+            [f"- proposed for approval: {'; '.join(proposed)}"] if proposed else []
+        ),
         "Nothing beyond this was checked. "
         + (
             "Ask again with a narrower request to continue."

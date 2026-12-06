@@ -90,9 +90,10 @@ def make_remember(
     store: Store, autonomy: str, current_user_text: Callable[[], str]
 ) -> ToolEntry:
     def remember(args: RememberArgs) -> ToolOutcome:
-        if autonomy == "read_only":
+        # over the API (`queue`) memory writes nothing either: the seed is the memory (D46)
+        if autonomy in ("read_only", "queue"):
             return ToolOutcome(
-                text="NOT DONE: memory is switched off (autonomy read_only)",
+                text=f"NOT DONE: memory is switched off (autonomy {autonomy})",
                 is_error=False,
             )
         if not _stated(args, current_user_text()):

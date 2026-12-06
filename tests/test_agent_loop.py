@@ -708,3 +708,32 @@ async def test_an_answer_has_no_exception():
         FakeLLM(turn("Fine.")), SYSTEM, TOOLS, msgs(), registry(), LIMITS
     )
     assert r.exception is None
+
+
+def _record_call(status: str) -> CallRecord:
+    return CallRecord(
+        step=2,
+        name="record_finding",
+        input={"architecture_id": "lakehouse-iceberg", "best_practice": "REL09-BP01"},
+        outcome=ToolOutcome(text="…", is_error=False, data={"status": status}),
+        ms=3,
+    )
+
+
+def test_the_partial_result_names_a_proposal_and_is_unchanged_without_one():
+    # Task 33.1: the line is added only when a call proposed an approval
+    without = LoopState(started=0.0)
+    without.calls = [_record_call("recorded")]
+    text = partial_result(without, "max_steps")
+    assert "proposed for approval" not in text
+    assert (
+        "- recorded in the findings registry: REL09-BP01 on lakehouse-iceberg" in text
+    )
+    proposed = LoopState(started=0.0)
+    proposed.calls = [_record_call("pending")]
+    lines = partial_result(proposed, "max_steps").splitlines()
+    assert "- recorded in the findings registry: nothing" in lines
+    assert "- proposed for approval: REL09-BP01 on lakehouse-iceberg" in lines
+    assert lines.index("- proposed for approval: REL09-BP01 on lakehouse-iceberg") == (
+        lines.index("- recorded in the findings registry: nothing") + 1
+    )

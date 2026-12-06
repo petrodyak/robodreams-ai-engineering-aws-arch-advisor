@@ -81,8 +81,8 @@ the plan under the same number.
 | 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ✅ PR #66 (f095425) |
 | 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ✅ PR #67 (07b8a3c) |
 | 31.1 | Patch: `VAR_DIR` keeps the team databases out of a synced folder (F75) | `hw4-patch-31.1-var-dir` | — | 06.12 | ✅ PR #68 (a444b81) |
-| 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | 🔄 PR #69 |
-| 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ⬜ |
+| 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ✅ PR #69 (fa43eae) |
+| 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | 🔄 PR #70 |
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | ⬜ |
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ⬜ |
@@ -367,6 +367,48 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   raise the team's state version on every write of findings, rejections and approvals (spec §8).
   Tests: 1053 (1041 + 12).
 
+### Step 33 — jobs and approvals
+
+- **Branch:** `hw4-step-33-jobs-approvals` from `hw4` at fa43eae (after step 32).
+- **Task 33.1, the queue.** A new autonomy value, `queue` (the service's). `record_finding` runs
+  every HW 3 check as before (arguments, the corpus, the source label, a current document, the
+  architecture read, a rejection, an open finding) and then, in place of the `[y/N]` and the write,
+  hands the validated row to `propose`; the model reads `PENDING: … approval #<id> …`. `remember`
+  answers `NOT DONE` (D46). `partial_result` names a proposal on its own line, so every HW 3 text is
+  unchanged. The CLI refuses `queue`. `src/api/approvals.py`: one SQLite file per team,
+  `var/api/<team>.approvals.db`, with its own schema version, opened on its first use; one pending
+  row per (architecture, best practice, architecture hash). A request that proposed something lists
+  it in `pending_approvals` and raises the team's cache state version.
+- **Task 33.2, decisions.** `GET /v1/approvals` lists the team's pending approvals;
+  `POST /v1/approvals/{id}` with `approve` reads the architecture again through the team's MCP
+  server and writes the finding the HW 3 way (`insert_or_reopen_finding`), then marks the approval;
+  a changed or missing architecture is 409 `stale_approval`, a registry that does not answer is
+  503 `busy`, and both leave the approval pending. `reject` needs a reason (422 without one) and
+  records a rejection as `/reject` does. A second decision returns the first; another team's id is
+  404. Every decision raises the team's state version.
+- **Task 33.3, jobs.** `src/api/jobs.py`: `POST /v1/reviews` admits the review like a question
+  (key, rate limit, budget reservation, trace) and answers 202 with a job id; the run is a task of
+  the event loop with the agent's own limits and never touches the cache. At most
+  `max_concurrent_jobs` run, the rest are `queued`; the record lives in Redis for `job_ttl_s`. At
+  start-up every job left `queued` or `running` is `failed` with `interrupted_by_restart`.
+  `GET /v1/jobs/{id}` and `GET /v1/architectures` (through the team's MCP server).
+- **Task 33.4, the queue in the evals.** `--queue`: a `confirm` task runs with `queue`, and after
+  each user turn its scripted answers approve or reject the approvals the turn created. Tasks whose
+  checks need an outcome only `confirm` has are read from their checks and reported
+  `not_applicable` (t17, t18, t18b), out of the pass rate. The paid run is in section 5: the model
+  handles `PENDING` (one call, it says the finding waits for a person).
+- **Tests before the review:** 1124 (1053 + 71). Mutations checked: a review admitted with the cache is caught.
+- **Review** (a fresh reviewer, whole step): nothing critical; fixed here — a review job cancelled
+  while queued (a shut-down) kept its budget reservation for the day and wrote no trace line (the
+  job now ends through the admission's `abandon` however it ends, also before its first step); a
+  reject of an approval of an older version resolved the finding a person had approved for the
+  current one (only a finding of the same version is resolved now); a malformed job record stopped
+  the start; a decision that failed after writing its finding did not raise the state version.
+  Deferred: a record left `running` when only its last save failed; SQLite errors of the approval
+  routes are 500; a registry without `get_architecture` reads as 409; the eval runner imports the
+  service's `approve` and `reject`; listing approvals starts the team's MCP server. Tests: 1130
+  (1124 + 6).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -375,7 +417,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | ≈ $0.27 ($0.103 + $0.082 + $0.088): mean pass rate 0.909, 0 actions without permission, the gate passed (`--estimate` had said ≈ $0.19 a run: it prices every task at its turn limit) |
 | the HW 2 live gate in CI, started by PR #67 (`uv.lock` changed: `anyio`) | 31 | no (a side effect: D44 broken, see section 8) | — | ≈ $0.24 (the log prints no cost; the estimate of step 29): recall 1.00, abstain 1.00, false abstain 0.00, faithfulness 0.98, judge 0.80, the gate passed (a first run was cancelled after 24 s, before any model call, $0) |
 | one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream; the run against the image is still to do |
-| the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 | |
+| the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 (`--estimate` for t15–t19, t25, t29: ≈ $0.045; t17, t18, t18b are not run, ≈ $0.031) | ≈ $0.054 in three runs: `2026-12-06-v3-queue-run1` ($0.0195: t15, t16, t25 passed; t19 and t29 hit F76), `-run2` ($0.0142: t19 passed, t29 hit F76 again), and t29 once with its files outside the synced folder ($0.0199, not kept: passed — the precondition held, the model read the rejection and wrote no finding). t17, t18, t18b not applicable. In t16 the model called `record_finding` once and said the finding waits for a person |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
@@ -383,8 +425,8 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0037: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015) and the manual check of step 32 (≈ $0.0012) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $0.76** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
-≈ $0.0037 of the manual checks of 06.12).
+**≈ $0.81** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+≈ $0.0037 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33).
 
 ## 6. Deferred findings
 
@@ -399,6 +441,7 @@ it or the reason it stays open.
 | F73 | The `fixed_rag` ablation runs its search synchronously on the event loop without the tool timeout (as in HW 3) | step 30 review (M5) | — | open: only the ablation; the service does not run it |
 | F74 | A streamed request's Langfuse trace is opened in the request's task (the admission) and closed in the stream's task: OpenTelemetry logs "Failed to detach context" twice (`start_as_current_observation` and `propagate_attributes` attach to the current context); the request and the local trace are not affected | step 31 manual run | step 35 (the trace stages) | open |
 | F75 | With the checkout in a OneDrive folder, every request of the sandbox team failed with `attempt to write a readonly database`: OneDrive's File Provider moved the open SQLite file into its `wharf/delete/` folder after the start renamed the old one to `.prev`, and SQLite refuses writes to a moved file | manual `make serve` run, 06.12 | patch 31.1 (`VAR_DIR`) | closed by patch 31.1 once merged: `VAR_DIR` outside the synced folder; the traces (`var/traces/`, append-only, never renamed) stay in the checkout |
+| F76 | The eval runner's per-task SQLite files (`evals/agent/results/<run>/db/`, not in Git) live in the checkout: in the OneDrive folder two of the five tasks run in queue mode on 06.12 ended in `attempt to write a readonly database` (t19 in `read_only`, which never touches the queue, then passed on a repeat; t29 twice, and passed in a run whose files were outside the synced folder). The class of F75 | step 33, the queue run | — | open: Petro's call whether the runner takes a `VAR_DIR`-like folder for its databases; until then a paid run from this checkout may need a repeat |
 
 ## 7. Risks
 

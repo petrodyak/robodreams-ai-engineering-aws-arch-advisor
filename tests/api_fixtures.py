@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from src.agent.mcp_client import McpTools
 from src.agent.tracing import Tracer
 from src.api.auth import Caller
+from src.api.jobs import Jobs
 from src.api.main import create_app
 from src.api.runs import Resources, RunSlots, Teams
 from src.api.settings import Settings, load_settings
@@ -70,7 +71,14 @@ def resources(tmp_path: Path, s: Settings | None = None, **fields) -> Resources:
             server=FakeServer()
         ),  # each call its own server: no shared state
     )
-    return dataclasses.replace(res, **fields)
+    res = dataclasses.replace(res, **fields)
+    if res.jobs is None:  # on the Redis the test chose
+        res.jobs = Jobs(
+            res.redis,
+            ttl_s=s.api.job_ttl_s,
+            max_running=s.api.max_concurrent_jobs,
+        )
+    return res
 
 
 def search_turn(query: str = "back up all data"):

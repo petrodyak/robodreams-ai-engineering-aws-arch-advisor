@@ -1,0 +1,219 @@
+"""Review jobs: a six-pillar review runs as a task of the event loop (spec §9, D30, ADR-0018).
+
+- **The record** is `aaa:job:<id>` in Redis, JSON of `Job`, kept `job_ttl_s`. The ids of the jobs
+  that are `queued` or `running` are in the set `aaa:jobs:active`.
+- **At most `max_running` run at once**; the rest wait as `queued`. A job's run also takes a run
+  slot of the service (`RunSlots`), as a question does.
+- **A restart** ends every task. At the next start `fail_interrupted` sets each record still
+  `queued` or `running` to `failed` with the code `interrupted_by_restart`; the client sees it on
+  its next poll and posts the review again. There is no worker process (D30): one process, no
+  queue to operate, at the price of this restart rule.
+- **The outcome** is the response of `/v1/ask`, or `{"code", "message"}`: the code of an
+  `ApiError`, or `internal` for a bug, whose cause is in the log, never in the record.
+- Writing a record may fail once the job is accepted (Redis went away): it is logged, the run goes
+  on. A record that was never written is the route's to refuse (it abandons the admission).
+- **`on_end`** is awaited when the task ends, however it ends: the route passes the admission's
+  `abandon`, so a job cancelled before its run started (a shut-down while it was queued) still gives
+  its budget reservation back and writes its trace line. After a run, it does nothing: `handle_ask`
+  settled and closed the admission, and both are idempotent.
+"""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel
+from redis.exceptions import RedisError
+
+from src.api.auth import Caller
+from src.api.errors import ApiError
+from src.api.limits import PREFIX
+from src.api.schemas import AskResponse
+
+log = logging.getLogger("src.api")
+
+# the HW 3 wording of a six-pillar review (evals/agent/tasks.jsonl, t01)
+REVIEW_QUESTION = "Review {architecture_id}."
+ACTIVE = f"{PREFIX}jobs:active"
+INTERRUPTED = {
+    "code": "interrupted_by_restart",
+    "message": "the service restarted while the review ran; post the review again",
+}
+INTERNAL = {
+    "code": "internal",
+    "message": "an unexpected error; the trace id names it in the service log",
+}
+
+Status = Literal["queued", "running", "done", "failed"]
+
+
+class Job(BaseModel):
+    id: str
+    key_name: str
+    team: str
+    architecture_id: str
+    status: Status
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    result: AskResponse | None = None
+    error: dict | None = None
+    trace_id: str | None = None
+
+
+def _key(job_id: str) -> str:
+    return f"{PREFIX}job:{job_id}"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Jobs:
+    def __init__(self, redis: Any, *, ttl_s: int, max_running: int):
+        self.redis = redis
+        self.ttl_s = ttl_s
+        self._semaphore = asyncio.Semaphore(max_running)
+        self._tasks: set[asyncio.Task] = set()
+        self.queued = 0
+        self.running = 0
+
+    async def _save(self, job: Job) -> None:
+        async with self.redis.pipeline(transaction=True) as pipe:
+            pipe.set(_key(job.id), job.model_dump_json(), ex=self.ttl_s)
+            if job.status in ("queued", "running"):
+                pipe.sadd(ACTIVE, job.id)
+            else:
+                pipe.srem(ACTIVE, job.id)
+            await pipe.execute()
+
+    async def _save_quietly(self, job: Job) -> None:
+        try:
+            await self._save(job)
+        except RedisError as error:
+            log.warning(
+                "job %s: its record was not written (%s): %s", job.id, job.status, error
+            )
+
+    async def submit(
+        self,
+        caller: Caller,
+        architecture_id: str,
+        run: Callable[[], Awaitable[AskResponse]],
+        *,
+        job_id: str,
+        trace_id: str | None = None,
+        on_end: Callable[[BaseException | None], Awaitable[None]] | None = None,
+    ) -> Job:
+        """Writes the record (`queued`) and starts the task; a Redis error here is raised."""
+        job = Job(
+            id=job_id,
+            key_name=caller.name,
+            team=caller.team,
+            architecture_id=architecture_id,
+            status="queued",
+            created_at=_now(),
+            trace_id=trace_id,
+        )
+        await self._save(job)
+        self.queued += (
+            1  # counted now: the task may not have started when the caller looks
+        )
+        task = asyncio.create_task(self._ended(job, run, on_end))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return job
+
+    async def _ended(
+        self,
+        job: Job,
+        run: Callable[[], Awaitable[AskResponse]],
+        on_end: Callable[[BaseException | None], Awaitable[None]] | None,
+    ) -> None:
+        error: BaseException | None = None
+        try:
+            await self._run(job, run)
+        except BaseException as caught:  # a cancel: shut-down
+            error = caught
+            raise
+        finally:
+            if on_end is not None:
+                await on_end(error)
+
+    async def _run(self, job: Job, run: Callable[[], Awaitable[AskResponse]]) -> None:
+        try:
+            await self._semaphore.acquire()
+        finally:
+            self.queued -= 1
+        self.running += 1
+        try:
+            job.status, job.started_at = "running", _now()
+            await self._save_quietly(job)
+            try:
+                job.result = await run()
+                job.status = "done"
+            except ApiError as error:
+                job.status, job.error = (
+                    "failed",
+                    {"code": error.code, "message": error.message},
+                )
+            except Exception:
+                log.exception("job %s failed", job.id)
+                job.status, job.error = "failed", dict(INTERNAL)
+            job.finished_at = _now()
+            await self._save_quietly(job)
+        finally:
+            self.running -= 1
+            self._semaphore.release()
+
+    async def get(self, job_id: str, team: str) -> Job | None:
+        """The job, or None when there is none or it is another team's (the route's 404)."""
+        raw = await self.redis.get(_key(job_id))
+        if raw is None:
+            return None
+        job = Job.model_validate_json(raw)
+        return job if job.team == team else None
+
+    async def fail_interrupted(self) -> int:
+        """At start-up: every job left `queued` or `running` by the last process is `failed`."""
+        failed = 0
+        try:
+            for raw_id in await self.redis.smembers(ACTIVE):
+                job_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
+                raw = await self.redis.get(_key(job_id))
+                try:
+                    job = None if raw is None else Job.model_validate_json(raw)
+                except (
+                    ValueError
+                ) as error:  # a record of another shape: no reason to stop
+                    log.warning(
+                        "job %s: its record is unreadable, dropped: %s", job_id, error
+                    )
+                    job = None
+                if job is not None and job.status in ("queued", "running"):
+                    job.status, job.error = "failed", dict(INTERRUPTED)
+                    job.finished_at = _now()
+                    await self._save(job)
+                    failed += 1
+                    continue
+                # expired, already ended, or unreadable
+                await self.redis.srem(ACTIVE, job_id)
+        except RedisError as error:
+            log.warning(
+                "the jobs interrupted by the restart were not marked: %s", error
+            )
+        if failed:
+            log.info("%d job(s) interrupted by the restart marked failed", failed)
+        return failed
+
+    async def close(self) -> None:
+        """Cancels the running tasks and waits for them: their records stay for the next start."""
+        # one step for every task first: a task cancelled before its first step never enters its
+        # `try`, and its `on_end` (the reservation's give-back) would not run
+        await asyncio.sleep(0)
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

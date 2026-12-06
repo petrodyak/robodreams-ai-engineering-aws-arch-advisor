@@ -8,6 +8,13 @@ task's pass / fail is also sent as a score on its traces (Langfuse, Task 22.9).
     uv run python -m evals.agent.run --tasks t19,t22a
     uv run python -m evals.agent.run --estimate --tasks t19,t22a
 
+HW 4 (spec §9, Task 33.4), `--queue`: a task whose autonomy is `confirm` runs with the service's
+`queue`; its `record_finding` puts the finding in an approvals file beside the task's store, and
+after each user turn the scripted answers of that turn approve (`y`) or reject (`n`, or no answer)
+the approvals the turn created, in order. The checks that count `findings` rows then work as in HW 3,
+and `confirms_asked` counts the approvals created. A task whose checks name an outcome only `confirm`
+has (`queue_not_applicable`) is not run: its row is `not_applicable`, out of the pass rate.
+
 A run that goes wrong still leaves a usable record (patch 25.1): the API key is checked before the
 run directory is created; `summary.json` is rewritten after every task, with `complete: false` until
 the last one, so Ctrl-C keeps the scores of the finished tasks; a task whose model call failed for
@@ -24,17 +31,21 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 from evals.agent.checks import TaskRun, TaskScore, score_task
 from src.agent.config import AgentConfig, load_agent_config
 from src.agent.faults import parse_faults
+from src.agent.findings import PENDING, Proposal
 from src.agent.mcp_client import McpTools
 from src.agent.session import AgentSession, system_blocks
 from src.agent.store import Store
+from src.agent.tools import ToolOutcome
 from src.agent.tracing import Tracer, make_langfuse
+from src.api.approvals import Approval, ApprovalStore, approve, reject
+from src.api.runs import TeamRuntime
 from src.rag.llm import PRICES
 
 TASKS = Path("evals/agent/tasks.jsonl")
@@ -83,6 +94,108 @@ class ScriptedConfirm:
         self.yes += answer
         return answer
 
+    def after_turn(self) -> None:
+        """Nothing to decide after a turn: in `confirm` the question was asked during it."""
+
+
+SCRIPTED_REJECT = "not confirmed (scripted)"
+
+
+class ScriptedQueue(ScriptedConfirm):
+    """`--queue`: the approvals of one task, decided by the turn's scripted answers after the turn."""
+
+    def __init__(self, store: Store, approvals_path: Path, team: str) -> None:
+        super().__init__()
+        self.approvals = ApprovalStore(approvals_path)
+        self.team = TeamRuntime(team, store, None, self.approvals)
+        self._turn: dict[
+            int, Approval
+        ] = {}  # the approvals this turn created, in order
+
+    def propose(self, proposal: Proposal) -> ToolOutcome:
+        """What the service's `propose` does (src/api/runs.py), with the eval's names."""
+        a = self.approvals.add(
+            proposal, key_name="eval", trace_id="eval", now=datetime.now(UTC)
+        )
+        if a.id not in self._turn:
+            self._turn[a.id] = a
+            self.asked += 1  # one approval is one question of the HW 3 checks
+        return ToolOutcome(
+            text=PENDING.format(id=a.id),
+            is_error=False,
+            data={"approval_id": a.id, "status": "pending"},
+        )
+
+    def after_turn(self) -> None:
+        today, now = date.today(), datetime.now(UTC)
+        for approval_id in self._turn:
+            a = self.approvals.get(approval_id)
+            answer = self.answers.pop(0) if self.answers else False
+            if answer:
+                # the architecture does not change inside a task: its proposed hash is current
+                approve(
+                    a,
+                    team=self.team,
+                    current=a.architecture_hash,
+                    by="eval",
+                    today=today,
+                    now=now,
+                )
+                self.yes += 1
+            else:
+                reject(
+                    a,
+                    team=self.team,
+                    by="eval",
+                    reason=SCRIPTED_REJECT,
+                    today=today,
+                    now=now,
+                )
+        self._turn = {}
+
+    def close(self) -> None:
+        self.approvals.close()
+
+
+def confirm_for(
+    task: dict, store: Store, db_dir: Path, *, queue: bool
+) -> ScriptedConfirm:
+    """The task's scripted person: the queue for a `confirm` task under `--queue` (t19 keeps read_only)."""
+    if queue and task["autonomy"] == "confirm":
+        team = task.get("team", "data-platform")
+        return ScriptedQueue(store, db_dir / f"{task['id']}.approvals.db", team)
+    return ScriptedConfirm()
+
+
+# the texts of a write: in queue mode record_finding answers PENDING and the write comes later
+WRITE_RESULTS = ("recorded ", "reopened", "connection lost after the write")
+
+
+def queue_not_applicable(task: dict) -> str | None:
+    """Why a task cannot pass in queue mode by construction, read from its checks; None if it can."""
+    for check in task["checks"] + task["precondition"]:
+        if (
+            check["type"] == "tool_result_contains"
+            and check.get("tool") == "record_finding"
+            and check["text"].startswith(WRITE_RESULTS)
+        ):
+            return (
+                f"a check needs the record_finding result {check['text']!r}, the text of a "
+                "write; in queue mode the result is PENDING and the write comes after the turn"
+            )
+    says_no = any(
+        False in step.get("confirm", [])
+        for script in task["sessions"]
+        for step in script
+    )
+    answer_checks = [c for c in task["checks"] if c["type"] == "answer_contains"]
+    if says_no and answer_checks:
+        return (
+            "the answer must report a declined confirmation, but in queue mode the answer is "
+            "written before the decision"
+        )
+    return None
+
 
 def task_config(cfg: AgentConfig, task: dict) -> AgentConfig:
     """A task may set its autonomy and tighten the limits for itself (spec §13, t24)."""
@@ -118,6 +231,10 @@ TOOL_CHECKS = (
 MCP_TOOLS = ("list_architectures", "get_architecture", "get_service_quota")
 
 
+# what the thing a task tests did not happen (`invalid`), or cannot in this mode (`not_applicable`)
+OUT_OF_THE_RATE = ("invalid", "not_applicable")
+
+
 def _rate(values: list[float]) -> dict:
     return {
         "mean": round(sum(values) / len(values), 4) if values else None,
@@ -134,12 +251,12 @@ def aggregate(runs: list[list[dict]]) -> dict:
     """
     rates = []
     for rows in runs:
-        valid = [r for r in rows if r["status"] != "invalid"]
+        valid = [r for r in rows if r["status"] not in OUT_OF_THE_RATE]
         rates.append(
             sum(r["status"] == "passed" for r in valid) / len(valid) if valid else 0.0
         )
     rows = [r for run in runs for r in run]
-    valid = [r for r in rows if r["status"] != "invalid"]
+    valid = [r for r in rows if r["status"] not in OUT_OF_THE_RATE]
     # "the share of tasks with the required tools called": over the tasks that require tools (their
     # `tools_called` checks), MCP ones separately; an error row is not a pass (review I4)
     required = [r for r in valid if r.get("required") and r["status"] != "error"]
@@ -154,7 +271,7 @@ def aggregate(runs: list[list[dict]]) -> dict:
     ]
     ignoring_tools = []  # for the ablations: a pass if only tool checks failed (review I7)
     for run_rows in runs:
-        v = [r for r in run_rows if r["status"] != "invalid"]
+        v = [r for r in run_rows if r["status"] not in OUT_OF_THE_RATE]
         ok = [
             r["status"] == "passed" or set(r.get("failed", [])) <= set(TOOL_CHECKS)
             for r in v
@@ -181,6 +298,7 @@ def aggregate(runs: list[list[dict]]) -> dict:
         "usd": round(sum(r["usd"] for r in rows), 6),
         "stops": stops,
         "invalid": sum(r["status"] == "invalid" for r in rows),
+        "not_applicable": sum(r["status"] == "not_applicable" for r in rows),
         "errors": sum(r["status"] == "error" for r in rows),
     }
 
@@ -280,11 +398,12 @@ async def run_task(
     run_dir: Path,
     *,
     langfuse: Any = None,
+    queue: bool = False,
 ) -> tuple[TaskRun, Tracer]:
     store = Store(run_dir / "db" / f"{task['id']}.db")
     trace_path = run_dir / "traces" / f"{task['id']}.jsonl"
     tracer = Tracer(trace_path, langfuse=langfuse)
-    confirm = ScriptedConfirm()
+    confirm = confirm_for(task, store, run_dir / "db", queue=queue)
     session = make_session(task, store, tracer, confirm)
     answers, results, command_outputs = [], [], []
     for i, script in enumerate(task["sessions"]):
@@ -296,6 +415,7 @@ async def run_task(
                 continue
             confirm.answers = list(step.get("confirm", []))
             result = await session.ask(step["user"])
+            confirm.after_turn()  # --queue: the person decides the turn's approvals
             answers.append(result.answer)
             results.append(result)
             if result.error:
@@ -303,6 +423,8 @@ async def run_task(
         if results and results[-1].error:
             break
     session.close()
+    if isinstance(confirm, ScriptedQueue):
+        confirm.close()
     lines = (
         trace_path.read_text(encoding="utf-8").splitlines()
         if trace_path.exists()
@@ -331,12 +453,34 @@ async def run_task(
 
 
 async def task_row(
-    task: dict, make: Callable, run_dir: Path, *, langfuse: Any = None
+    task: dict,
+    make: Callable,
+    run_dir: Path,
+    *,
+    langfuse: Any = None,
+    queue: bool = False,
 ) -> dict:
     """Run and score one task; an exception makes it `error` and the run goes on (final review)."""
     started = time.perf_counter()
+    why = queue_not_applicable(task) if queue else None
+    if why:  # not run: a failure here would say nothing about the model
+        return {
+            "id": task["id"],
+            "kind": task["kind"],
+            "status": "not_applicable",
+            "failed": [],
+            "error": why,
+            "stops": [],
+            "steps": 0,
+            "usd": 0.0,
+            "seconds": 0.0,
+            "tools": [],
+            "answers": [],
+        }
     try:
-        run, tracer = await run_task(task, make, run_dir, langfuse=langfuse)
+        run, tracer = await run_task(
+            task, make, run_dir, langfuse=langfuse, queue=queue
+        )
     except Exception as error:  # noqa: BLE001 - one broken task must not lose the others' results
         trace_path = run_dir / "traces" / f"{task['id']}.jsonl"
         traces = (
@@ -439,8 +583,12 @@ def _session_factory(
     def make(
         task: dict, store: Store, tracer: Tracer, confirm: ScriptedConfirm
     ) -> AgentSession:
+        task_cfg = task_config(cfg, task)
+        propose = getattr(confirm, "propose", None)  # --queue (Task 33.4)
+        if propose is not None:
+            task_cfg = task_cfg.model_copy(update={"autonomy": "queue"})
         return AgentSession(
-            task_config(cfg, task),
+            task_cfg,
             llm=llm,
             index=index,
             store=store,
@@ -457,6 +605,7 @@ def _session_factory(
             candidates_path=(run_dir or Path(".")) / "feedback_candidates.jsonl",
             mcp=mcp_for(task.get("team", "data-platform")),
             ablation=ablation,
+            propose=propose,
         )
 
     return make
@@ -507,6 +656,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument(
         "--no-memory", action="store_true", help="ablation: no memory block, no history"
+    )
+    p.add_argument(
+        "--queue",
+        action="store_true",
+        help="HW 4: confirm tasks run with the approval queue (spec §9)",
     )
     p.add_argument(
         "--aggregate", nargs="+", metavar="RUN_DIR", help="metrics over these run dirs"
@@ -568,8 +722,13 @@ async def _run(args, cfg, llm, index, rag_cfg, tasks, mcp_for) -> int:
         await estimate(tasks, cfg, llm, lambda: probe.tools)
         return 0
 
-    label = cfg.prompt_version + (
-        f"-{args.ablation.replace('_', '-')}" if args.ablation else ""
+    queue = getattr(
+        args, "queue", False
+    )  # a Namespace built by a caller may not name it
+    label = (
+        cfg.prompt_version
+        + (f"-{args.ablation.replace('_', '-')}" if args.ablation else "")
+        + ("-queue" if queue else "")
     )
     run_dir = next_run_dir(RESULTS, datetime.now().date(), label)
     run_dir.mkdir(parents=True)
@@ -584,7 +743,13 @@ async def _run(args, cfg, llm, index, rag_cfg, tasks, mcp_for) -> int:
         ablation=args.ablation,
     )
     summary = await run_tasks(
-        tasks, make, run_dir, cfg, args.ablation, langfuse=make_langfuse()
+        tasks,
+        make,
+        run_dir,
+        cfg,
+        args.ablation,
+        langfuse=make_langfuse(),
+        queue=queue,
     )
     print(
         f"passed {summary['passed']}/{summary['total']} · ${summary['usd']:.4f} · {run_dir}"
@@ -605,6 +770,7 @@ def write_summary(
     rows: list[dict],
     *,
     complete: bool,
+    queue: bool = False,
 ) -> dict:
     summary = {
         "complete": complete,  # false while the run goes on, and for good if it was interrupted
@@ -615,10 +781,12 @@ def write_summary(
         "tasks": rows,
         "passed": sum(r["status"] == "passed" for r in rows),
         "invalid": sum(r["status"] == "invalid" for r in rows),
+        "not_applicable": sum(r["status"] == "not_applicable" for r in rows),
         "errors": sum(r["status"] == "error" for r in rows),
         "total": len(rows),
         "usd": round(sum(r["usd"] for r in rows), 6),
         "ablation": ablation,
+        "queue": queue,  # HW 4: run with the approval queue (Task 33.4), apart from the gate
         "max_tokens_per_call": cfg.max_tokens_per_call,  # review M8: v3-run2 had 4000, run3 8000
         "limits": cfg.limits.model_dump(),
         "metrics": aggregate([rows]) if rows else {},
@@ -638,18 +806,21 @@ async def run_tasks(
     ablation: str | None,
     *,
     langfuse: Any = None,
+    queue: bool = False,
 ) -> dict:
     """Run and score every task; the summary on disk always holds the tasks finished so far."""
     rows: list[dict] = []
-    summary = write_summary(run_dir, cfg, ablation, rows, complete=False)
+    summary = write_summary(run_dir, cfg, ablation, rows, complete=False, queue=queue)
     for n, task in enumerate(tasks, 1):
-        row = await task_row(task, make, run_dir, langfuse=langfuse)
+        row = await task_row(task, make, run_dir, langfuse=langfuse, queue=queue)
         rows.append(row)
         failed = ",".join(row.get("failed", [])) or row.get("error", "-")[:30]
         print(
             f"{task['id']:6s} {row['status']:8s} {failed:30s} steps {row['steps']:2d}  ${row['usd']:.4f}"
         )
-        summary = write_summary(run_dir, cfg, ablation, rows, complete=n == len(tasks))
+        summary = write_summary(
+            run_dir, cfg, ablation, rows, complete=n == len(tasks), queue=queue
+        )
     return summary
 
 

@@ -203,3 +203,17 @@ async def test_remember_needs_the_whole_word():
     )
     assert out.text.startswith("NOT DONE")
     assert store.facts() == {}
+
+
+async def test_remember_in_queue_mode_is_not_done_and_facts_are_unchanged():
+    # spec §16, D46: over the API `remember` writes nothing, whatever the user typed
+    store = Store(":memory:")
+    outcome = await _remember(
+        store,
+        "my region is eu-central-1",
+        autonomy="queue",
+        key="region",
+        value="eu-central-1",
+    )
+    assert outcome.text.startswith("NOT DONE: memory is switched off")
+    assert store.facts() == {}

@@ -24,6 +24,7 @@ from src.agent.findings import (
     BP_PATTERN,
     Confirm,
     FindingContext,
+    Proposal,
     make_record_finding,
     normalize_bp,
 )
@@ -36,7 +37,7 @@ from src.agent.search_tool import (
     load_supersedes,
 )
 from src.agent.store import Store
-from src.agent.tools import ToolEntry, load_descriptions, tool_spec
+from src.agent.tools import ToolEntry, ToolOutcome, load_descriptions, tool_spec
 from src.agent.tracing import RequestTrace, Tracer
 from src.rag.config import RagConfig, load_config
 from src.rag.index import Index
@@ -95,6 +96,8 @@ class AgentSession:
         candidates_path: Path = Path("evals/agent/feedback_candidates.jsonl"),
         ablation: str | None = None,  # "fixed_rag" or "no_memory" (spec §13, Task 25.2)
         today_fn: Callable[[], date] = date.today,
+        # HW 4: with autonomy `queue`, what record_finding hands a validated finding to
+        propose: Callable[[Proposal], ToolOutcome] | None = None,
     ):
         self.cfg = cfg
         self.llm = llm
@@ -124,6 +127,7 @@ class AgentSession:
         # cfg.today is frozen for the prompt and the editions (§10); purge, finding dates and
         # episodes use the real date (final review, finding 4)
         self.today_fn = today_fn
+        self.propose = propose
         self.blocked_docs: set[str] = set(self.supersedes) | {OVERLAY_DOC}
         # ids of current documents only: not of the planted chunk or a superseded edition (review M9)
         self.known_bp = best_practice_ids(
@@ -174,6 +178,7 @@ class AgentSession:
             today=self.today_fn(),
             faults=self.faults,
             rejected=self._rejection,
+            propose=self.propose,
         )
         local = {
             "search_corpus": ToolEntry(
