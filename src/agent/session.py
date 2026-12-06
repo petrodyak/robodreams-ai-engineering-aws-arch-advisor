@@ -98,6 +98,8 @@ class AgentSession:
         today_fn: Callable[[], date] = date.today,
         # HW 4: with autonomy `queue`, what record_finding hands a validated finding to
         propose: Callable[[Proposal], ToolOutcome] | None = None,
+        # HW 4: the service's check of retrieved text (spec §10); off in the CLI and the evals
+        chunk_guard: Callable[[str], str | None] | None = None,
     ):
         self.cfg = cfg
         self.llm = llm
@@ -128,6 +130,7 @@ class AgentSession:
         # episodes use the real date (final review, finding 4)
         self.today_fn = today_fn
         self.propose = propose
+        self.chunk_guard = chunk_guard
         self.blocked_docs: set[str] = set(self.supersedes) | {OVERLAY_DOC}
         # ids of current documents only: not of the planted chunk or a superseded edition (review M9)
         self.known_bp = best_practice_ids(
@@ -166,6 +169,7 @@ class AgentSession:
             rag_cfg=self.rag_cfg,
             relevance_threshold=self.cfg.relevance_threshold,
             supersedes=self.supersedes,
+            chunk_guard=self.chunk_guard,
         )
         self.findings_ctx = FindingContext(
             store=self.store,

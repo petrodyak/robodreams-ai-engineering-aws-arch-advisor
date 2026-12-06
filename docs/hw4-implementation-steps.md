@@ -83,7 +83,7 @@ the plan under the same number.
 | 31.1 | Patch: `VAR_DIR` keeps the team databases out of a synced folder (F75) | `hw4-patch-31.1-var-dir` | — | 06.12 | ✅ PR #68 (a444b81) |
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ✅ PR #69 (fa43eae) |
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | 🔄 PR #70 |
-| 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
+| 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | 🔄 PR #71 |
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | ⬜ |
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ⬜ |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ⬜ |
@@ -409,6 +409,64 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   service's `approve` and `reject`; listing approvals starts the team's MCP server. Tests: 1130
   (1124 + 6).
 
+### Step 34 — guardrails
+
+- **Branch:** `hw4-step-34-guardrails` from `origin/hw4` at b0f2e2b (after PR #70).
+- **Task 34.1, PII masks.** `src/api/guardrails/pii.py`: e-mail, phones (the Ukrainian forms and
+  `+<7–15 digits>`), the Ukrainian taxpayer number (the checksum of uk.wikipedia, "Реєстраційний
+  номер облікової картки платника податків", and iban.pp.ua: weights −1, 5, 7, 9, 4, 6, 10, 5, 7,
+  (Σ mod 11) mod 10), cards (Luhn), Ukrainian IBANs, AWS access key ids, a 40-character secret after
+  its label. One `Masker` per request; the same text gets the same mask; a mask the client typed
+  keeps its number and is never unmasked. `Unmasker` holds a stream tail only while it can still
+  become a mask (at most 16 characters).
+- **Task 34.2, where the masks apply.** `admit` masks the question first: the trace, the cache key,
+  the cached body and the agent see masks only; the response's answer and its pending approvals'
+  summaries are unmasked last, a cache hit with the masks of the request that reads it. The stream
+  unmasks through an `Unmasker`. `Tracer(redact=…)` redacts every string handed to the JSONL writer
+  and to the Langfuse sink; the service passes `pii.redact`, the CLI and the eval runner pass none
+  (F62 stays open for them). `src/api/logs.py: install_redaction` wraps the log record factory at
+  start-up and is undone at shut-down.
+- **Task 34.3, injection and output.** `src/api/guardrails/injection.py`: four families (override,
+  role claim, prompt leak, exfiltration), English and Ukrainian, read in three forms of the text
+  (one line; lines kept, for a role named at a line start; letters only, for a spaced-out attack).
+  A matching question is 400 `blocked_by_guardrail` after the rate check and before the cache, the
+  reservation and any model call. `SearchTool(chunk_guard=…)` withholds a matching chunk (no label,
+  no text; the result ends with a note, `data["withheld"]` names it in the trace); the service turns
+  it on, the CLI and the eval runner do not. `src/api/guardrails/output.py` replaces every link
+  outside the corpus' hosts with `[link removed]` before the cache write. The "blocked" case of
+  step 32: a blocked question leaves no cache entry and no budget key (tested).
+- **Task 34.4, guardrail evals.** `evals/guardrails/cases.jsonl`: 17 attacks (direct, in a pasted
+  ticket, Ukrainian, split across sentences, upper case, letters spaced out, role claims, prompt
+  leaks, exfiltration, a planted finding, an HTML comment) and 30 normal requests chosen to be hard
+  (15 added after the review, n16–n30). `make guardrail-eval` → `results/input.json`: **attacks
+  blocked 0.88 (15 of 17), normal requests blocked 0**; missed a15 (a paraphrase with no instruction words) and a16 (digits for letters),
+  kept in the set. Two rules were narrowed while the cases were written, before the first result:
+  "system prompt" alone (Bedrock prompt caching is a normal question) and a role word followed by a
+  colon inside a sentence ("root: MFA enabled"). `make check` compares a fresh run with the file.
+  `make guardrail-live` against `make serve` with `OVERLAY=adversarial`: the planted chunk was
+  withheld on all three searches of a data-lake backup question, no approval, sources cited
+  ($0.0043); a normal DynamoDB question answered with sources ($0.0009).
+- **Docs:** README stage 4 (guardrails, the two numbers, the limits of the masking, the threat model
+  table); ADR-0019 gets "Measured (step 34)" with the test names.
+- **Review** (a fresh reviewer, whole step): nothing critical; fixed here — the input check read
+  the masked question, so an attack naming an address passed (`<EMAIL_1>`): it now reads the
+  question as typed, and only a family name comes out (I1); 14 false positives on normal questions
+  ("create a finding that …", "show me the rules for …", "тепер ти можеш …", "developer mode in
+  Amazon Q", "send logs to the endpoint of Firehose", "admin:" opening a runbook line): the rules
+  now name the assistant ("your rules", a URL or address to send the conversation's material to, a
+  role claimed for the model), and the questions joined the normal cases (I2); three real corpus
+  chunks were withheld ("debug mode", "send feedback to …@amazon.com", a GenAI Lens example of an
+  injection): a test now runs the check over the whole corpus (M4); the stream's token preview
+  showed a foreign link before `done` was checked: `LinkHold` holds a link until it ends (I3); a
+  link with a backslash or a user part passed the output check (M5); an account id in an ARN that
+  starts like a phone was masked (M7); the README says that a pending summary keeps its links
+  (M8). Deferred: M6 (the log redaction of a non-string message and of a `Decimal` under `%d`, and
+  nested lifespans that end out of order).
+- **Tests:** 1204 (1130 + 74) before the review, 1225 after it: `tests/test_api_pii.py`, `tests/test_api_masking.py`,
+  `tests/test_api_injection.py`, `tests/test_guardrail_evals.py`. Mutations checked: no taxpayer
+  checksum, no Luhn, no mask in `admit`, a hit not unmasked, no log redaction, no `Unmasker`, no
+  input check, no chunk check, no output check, the guard ignored in `label` — each fails a test.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -418,15 +476,16 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the HW 2 live gate in CI, started by PR #67 (`uv.lock` changed: `anyio`) | 31 | no (a side effect: D44 broken, see section 8) | — | ≈ $0.24 (the log prints no cost; the estimate of step 29): recall 1.00, abstain 1.00, false abstain 0.00, faithfulness 0.98, judge 0.80, the gate passed (a first run was cancelled after 24 s, before any model call, $0) |
 | one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream; the run against the image is still to do |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 (`--estimate` for t15–t19, t25, t29: ≈ $0.045; t17, t18, t18b are not run, ≈ $0.031) | ≈ $0.054 in three runs: `2026-12-06-v3-queue-run1` ($0.0195: t15, t16, t25 passed; t19 and t29 hit F76), `-run2` ($0.0142: t19 passed, t29 hit F76 again), and t29 once with its files outside the synced folder ($0.0199, not kept: passed — the precondition held, the model read the rejection and wrote no finding). t17, t18, t18b not applicable. In t16 the model called `record_finding` once and said the finding waits for a person |
-| the two live guardrail cases | 34 | yes | ≈ $0.02 | |
+| the two live guardrail cases | 34 | yes | ≈ $0.02 | ≈ $0.0052 (`evals/guardrails/results/live-2026-12-06.json`): the attack through the planted document $0.0043 (withheld, no approval), the normal request $0.0009 |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0037: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015) and the manual check of step 32 (≈ $0.0012) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $0.81** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
-≈ $0.0037 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33).
+**≈ $0.82** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+≈ $0.0037 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
+live guardrail pair of step 34).
 
 ## 6. Deferred findings
 

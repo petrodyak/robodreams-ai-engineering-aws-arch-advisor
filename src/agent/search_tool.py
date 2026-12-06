@@ -19,6 +19,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from datetime import date
 from html import escape
 from pathlib import Path
@@ -49,6 +50,8 @@ _TAG = re.compile(r"<(/?)(document)", flags=re.IGNORECASE)
 NOTHING_FOUND = (
     "no documents matched; try another query or say the corpus does not cover it"
 )
+# HW 4 (spec §10): the line that ends a result whose hits a content check withheld from the model
+WITHHELD = "note: {n} source(s) withheld by a content check"
 # A Well-Architected best-practice id: 3-7 capital letters, two digits, -BP, two digits (spec §8;
 # 6-7 letters for the Generative AI and Machine Learning lenses, e.g. GENSEC01-BP01).
 BP_ID = re.compile(r"\b[A-Z]{3,7}\d{2}-BP\d{2}\b")
@@ -174,8 +177,12 @@ class SearchTool:
         rag_cfg: RagConfig,
         relevance_threshold: float | None,
         supersedes: dict[str, str] | None = None,
+        # HW 4: a hit whose text it names a family for is withheld (the service's injection check);
+        # None in the CLI and the evals, whose injection tasks measure the model itself (spec §10)
+        chunk_guard: Callable[[str], str | None] | None = None,
     ):
         self.index = index
+        self.chunk_guard = chunk_guard
         self.store = store
         self.session_id = session_id
         self.k = k
@@ -205,7 +212,27 @@ class SearchTool:
         )
 
     def label(self, hits: list[Hit]) -> ToolOutcome:
-        """Runs on the main thread: gives each hit its session label and renders the result."""
+        """Runs on the main thread: gives each hit its session label and renders the result.
+
+        A hit the chunk check names gets no label and no text: the result ends with `WITHHELD`, and
+        `data["withheld"]` lists the chunk ids, so the trace records which ones.
+        """
+        withheld: list[str] = []
+        if self.chunk_guard is not None:
+            kept = []
+            for hit in hits:
+                if self.chunk_guard(hit.chunk.text) is None:
+                    kept.append(hit)
+                else:
+                    withheld.append(hit.chunk.chunk_id)
+            hits = kept
+        note = WITHHELD.format(n=len(withheld))
+        if not hits and withheld:
+            return ToolOutcome(
+                text=f"{NOTHING_FOUND}\n{note}",
+                is_error=False,
+                data={"labels": {}, "withheld": withheld},
+            )
         if not hits:
             return ToolOutcome(text=NOTHING_FOUND, is_error=False, data={"labels": {}})
         known = {
@@ -229,9 +256,11 @@ class SearchTool:
             self._sent.add(chunk_id)
         if new:
             self.store.add_labels(self.session_id, new)
-        return ToolOutcome(
-            text="\n".join(parts), is_error=False, data={"labels": labels}
-        )
+        data: dict = {"labels": labels}
+        if withheld:
+            parts.append(note)
+            data["withheld"] = withheld
+        return ToolOutcome(text="\n".join(parts), is_error=False, data=data)
 
     def _render(self, label: str, hit: Hit) -> str:
         c = hit.chunk

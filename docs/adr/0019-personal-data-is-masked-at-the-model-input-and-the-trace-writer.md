@@ -47,3 +47,20 @@ Decided in the spec (D37, 05.12).
 - Two clients who ask the same question with different phone numbers share one cache entry and each
   gets back their own number: the cache never stores what was masked.
 - F62 is closed for the service and stays open for the CLI.
+
+## Measured (step 34, 06.12)
+
+- `tests/test_api_pii.py::test_each_kind_is_caught` plants every kind and asserts each is masked
+  (the positive control); `test_what_is_not_personal_data_stays` keeps account ids, best-practice
+  ids, dates, quotas and Regions as they are. Disabling the taxpayer checksum or the Luhn check
+  fails a test.
+- `tests/test_api_masking.py::test_the_model_the_trace_and_the_log_see_masks_only` sends a phone, a
+  taxpayer number and an e-mail address through `/v1/ask` and finds masks only in what the model
+  received, in the trace file and in the captured log;
+  `test_both_exits_of_the_tracer_are_redacted` reads the JSONL file and a recording sink;
+  `test_a_log_line_with_personal_data_comes_out_masked` is the positive control for the log;
+  `test_two_clients_with_different_phones_share_one_entry_and_get_their_own_values` and
+  `test_the_stream_never_sends_half_a_mask` cover the way out.
+- The log is redacted by wrapping the record factory, not by a filter: a filter on the root logger
+  is not applied to the records of child loggers. The arguments keep their shape, because uvicorn's
+  access formatter unpacks them. A traceback's text is not redacted.
