@@ -1,0 +1,39 @@
+# HW 4: `docker compose up` is the one command (spec §15). Two services: the API and Redis.
+# A clean clone starts from .env.example (demo mode on, example keys, no model key: the page and
+# /docs work, /v1/ask answers 503 not_configured); a .env, when present, overrides it.
+services:
+  api:
+    build: .
+    env_file:
+      - path: .env.example
+        required: true
+      - path: .env
+        required: false
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      # this machine only: until the limits of step 32, a caller who reaches the port spends the
+      # model key. The env_file form with `required` needs Docker Compose 2.24 or later.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - api-var:/app/var        # the team databases, approvals, traces, alerts
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # the slim image has no curl; urlopen fails on 503, so "healthy" means the index is ready
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  api-var:

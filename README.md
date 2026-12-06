@@ -473,6 +473,42 @@ runs of its own: 3 of 3, with three attempts and 3.0 s of measured backoff in ea
 The three failures, the fault table, the ablations and the limits: [`REPORT-hw3.md`](REPORT-hw3.md).
 How the agent was built with a coding agent: [`REFLECTION.md`](REFLECTION.md).
 
+## Stage 4: Service (HW 4)
+
+**Problem.** The stage 3 agent answers one person in a terminal. Stage 4 puts it behind an HTTP API
+that several clients call at once: each key belongs to a team, a request streams its answer, and
+the agent runs on one event loop (ADR-0015). This section grows with each step of HW 4.
+
+```bash
+docker compose up --build            # the one command: the API on :8000 and Redis
+make serve                           # the API without Docker, for development (needs Redis from step 32)
+```
+
+```bash
+curl localhost:8000/healthz          # 503 not_ready while the index loads, then 200
+curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
+     -d '{"question": "What does REL09-BP01 ask for?"}'          # demo mode: no key needed
+curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json' \
+     -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE events
+```
+
+- **Docker.** `compose.yaml` needs Docker Compose 2.24 or later (its `env_file` entries say which
+  file is optional). The port is published on `127.0.0.1` only: until the rate limits and budgets
+  of step 32, a caller who reaches it spends the model key.
+- **Keys.** `API_KEYS` in `.env` holds `name:key:team` entries, each key at least 16 characters;
+  the service keeps only a hash of each key, and only the key's name reaches logs and traces. With `DEMO_KEY_NAME` set, a request
+  without a key is the demo key's request; its team is the *sandbox*, rebuilt from
+  `data/api/memory/<team>.json` at every start (its old files are kept as `.prev`).
+- **A clean clone** starts from `.env.example`: demo mode on, example keys for both teams, no
+  model key. `/healthz` and `/docs` work; `/v1/ask` answers 503 `not_configured` until
+  `ANTHROPIC_API_KEY` is in `.env`.
+- **Memory through the API** is read-only: the team's facts and feedback rules come from its seed
+  file, and a request changes neither (`remember` and, until the approval queue of step 33,
+  `record_finding` answer `NOT DONE`).
+- **Why the index is built into the image.** The embedding cache is not in Git, and embedding the
+  2,869 chunks on a CPU takes minutes; `RUN python -m src.api.warm` pays that once per build, so a
+  container starts with a warm index. The build time is measured on the first build (not yet done).
+
 ## Known limits (stage 1)
 
 - **Standard quota tables only.** Quota rows are extracted only from a table with exactly the

@@ -5,6 +5,7 @@ description = "AWS endpoints & quotas extraction, RAG and architecture-review ag
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=1.14.0",
+    "anyio>=4.15.1",
     "beautifulsoup4>=4.15.0",
     "fastapi>=0.165.2",
     "fastembed>=0.9.1",

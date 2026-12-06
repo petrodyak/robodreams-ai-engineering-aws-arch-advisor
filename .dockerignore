@@ -1,0 +1,21 @@
+# secrets and local state never enter the image (spec §15)
+.env
+var/
+.git
+.venv
+.cache
+.superpowers
+__pycache__
+*.pyc
+# large or reproducible data the service does not read
+data/source/
+data/pool/
+data/raw/
+data/holdout/
+data/rag/raw/
+# not part of the service
+results/
+evals/
+tests/
+reviews/
+docs/

@@ -1,0 +1,100 @@
+"""config/api.yaml and the environment → Settings (spec §7, §15, Task 31.1)."""
+
+import logging
+from pathlib import Path
+
+import pytest
+from dotenv import dotenv_values
+
+from src.api.settings import KeyLimits, load_settings
+
+ENV = {
+    "API_KEYS": "demo:k-demo-0123456789:data-platform,pay-ci:k-pay-0123456789:payments",
+    "DEMO_KEY_NAME": "demo",
+}
+
+
+def test_config_api_yaml_loads_with_the_values_of_the_plan():
+    api = load_settings(ENV).api
+    assert api.default_limits == KeyLimits(requests_per_minute=20, daily_usd=1.00)
+    assert api.key_limits["demo"] == KeyLimits(requests_per_minute=20, daily_usd=0.50)
+    assert api.key_limits["bench"] == KeyLimits(requests_per_minute=600, daily_usd=2.00)
+    assert (api.cache_ttl_s, api.cache_stale_s) == (3600, 86400)
+    assert (api.ask_max_seconds, api.max_question_chars) == (90, 4000)
+    assert (api.max_concurrent_runs, api.run_wait_s) == (4, 5)
+    assert (api.max_concurrent_jobs, api.job_ttl_s) == (2, 86400)
+    assert (api.circuit_failures, api.circuit_open_s) == (3, 30)
+    assert (api.alert_window_s, api.alert_min_calls) == (300, 5)
+    assert (api.alert_failure_share, api.alert_every_s) == (0.2, 30)
+    assert api.var_dir == Path("var/api")
+
+
+def test_the_environment_switches(tmp_path):
+    s = load_settings(
+        {
+            **ENV,
+            "UI_ENABLED": "1",
+            "REDIS_URL": "redis://redis:6379/0",
+            "ALERT_WEBHOOK_URL": "http://hook",
+            "FAULTS": "503:model",
+            "OVERLAY": "adversarial",
+            "CACHE": "off",
+            "ANTHROPIC_API_KEY": "sk-x",
+        }
+    )
+    assert s.ui_enabled and s.overlay and s.model_configured and not s.cache_enabled
+    assert s.redis_url == "redis://redis:6379/0"
+    assert s.alert_webhook_url == "http://hook"
+    assert [(f.kind, f.tool) for f in s.faults] == [("503", "model")]
+
+
+def test_the_defaults_of_a_bare_environment():
+    s = load_settings({})
+    assert s.keys.names == [] and s.demo_key_name is None and s.sandbox_team is None
+    assert not s.ui_enabled and not s.overlay and not s.model_configured
+    assert s.cache_enabled and s.faults == [] and s.alert_webhook_url is None
+    assert s.redis_url == "redis://localhost:6379/0"
+
+
+def test_a_team_without_a_folder_stops_the_start(tmp_path):
+    (tmp_path / "data-platform").mkdir()
+    with pytest.raises(ValueError, match="payments"):
+        load_settings(ENV, registry=tmp_path)
+
+
+def test_a_demo_key_name_that_names_no_key_stops_the_start():
+    with pytest.raises(ValueError, match="DEMO_KEY_NAME"):
+        load_settings({**ENV, "DEMO_KEY_NAME": "nobody"})
+
+
+def test_a_malformed_key_table_stops_the_start():
+    with pytest.raises(ValueError):
+        load_settings({"API_KEYS": "a:b"})
+
+
+def test_limits_for_a_key_that_does_not_exist_are_a_warning_and_no_keys_at_all_still_start(
+    caplog,
+):
+    with caplog.at_level(logging.WARNING):
+        s = load_settings({})
+    assert "bench" in caplog.text and "demo" in caplog.text
+    assert s.keys.names == []
+
+
+def test_limits_for_falls_back_to_the_default():
+    s = load_settings(ENV)
+    assert s.limits_for("demo").daily_usd == 0.50
+    assert s.limits_for("pay-ci") == s.api.default_limits
+
+
+def test_the_sandbox_team_is_the_demo_keys_team_and_none_with_demo_mode_off():
+    assert load_settings(ENV).sandbox_team == "data-platform"
+    assert load_settings({**ENV, "DEMO_KEY_NAME": ""}).sandbox_team is None
+
+
+def test_env_example_starts_in_demo_mode_with_a_key_for_each_team():
+    env = {k: v for k, v in dotenv_values(".env.example").items() if v is not None}
+    s = load_settings(env)
+    assert s.sandbox_team == "data-platform"
+    assert s.keys.teams == {"data-platform", "payments"}
+    assert not s.model_configured

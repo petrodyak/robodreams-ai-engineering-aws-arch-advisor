@@ -429,3 +429,34 @@ def test_any_trace_write_failure_still_closes_the_langfuse_trace(
     ):
         t.end(_result())
     assert sink.calls == ["start", "end"]
+
+
+def test_a_service_line_names_the_key_the_endpoint_and_the_job(tmp_path: Path):
+    """HW 4 (Task 31.4): the service puts the key's name, never the key, into its lines."""
+    path = tmp_path / "api.jsonl"
+    meta = {"key_name": "pay-ci", "endpoint": "/v1/ask", "job_id": None}
+    with Tracer(path).request(0, "q", meta) as t:
+        t.end(_result())
+    [line] = _lines(path)
+    assert set(line) == set(TRACE_KEYS)
+    assert (line["key_name"], line["endpoint"], line["job_id"]) == (
+        "pay-ci",
+        "/v1/ask",
+        None,
+    )
+
+
+def test_a_line_of_the_cli_has_the_service_keys_empty(tmp_path: Path):
+    path = tmp_path / "chat.jsonl"
+    with Tracer(path).request(1, "q", META) as t:
+        t.end(_result())
+    [line] = _lines(path)
+    assert (line["key_name"], line["endpoint"], line["job_id"]) == (None, None, None)
+
+
+def test_the_caller_may_give_the_trace_its_id(tmp_path: Path):
+    """The service decides a request's id when the request arrives (the X-Trace-Id header)."""
+    path = tmp_path / "api.jsonl"
+    with Tracer(path).request(0, "q", {"trace_id": "abc123"}) as t:
+        t.end(_result())
+    assert t.trace_id == "abc123" and _lines(path)[0]["trace_id"] == "abc123"

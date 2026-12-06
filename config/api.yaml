@@ -1,0 +1,36 @@
+# HW 4 service settings (spec §7, §8, §9, §11, §12). Read by src/api/settings.py; every field is
+# required. The numbers start from the spec and are tuned after the first runs (spec §24).
+# The model, its effort and the per-request limits of the agent stay in config/agent.yaml.
+
+# limits per key name (spec §8): requests a minute, dollars a day
+default_limits: {requests_per_minute: 20, daily_usd: 1.00}
+key_limits:
+  demo: {requests_per_minute: 20, daily_usd: 0.50}     # the page: anyone who reaches it
+  bench: {requests_per_minute: 600, daily_usd: 2.00}   # the benchmark of step 37
+
+# answer cache (spec §8)
+cache_ttl_s: 3600           # a cached answer is served for an hour
+cache_stale_s: 86400        # an expired entry stays a day, for a degraded answer (spec §12)
+
+# one question (spec §7): shorter than a review, which keeps max_seconds of config/agent.yaml
+ask_max_seconds: 90
+max_question_chars: 4000
+
+# concurrency (spec §7, §9)
+max_concurrent_runs: 4      # agent runs in progress at once
+run_wait_s: 5               # how long a request waits for a run slot before 503 busy
+max_concurrent_jobs: 2      # review jobs in progress at once
+job_ttl_s: 86400            # how long a job record is kept
+
+# failover (spec §12)
+circuit_failures: 3         # failed model calls in a row that open the circuit
+circuit_open_s: 30          # how long it stays open; also the Retry-After of provider_unavailable
+
+# alert (spec §11)
+alert_window_s: 300         # the failure share is computed over the last five minutes
+alert_min_calls: 5          # no alert on fewer requests than this in the window
+alert_failure_share: 0.2
+alert_every_s: 30           # at most one alert this often
+
+# state: one SQLite file per team, approvals, alerts (spec §7, ADR-0017); not in Git
+var_dir: var/api

@@ -1,0 +1,181 @@
+"""`POST /v1/ask`: schema, keys, demo mode, errors, trace (spec §3, §7, Task 31.4)."""
+
+import json
+
+import pytest
+
+from src.api.deps import AdmissionDep, get_llm
+from src.api.errors import ApiError
+from src.api.schemas import MAX_QUESTION_CHARS, AskResponse
+from src.api.settings import load_settings
+from tests.agent_fixtures import FakeLLM, turn
+from tests.api_fixtures import KEY, app_client, search_turn
+
+QUESTION = {"question": "How do I back up DynamoDB?"}
+
+
+def answering(*turns):
+    return lambda: FakeLLM(*turns)
+
+
+@pytest.fixture
+def client(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = answering(
+            search_turn(), turn("Use backups [S1].")
+        )
+        yield c
+
+
+def test_ask_answers_with_the_schema_of_the_spec(client):
+    r = client.post("/v1/ask", json=QUESTION, headers=KEY)
+    body = r.json()
+    assert r.status_code == 200 and set(body) == set(AskResponse.model_fields)
+    assert body["stop"] == "answer" and body["trace_id"] == r.headers["X-Trace-Id"]
+    assert body["answer"] == "Use backups [S1]."
+    assert [s["label"] for s in body["sources"]] == ["S1"]
+    assert body["partial"] is False and body["cached"] is False
+    assert body["usage"] == {"input_tokens": 2000, "output_tokens": 200, "steps": 2}
+    assert body["cost_usd"] == pytest.approx(0.002)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"question": ""},
+        {"question": "   "},
+        {"question": "x" * (MAX_QUESTION_CHARS + 1)},
+        {"question": "q", "extra": 1},
+        {"question": 5},
+    ],
+)
+def test_a_body_that_does_not_fit_is_422_never_500(client, body):
+    r = client.post("/v1/ask", json=body, headers=KEY)
+    assert r.status_code == 422
+    assert "detail" in r.json() and r.headers["X-Trace-Id"]
+
+
+def test_a_body_that_is_not_json_is_422(client):
+    r = client.post(
+        "/v1/ask",
+        content=b"not json",
+        headers={**KEY, "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422
+
+
+def test_the_schema_limit_is_the_config_value():
+    assert load_settings({}).api.max_question_chars == MAX_QUESTION_CHARS
+
+
+def test_no_key_is_401_and_a_wrong_key_is_401(tmp_path):
+    with app_client(tmp_path, demo=False) as (c, _app):
+        missing = c.post("/v1/ask", json=QUESTION)
+        wrong = c.post("/v1/ask", json=QUESTION, headers={"X-API-Key": "nope"})
+    assert missing.status_code == 401 and wrong.status_code == 401
+    assert missing.json()["error"]["code"] == "missing_key"
+    assert wrong.json()["error"]["code"] == "unknown_key"
+    for r in (missing, wrong):
+        assert r.json()["error"]["trace_id"] == r.headers["X-Trace-Id"]
+        assert "Retry-After" not in r.headers
+
+
+def test_demo_mode_answers_a_request_without_a_key(client, tmp_path):
+    r = client.post("/v1/ask", json=QUESTION)
+    assert r.status_code == 200
+    line = json.loads((tmp_path / "traces" / "api.jsonl").read_text().splitlines()[-1])
+    assert line["key_name"] == "demo" and line["team"] == "data-platform"
+
+
+def test_the_request_wrote_one_trace_line_with_the_key_name_not_the_key(
+    client, tmp_path
+):
+    r = client.post("/v1/ask", json=QUESTION, headers=KEY)
+    text = (tmp_path / "traces" / "api.jsonl").read_text()
+    [line] = [json.loads(x) for x in text.splitlines()]
+    assert line["trace_id"] == r.headers["X-Trace-Id"]
+    assert (line["key_name"], line["endpoint"], line["team"]) == (
+        "pay-ci",
+        "/v1/ask",
+        "payments",
+    )
+    assert line["stop"] == "answer" and line["session_id"] > 0
+    assert "k-pay-0123456789" not in text
+
+
+def test_a_refused_request_still_has_its_trace_line(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = lambda: None
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    assert r.status_code == 503
+    [line] = [
+        json.loads(x)
+        for x in (tmp_path / "traces" / "api.jsonl").read_text().splitlines()
+    ]
+    assert (
+        line["stop"] == "not_configured" and line["trace_id"] == r.headers["X-Trace-Id"]
+    )
+
+
+def test_the_model_is_replaced_through_dependency_overrides(client):
+    r = client.post("/v1/ask", json=QUESTION, headers=KEY)
+    assert r.json()["answer"] == "Use backups [S1]."
+
+
+def test_an_unexpected_exception_is_500_internal_with_a_trace_id(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = broken
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    assert r.status_code == 500
+    error = r.json()["error"]
+    assert error["code"] == "internal" and error["trace_id"] == r.headers["X-Trace-Id"]
+    assert "boom" not in error["message"]  # the cause is in the log, not in the body
+
+
+def test_a_bug_after_the_admission_is_500_and_its_trace_line_says_error(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = answering(search_turn(), turn("Hi [S1]."))
+        res = app.state.resources
+        res.index.chunks = None  # the sources lookup fails after the run: a bug
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    assert r.status_code == 500
+    [line] = [
+        json.loads(x)
+        for x in (tmp_path / "traces" / "api.jsonl").read_text().splitlines()
+    ]
+    assert line["stop"] == "error" and line["trace_id"] == r.headers["X-Trace-Id"]
+
+
+def test_a_failed_model_call_is_an_answer_with_stop_error_until_step_36(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = answering(RuntimeError("provider down"))
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    assert r.status_code == 200 and r.json()["stop"] == "error"
+
+
+def broken():
+    raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize(
+    ("raised", "status", "stop"),
+    [
+        (RuntimeError("a bug after the admission"), 500, "error"),
+        (ApiError(429, "rate_limited", "slow down"), 429, "rate_limited"),
+    ],
+)
+def test_whatever_fails_after_the_admission_the_trace_line_is_written(
+    tmp_path, raised, status, stop
+):  # review I1: code of steps 32 and 34 will run between the admission and handle_ask
+    with app_client(tmp_path) as (c, app):
+
+        @app.post("/v1/after-admission")
+        async def after_admission(adm: AdmissionDep):
+            raise raised
+
+        r = c.post("/v1/after-admission", json=QUESTION, headers=KEY)
+    assert r.status_code == status
+    lines = (tmp_path / "traces" / "api.jsonl").read_text().splitlines()
+    [line] = [json.loads(x) for x in lines]
+    assert line["trace_id"] == r.headers["X-Trace-Id"] and line["stop"] == stop

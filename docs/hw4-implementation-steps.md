@@ -78,8 +78,8 @@ the plan under the same number.
 | 27 | Kickoff: `main` frozen, the `hw4` branch and the `hw4-` branch names in `GIT_RULES.md` and `CLAUDE.md`, `check.yml` on every push to a branch, the brief, this file | `hw4-step-27-hw4-kickoff` | repository (2, part) | 05.12 | ✅ PR #63 (c2e7bcc) |
 | 28 | Design: the spec, the task-level plan, ADR-0015–0019, GLOSSARY | `hw4-step-28-spec-and-plan` | — (everything below is checked against it) | 05.12 | ✅ PR #64 (a98a240) |
 | 29 | Dependencies, one PR (D44) | `hw4-step-29-dependencies` | — | 05.12 | ✅ PR #65 (bb4cd4a) |
-| 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | 🔄 PR #66 |
-| 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ⬜ |
+| 30 | The asynchronous agent; three runs of the HW 3 task set (D27, D39) | `hw4-step-30-async-agent` | 1: asynchronous client (part of 4) | 06.12 | ✅ PR #66 (f095425) |
+| 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | 🔄 PR #67 |
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ⬜ |
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ⬜ |
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ⬜ |
@@ -242,13 +242,71 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 - **Manual check (Petro, 05.12):** Ctrl-C in the chat at the prompt, during a model call and at
   `[y/N]` behaves as in HW 3.
 
+### Step 31 — API core
+
+- **Done:** the HTTP service around the asynchronous agent (spec §3, §7, §15), autonomy `read_only`
+  until the approval queue of step 33.
+  - `config/api.yaml`, `src/api/settings.py`: limits per key name, cache, concurrency, circuit and
+    alert numbers; the environment (`API_KEYS`, `DEMO_KEY_NAME`, `UI_ENABLED`, `REDIS_URL`,
+    `ALERT_WEBHOOK_URL`, `FAULTS`, `OVERLAY`, `CACHE`). A malformed key table, a team with no
+    folder or a `DEMO_KEY_NAME` that names no key stops the start.
+  - `src/api/auth.py`: keys kept as sha256 and compared with `hmac.compare_digest`; only the key's
+    name goes further. Demo mode: a request without a key is the demo key's; a wrong key is 401.
+  - `src/api/seed.py`, `data/api/memory/<team>.json`: the memory seed, validated with the HW 3
+    `RememberArgs`; the sandbox team's files are renamed to `.prev` at every start (D47).
+  - `src/api/runs.py`: `Teams` (one store and one MCP server per team, opened once under a lock per
+    team), `RunSlots` (4 runs, 503 `busy` after 5 s), `run_agent` (one session per request, the
+    service's autonomy set in code, F47), `admit` and `handle_ask` (the trace is opened at the
+    admission, so a refused request has its line; the later steps' places are marked).
+  - `src/api/main.py`, `deps.py`, `routes/`: `create_app` with the lifespan, the index built in the
+    background (`/healthz` and `/v1/*` 503 `not_ready` until then), `X-Trace-Id` on every
+    response, the one error body, 500 `internal` for a bug; `POST /v1/ask`, `POST /v1/ask/stream`
+    (`step`, `token`, `retry`, `done`, `error`; a client that leaves cancels the run), `GET /healthz`.
+  - `src/agent/tracing.py`: the line gains `key_name`, `endpoint`, `job_id` (None in the CLI and the
+    evals); the caller may give the trace its id.
+  - `Dockerfile`, `.dockerignore`, `compose.yaml`: non-root, dependencies before the code, the index
+    warmed at build time; `api` and `redis` with health checks; a clean clone starts from
+    `.env.example`. `make serve`. README: the stage 4 section.
+- **Seed values (shown to Petro, §24):** `data-platform`: `region` `eu-central-1`, `focus_pillars`
+  `Reliability, Cost Optimization`, `answer_style` `short`, and one rule "End each answer with a
+  short checklist of the next steps."; `payments`: `region` `eu-west-1`. The proposal had
+  `answer_style` "short, ends with a checklist": the HW 3 `remember` model accepts only `short` or
+  `detailed`, so the checklist became a feedback rule.
+- **Tests:** 963 (862 + 101) before the review. Tests written after a first green run were proven by mutation: the
+  per-team lock, the service autonomy (a first test passed for another reason and was rewritten on
+  `remember`), the cancellation of a stream whose client left.
+- **Manual run (05.12, `make serve`, no Docker on this machine):** the real index ready in under
+  10 s (warm `.cache/`); `/v1/ask` answered REL09-BP01 with two sources, 2 steps, $0.0013; the
+  stream sent 59 `token` events and `done`; a wrong key was 401 with its trace id. The log showed
+  "Failed to detach context" from OpenTelemetry after the stream: F74.
+- **Review (06.12, a fresh reviewer on the whole step):** no critical finding, 2 important, 9 minor;
+  Petro chose to fix all of them, each with a test seen failing first. Tests: 980 (963 + 17).
+  - I1: a failure between the admission and `handle_ask` left no trace line. `get_admission` is now
+    a `yield` dependency that closes the admission as a backstop; with `scope="request"` it runs
+    after the response is sent, so for a stream after its last event.
+  - I2: an MCP server that did not start was started again by every waiting request, under the
+    team's lock and inside a run slot. Now one request tries again after 60 s (`MCP_RETRY_S`).
+  - M1: a client that left is logged at info, not as a bug; the stream's docstring says uvicorn
+    declares HTTP spec 2.3 (it said 2.4). M2: the stream waits for its run to stop, shielded from
+    its own cancellation, for at most 10 s. M3: no model key is 503 `not_configured` on the stream
+    too, before any event (spec §3). M4: a key has at least 16 characters, and a refused key table
+    never quotes a field. M5: no uv cache in the image. M6: compose publishes the port on
+    `127.0.0.1` only; README names Compose ≥ 2.24. M7: the `not_ready` body no longer carries the
+    exception text. M8: every team's seed is read at start-up, so a broken seed stops the start.
+    M9: the model client is closed at shut-down.
+  - Not judged by the reviewer: whether the image builds (below), and four searches at once on
+    the shared index (the step 37 benchmark runs four requests in flight).
+- **Still to do in this step:** `docker compose up --build` once by hand, `curl /healthz`, one
+  question with the example demo key (≈ $0.01), and the build time in the README: Docker is not
+  installed on this machine.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
 |---|---|---|---|---|
 | the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | one run, ≈ $0.24: recall 1.00, abstain 1.00, false abstain 0.00, source hit 1.00, faithfulness 1.00, judge 0.80, the gate passed (a first run was cancelled by the workflow's concurrency before any model call, $0) |
 | three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | ≈ $0.27 ($0.103 + $0.082 + $0.088): mean pass rate 0.909, 0 actions without permission, the gate passed (`--estimate` had said ≈ $0.19 a run: it prices every task at its turn limit) |
-| one manual question against the image | 31 | yes | ≈ $0.01 | |
+| one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream; the run against the image is still to do |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 | |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
@@ -270,6 +328,7 @@ it or the reason it stays open.
 | F71 | Ctrl-C during a model call records `CancelledError` as the trace's answer, where HW 3 recorded `KeyboardInterrupt`; a second Ctrl-C during the clean-up leaves the task to be finished by the next `run` (harmless) | step 30 review (M3) | — | open: only the text of the trace line differs |
 | F72 | The SIGINT handler that `cli.main` installs changes nothing: `runner_call` never calls `Runner.run()`, so asyncio installs no handler of its own, and `_interrupt` acts as the default one; the docstring gives a reason that does not hold | step 30 review (M4) | — | open: reword the docstring |
 | F73 | The `fixed_rag` ablation runs its search synchronously on the event loop without the tool timeout (as in HW 3) | step 30 review (M5) | — | open: only the ablation; the service does not run it |
+| F74 | A streamed request's Langfuse trace is opened in the request's task (the admission) and closed in the stream's task: OpenTelemetry logs "Failed to detach context" twice (`start_as_current_observation` and `propagate_attributes` attach to the current context); the request and the local trace are not affected | step 31 manual run | step 35 (the trace stages) | open |
 
 ## 7. Risks
 

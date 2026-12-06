@@ -151,6 +151,10 @@ class ToolUseLLM:
         self._sleep = sleep
         self._clock = clock
 
+    async def aclose(self) -> None:
+        """Closes the HTTP connections of the client (the service calls it at shut-down)."""
+        await self._client.close()
+
     async def call(
         self,
         system: list[dict],
