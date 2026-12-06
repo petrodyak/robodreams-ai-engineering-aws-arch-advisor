@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import anthropic
 import anyio
 from redis.exceptions import RedisError
 
@@ -39,7 +40,7 @@ from src.agent.session import AgentSession, relevant_searches
 from src.agent.store import Store
 from src.agent.tools import ToolOutcome
 from src.agent.tracing import RequestTrace, Tracer
-from src.api.alerts import alerting
+from src.api.alerts import alerting, provider_failure
 from src.api.approvals import Approval, ApprovalStore
 from src.api.auth import Caller
 from src.api.cache import (
@@ -52,6 +53,7 @@ from src.api.cache import (
     team_files_hash,
 )
 from src.api.errors import ApiError
+from src.api.failover import Circuit, after_failure, circuit_of, classify
 from src.api.guardrails import injection
 from src.api.guardrails.output import allowed_hosts, strip_foreign_urls
 from src.api.guardrails.pii import Masker
@@ -608,7 +610,9 @@ async def _lookup(adm: Admission, res: Resources) -> None:
             seed_hash=res.teams.seed_hash(team),
             state_version=await state_version(res.redis, team),
         )
-        hit = await cache.get(key, now=time.time())
+        # under FAULTS no hit is served here (step 36, ruling A): a run with a fault injected
+        # tests the way to the model, so it must reach it; the fallback still reads the entry
+        hit = None if res.settings.faults else await cache.get(key, now=time.time())
         # built here, inside the guard: an entry of another shape is a miss, not a 500
         cached = None if hit is None else _from_cache(adm, hit)
     except (RedisError, OSError, ValueError, KeyError, TypeError) as error:
@@ -660,20 +664,20 @@ def _from_cache(adm: Admission, hit: CachedAnswer) -> AskResponse:
     )
 
 
-def _trace_hit(adm: Admission, res: Resources) -> None:
+def _trace_hit(adm: Admission, res: Resources, cached: AskResponse) -> None:
     """The trace line of a hit: the stored answer, what would have run it, nothing spent."""
     line = adm.trace.line
     agent = res.settings.agent
     line["prompt_version"] = agent.prompt_version
     line["tools_version"] = agent.tools_version
-    line["stop"] = adm.cached.stop
-    line["answer"] = adm.cached.answer
+    line["stop"] = cached.stop
+    line["answer"] = cached.answer
     line["totals"] = {
         "steps": 0,
         "tokens": 0,
         "usd": 0.0,
         "ms": round((time.perf_counter() - adm.trace._started) * 1000),
-        "partial": adm.cached.partial,
+        "partial": cached.partial,
         "cached": True,
     }
 
@@ -705,6 +709,59 @@ def _unmasked(adm: Admission, response: AskResponse) -> AskResponse:
     )
 
 
+# the fallback (spec §12) -----------------------------------------------------------------------------
+
+
+async def _circuit_hears(circuit: Circuit, adm: Admission, run: AgentRun) -> None:
+    """How the run's model calls ended: one count per call after its retries (§12).
+
+    A run that stopped on the provider's failure is that failure only, also when calls before it
+    returned: those calls happened before the outage, and their success would close a circuit that
+    other requests opened meanwhile, or one this run was the probe of (step 36 review, I1). A run
+    whose calls all returned is a success.
+    """
+    now = time.time()
+    if provider_failure(run.result) is not None:
+        await circuit.record(False, now=now)
+    elif adm.trace.line["model_calls"]:
+        await circuit.record(True, now=now)
+
+
+async def _stored_answer(adm: Admission) -> tuple[Any, AskResponse | None]:
+    """The fallback's lookup: an entry past its TTL is acceptable while it is stored (§12)."""
+    if adm.cache is None:
+        return None, None
+    try:
+        hit = await adm.cache.get(adm.cache_key, allow_stale=True, now=time.time())
+        return hit, (None if hit is None else _from_cache(adm, hit))
+    except (RedisError, ValueError, KeyError, TypeError) as error:
+        log.warning(
+            "request %s: the answer cache was not read for the fallback: %s: %s",
+            adm.trace.trace_id,
+            type(error).__name__,
+            error,
+        )
+        return None, None
+
+
+def _refuse_a_failed_call(adm: Admission, error: BaseException) -> None:
+    """A model call that failed for good and is not the provider's outage (§12 "Not an outage")."""
+    kind = classify(error)
+    if kind == "not_configured":
+        log.error(
+            "request %s: the model key was refused (%s): set a valid ANTHROPIC_API_KEY",
+            adm.trace.trace_id,
+            type(error).__name__,
+        )
+        raise ApiError(
+            503,
+            "not_configured",
+            "the model key was refused: the service cannot answer",
+        ) from None
+    if kind == "bug" and isinstance(error, anthropic.APIStatusError):
+        raise error  # another 4xx: a request this code built wrongly, answered as a bug (500)
+
+
 async def handle_ask(
     adm: Admission,
     *,
@@ -716,19 +773,57 @@ async def handle_ask(
     error: BaseException | None = None
     try:
         if adm.cached is not None:  # found at the admission: no run slot, no model call
-            _trace_hit(adm, res)
+            _trace_hit(adm, res, adm.cached)
             return _unmasked(adm, adm.cached)
-        # 36: circuit
-        async with res.slots.slot():
-            run = await run_agent(
-                adm.question,
-                adm.caller,
-                res=res,
-                llm=llm,
-                trace=adm.trace,
-                on_event=on_event,
-                max_seconds=max_seconds,
-            )
+        circuit = circuit_of(res)
+        run: AgentRun | None = None
+        if await circuit.allow(now=time.time()):
+            async with res.slots.slot():
+                run = await run_agent(
+                    adm.question,
+                    adm.caller,
+                    res=res,
+                    llm=llm,
+                    trace=adm.trace,
+                    on_event=on_event,
+                    max_seconds=max_seconds,
+                )
+            await _circuit_hears(circuit, adm, run)
+        # an outage: the circuit skipped the model, or the run stopped on the provider's failure.
+        # A stop "error" with no exception is the price-tier stop of HW 3: its partial result.
+        outage = run is None
+        failed = None if run is None else run.result.exception
+        if run is not None and run.result.stop == "error" and failed is not None:
+            if run.pending and classify(failed) != "outage":
+                # refused below: the approval is queued all the same, so the team's cached answers
+                # must stop matching (step 36 review, I2); an outage answers with it, bumped there
+                await _bump(adm, res)
+            _refuse_a_failed_call(adm, failed)
+            outage = classify(failed) == "outage"
+        if outage:
+            hit, stored = await _stored_answer(adm)
+            choice = after_failure(run, hit if stored is not None else None)
+            adm.trace.add_stage("fallback", 0, answer=choice, circuit_open=run is None)
+            if choice == "unavailable":
+                raise ApiError(
+                    503,
+                    "provider_unavailable",
+                    "the model provider is not answering; try again shortly",
+                    retry_after=res.settings.api.circuit_open_s,
+                )
+            if choice == "cached":
+                if run is None:
+                    _trace_hit(adm, res, stored)
+                    degraded = stored.model_copy(update={"degraded": True})
+                else:  # the run's calls before the failure were paid: the response says so
+                    degraded = stored.model_copy(
+                        update={
+                            "degraded": True,
+                            "usage": _usage(adm.trace, run.result.state.steps),
+                            "cost_usd": round(run.result.state.usd, 6),
+                        }
+                    )
+                return _unmasked(adm, degraded)  # never written back to the cache
         state = run.result.state
         adm.found_nothing = run.found_nothing
         with adm.trace.stage("guard_output") as stage:
@@ -745,6 +840,7 @@ async def handle_ask(
             sources=[Source(**s) for s in run.sources],
             stop=run.result.stop,
             partial=run.result.partial,
+            degraded=outage,  # the partial result of a request that queued an approval
             usage=_usage(adm.trace, state.steps),
             cost_usd=round(state.usd, 6),
             trace_id=adm.trace.trace_id,
@@ -757,7 +853,7 @@ async def handle_ask(
             run.pending
         ):  # the team's state changed: its cached answers stop matching (§8)
             await _bump(adm, res)
-        if adm.cache is not None and cacheable(run, res.settings):
+        if not outage and adm.cache is not None and cacheable(run, res.settings):
             await _store(adm, response)
         return _unmasked(adm, response)
     except BaseException as caught:

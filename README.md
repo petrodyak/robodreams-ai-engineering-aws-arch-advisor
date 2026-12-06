@@ -600,6 +600,40 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   repeating is safe because a review writes nothing by itself; a worker would add a service, a
   second copy of the index and idempotency for every job. A job also needs a run slot: when all
   `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`.
+- **The five layers** (spec §4) and where each keeps its state; one process holds all of them,
+  `compose.yaml` adds Redis:
+
+  ```mermaid
+  flowchart TD
+      client["client / page<br/>X-API-Key"] --> gateway
+      subgraph gateway["Gateway — src/api/"]
+          g["key → team · rate limit · daily budget · cache · jobs · approvals · guardrails"]
+      end
+      gateway --> reasoning
+      subgraph reasoning["Reasoning — src/agent/"]
+          r["async loop with the HW 3 limits · critic · Claude"]
+      end
+      reasoning --> retrieval
+      reasoning --> memory
+      reasoning --> failover
+      subgraph retrieval["Retrieval — search_tool over src/rag/"]
+          s["BM25 + vectors + rerank · MCP tools (architectures, quotas)"]
+      end
+      subgraph memory["Memory — src/agent/store.py"]
+          m["facts · feedback rules · findings · approvals"]
+      end
+      subgraph failover["Failover — src/api/failover.py"]
+          f["retries with backoff → circuit breaker → cached answer → 503"]
+      end
+      redis[("Redis: limits, budget, cache, jobs, circuit")]
+      sqlite[("SQLite per team: var/api/&lt;team&gt;.db")]
+      index[("the index, in memory, built at start-up")]
+      gateway -.-> redis
+      failover -.-> redis
+      memory -.-> sqlite
+      retrieval -.-> index
+  ```
+
 - **Guardrails** (spec §10, ADR-0019) are rules in code: no detection library and no classifier
   model.
   - *Personal data.* Before the agent sees a question, e-mail addresses, phone numbers (the
@@ -668,7 +702,29 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
     | Condition | more than 20 % of the model calls of the last five minutes failed, with at least five calls in them (`config/api.yaml`); evaluated every 30 s; it fires once when this becomes true and writes one `resolved` line when it clears |
     | What counts | each model call once, after its retries; a failure is the provider's (429, 5xx, a timeout, a broken connection, or its timeouts using up the request's time); a refused model key or a bug is not |
     | Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set |
-    | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker of step 36); if it lasts, raise `cache_ttl_s` and tell the clients; the `resolved` line says when it is over |
+    | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker, below); if it lasts, raise `cache_ttl_s` and tell the clients; the `resolved` line says when it is over |
+- **Fallback** (spec §12, `src/api/failover.py`). A model call that fails with a 429, a 5xx, a
+  timeout or a broken connection is retried with backoff as in HW 3. When the retries are spent the
+  request does not fail with a 500; in this order:
+  1. the failure is counted, once per call: by the circuit breaker and by the alert;
+  2. if the request already queued an approval, the answer is 200 with its partial result
+     (`stop: "error"`, `partial: true`, `degraded: true`) and the approval in `pending_approvals`;
+  3. else, if the cache holds an answer for the question, it is returned with `cached: true`,
+     `degraded: true` and its age (`cached_age_s`): for this lookup only, an answer past its hour
+     is taken while it is still stored (`cache_stale_s` more); a degraded answer is never cached;
+  4. else 503 `provider_unavailable` with `Retry-After`; in a stream an `error` event, in a job
+     status `failed`, both with the same code.
+
+  Whatever the request spent before the failure is charged to its key's budget. **The circuit:**
+  after `circuit_failures` (3) failed model calls in a row it opens for `circuit_open_s` (30 s) and
+  requests skip the model (step 3, else 4); then one request is let through, and its success closes
+  the circuit, its failure opens it again. Its state is in Redis (`aaa:circuit:*`); a Redis that is
+  down counts as a closed circuit. **Not an outage:** a refused model key is 503 `not_configured`,
+  logged at error level, and opens nothing; another 4xx from the provider is a bug of this code
+  (500); the price-tier stop of HW 3 stays a 200 partial result. `make serve FAULTS=503:model`
+  fails every attempt of every model call before the provider is reached (nothing is paid); with
+  `FAULTS` set no answer is served from the cache at the admission, only by the fallback, so the
+  run reaches the model's failure. A recorded run is in `evals/failover/`.
 - **Why the index is built into the image.** The embedding cache is not in Git, and embedding the
   2,869 chunks on a CPU takes minutes; `RUN python -m src.api.warm` pays that once per build, so a
   container starts with a warm index. The build time is measured on the first build (not yet done).

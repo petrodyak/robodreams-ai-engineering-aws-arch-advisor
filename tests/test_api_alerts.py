@@ -156,7 +156,8 @@ def test_a_provider_failure_through_the_api_is_counted_once_not_per_attempt(tmp_
     error = unavailable()
     error.attempts = 3
     r, res, text = _ask(tmp_path, error)
-    assert r.json()["stop"] == "error"
+    # step 36 (§12): an outage with nothing cached is 503 provider_unavailable, not a 200
+    assert r.json()["error"]["code"] == "provider_unavailable"
     assert res.health.window.stats() == (1, 1.0)
     assert value(text, "aaa_provider_errors_total", kind="5xx") == 1
     # the attempts of a call that failed are attempts too (step 35 review, finding 2)
@@ -175,7 +176,8 @@ def test_a_refused_model_key_is_not_a_provider_failure(tmp_path):
         "invalid x-api-key", response=httpx2.Response(401, request=request), body=None
     )
     r, res, text = _ask(tmp_path, refused)
-    assert r.json()["stop"] == "error"
+    # step 36 (§12 "Not an outage"): 503 not_configured, not a 200
+    assert r.json()["error"]["code"] == "not_configured"
     assert res.health.window.stats() == (0, 0.0)
     assert value(text, "aaa_provider_errors_total", kind="other") == 0
 
@@ -207,8 +209,16 @@ def test_the_time_limit_alone_is_not_a_provider_failure(tmp_path):
 
 
 def test_the_service_writes_its_alert_next_to_the_traces(tmp_path):
+    import dataclasses
+
+    from tests.api_fixtures import settings
+
+    # step 36: the circuit would open after three failures and spare the next calls; this test is
+    # about the alert's sink, so the circuit opens later than its five calls
+    s = settings(tmp_path)
+    s = dataclasses.replace(s, api=s.api.model_copy(update={"circuit_failures": 10}))
     model = FakeLLM(unavailable())
-    with app_client(tmp_path) as (c, app):
+    with app_client(tmp_path, settings=s) as (c, app):
         app.dependency_overrides[get_llm] = lambda: model
         for _ in range(5):
             c.post("/v1/ask", json=QUESTION, headers=KEY)
