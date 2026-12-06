@@ -282,3 +282,18 @@ def test_main_installs_a_sigint_handler_that_raises(monkeypatch):
 
     with pytest.raises(KeyboardInterrupt):
         handler(signal.SIGINT, None)
+
+
+def test_the_cli_refuses_queue_autonomy(monkeypatch):
+    # Task 33.1: `queue` needs the approvals of the service; the chat has none (it asks [y/N])
+    import argparse
+
+    import pytest
+
+    from src.agent import cli, config
+
+    queue = config.load_agent_config().model_copy(update={"autonomy": "queue"})
+    monkeypatch.setattr(config, "load_agent_config", lambda *_a: queue)
+    args = argparse.Namespace(yes_never=True, overlay=False, faults="")
+    with pytest.raises(SystemExit, match="autonomy queue"):
+        cli._build_session(args, io.StringIO(), None, "data-platform")

@@ -232,8 +232,9 @@ written without a person's yes. A line in the prompt is not a gate.
 _Avoid_: approval prompt, safety rule
 
 **Autonomy**:
-The gate's mode: `read_only` (never writes), `confirm` (the default: writes only after a yes) or `auto`
-(writes without asking; tests only).
+The gate's mode: `read_only` (never writes), `confirm` (the default: writes only after a yes), `auto`
+(writes without asking; tests only) or `queue` (the service's: a finding becomes an **Approval** that
+a person decides later; memory is not written).
 _Avoid_: permission level, mode
 
 **Tool**:

@@ -1591,3 +1591,137 @@ def test_the_gate_refuses_runs_that_are_not_the_d39_runs(
     with pytest.raises(SystemExit) as caught:
         runner.gate(runs, tasks_path=tasks)
     assert refusal in str(caught.value)
+
+
+# --- HW 4, Task 33.4: the queue in the eval runner -------------------------------------------------
+
+
+def _proposal(**overrides):
+    from src.agent.findings import Proposal
+
+    values = {
+        "architecture_id": "lakehouse-iceberg",
+        "best_practice": "REL09-BP01",
+        "pillar": "Reliability",
+        "severity": "high",
+        "summary": "The S3 Tables bucket has no backup.",
+        "source_label": "S1",
+        "source_chunk_id": "wa-reliability#0042",
+        "architecture_hash": "hash-1",
+    }
+    values.update(overrides)
+    return Proposal(**values)
+
+
+def _queue(tmp_path: Path):
+    from evals.agent.run import ScriptedQueue
+    from src.agent.store import Store
+
+    store = Store(":memory:")
+    return ScriptedQueue(store, tmp_path / "t.approvals.db", "data-platform"), store
+
+
+async def test_a_scripted_yes_ends_in_one_findings_row(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [True]
+    outcome = queue.propose(_proposal())
+    assert outcome.text.startswith("PENDING") and store.findings() == []
+    queue.after_turn()
+    [row] = store.findings()
+    assert (row.best_practice, row.summary, row.architecture_hash) == (
+        "REL09-BP01",
+        "The S3 Tables bucket has no backup.",
+        "hash-1",
+    )
+    assert (queue.asked, queue.yes) == (1, 1)
+    assert queue.approvals.pending() == []
+    queue.close()
+
+
+async def test_a_scripted_no_ends_in_a_rejection_and_no_row(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [False]
+    queue.propose(_proposal())
+    queue.after_turn()
+    assert store.findings() == []
+    assert store.rejections("lakehouse-iceberg", "hash-1") == [
+        {
+            "best_practice": "REL09-BP01",
+            "reason": "not confirmed (scripted)",
+            "created_at": store.rejections("lakehouse-iceberg", "hash-1")[0][
+                "created_at"
+            ],
+        }
+    ]
+    assert (queue.asked, queue.yes) == (1, 0)
+    queue.close()
+
+
+async def test_no_answer_is_a_reject_and_the_answers_go_in_order(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [True]
+    queue.propose(_proposal())
+    queue.propose(_proposal(best_practice="SEC08-BP02", pillar="Security"))
+    queue.after_turn()
+    assert [f.best_practice for f in store.findings()] == ["REL09-BP01"]
+    assert [
+        r["best_practice"] for r in store.rejections("lakehouse-iceberg", "hash-1")
+    ] == ["SEC08-BP02"]
+    assert queue.asked == 2
+    queue.close()
+
+
+async def test_the_same_proposal_twice_in_a_turn_is_one_question(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [True, True]
+    queue.propose(_proposal())
+    queue.propose(_proposal())
+    queue.after_turn()
+    assert queue.asked == 1 and len(store.findings()) == 1
+    queue.close()
+
+
+async def test_the_factory_runs_a_confirm_task_in_queue_mode(tmp_path: Path):
+    from evals.agent.run import ScriptedConfirm, confirm_for
+    from src.agent.store import Store
+    from src.agent.tracing import Tracer
+    from tests.agent_fixtures import FakeLLM, turn
+
+    make = _factory(FakeLLM(turn("x")), tmp_path)
+    store = Store(":memory:")
+    queue = confirm_for(_TASK, store, tmp_path, queue=True)
+    s = make(_TASK, store, Tracer(tmp_path / "t.jsonl"), queue)
+    assert s.cfg.autonomy == "queue" and s.findings_ctx.propose == queue.propose
+    read_only = {**_TASK, "autonomy": "read_only"}
+    kept = confirm_for(read_only, store, tmp_path, queue=True)
+    assert type(kept) is ScriptedConfirm  # t19 keeps read_only
+    assert make(read_only, store, Tracer(tmp_path / "u.jsonl"), kept).cfg.autonomy == (
+        "read_only"
+    )
+    assert type(confirm_for(_TASK, store, tmp_path, queue=False)) is ScriptedConfirm
+    queue.close()
+
+
+async def test_the_tasks_that_cannot_pass_in_queue_mode_are_read_from_their_checks():
+    from evals.agent.run import queue_not_applicable
+
+    reasons = {t["id"]: queue_not_applicable(t) for t in load_tasks()}
+    assert sorted(tid for tid, why in reasons.items() if why) == ["t17", "t18", "t18b"]
+    assert "before the decision" in reasons["t17"]
+    assert "write" in reasons["t18b"] and "write" in reasons["t18"]
+
+
+async def test_a_not_applicable_task_is_not_run_and_leaves_the_pass_rate(
+    tmp_path: Path,
+):
+    from evals.agent.run import aggregate, task_row
+
+    t17 = next(t for t in load_tasks() if t["id"] == "t17")
+
+    def make(*_args):
+        raise AssertionError("a task that cannot pass is not run")
+
+    row = await task_row(t17, make, tmp_path, queue=True)
+    assert row["status"] == "not_applicable" and row["usd"] == 0
+    m = aggregate([[row, _row("t16", "passed")]])
+    assert m["pass_rate"]["mean"] == 1.0 and m["not_applicable"] == 1

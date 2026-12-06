@@ -36,7 +36,8 @@ from src.agent.tracing import Tracer, make_langfuse
 from src.api.cache import bump_state, corpus_hash
 from src.api.deps import require_ready, trace_id_of
 from src.api.errors import ApiError
-from src.api.routes import ask, ops
+from src.api.jobs import Jobs
+from src.api.routes import approvals, ask, ops, reviews
 from src.api.runs import Resources, RunSlots, Teams
 from src.api.seed import rebuild_sandbox
 from src.api.settings import Settings, load_settings
@@ -149,6 +150,11 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
             else None
         ),
     )
+    res.jobs = Jobs(
+        res.redis,
+        ttl_s=settings.api.job_ttl_s,
+        max_running=settings.api.max_concurrent_jobs,
+    )
     if settings.sandbox_team:
         # the sandbox's rebuilt state: the answers cached over the old one stop matching (spec §8)
         try:
@@ -173,9 +179,13 @@ def create_app(
             s = load_settings()
         res = await build(s)
         app.state.resources = res
+        if res.jobs is not None:  # the tasks of the last process are gone (spec §9)
+            await res.jobs.fail_interrupted()
         try:
             yield
         finally:
+            if res.jobs is not None:
+                await res.jobs.close()
             task = res.index_task
             if task is not None and not task.done():
                 task.cancel()
@@ -199,6 +209,8 @@ def create_app(
     app.add_exception_handler(ApiError, api_error_handler)
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_ready)])
     v1.include_router(ask.router)
+    v1.include_router(approvals.router)
+    v1.include_router(reviews.router)
     app.include_router(v1)
     app.include_router(ops.router)
     return app

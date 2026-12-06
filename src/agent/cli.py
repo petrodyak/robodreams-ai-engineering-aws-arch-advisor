@@ -159,6 +159,13 @@ def _build_session(args: argparse.Namespace, out: TextIO, mcp: Any, team: str):
     from src.rag.config import load_config
 
     cfg = load_agent_config()
+    if (
+        cfg.autonomy == "queue"
+    ):  # its approvals live in the service; the chat asks [y/N]
+        raise SystemExit(
+            "autonomy queue is the service's (make serve): set confirm, read_only or auto "
+            "in config/agent.yaml"
+        )
     rag_cfg = load_config()
     store = Store(cfg.db_path, busy_timeout_s=cfg.limits.tool_timeout_s)
     tracer = Tracer(

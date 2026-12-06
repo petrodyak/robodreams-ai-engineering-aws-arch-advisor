@@ -531,8 +531,33 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   model key. `/healthz` and `/docs` work; `/v1/ask` answers 503 `not_configured` until
   `ANTHROPIC_API_KEY` is in `.env`.
 - **Memory through the API** is read-only: the team's facts and feedback rules come from its seed
-  file, and a request changes neither (`remember` and, until the approval queue of step 33,
-  `record_finding` answer `NOT DONE`).
+  file, and a request changes neither (`remember` answers `NOT DONE`).
+- **Findings go through approvals** (ADR-0016). Over the API the agent never writes a finding: a
+  `record_finding` that passes every HW 3 check becomes a *pending approval* in the team's
+  `<team>.approvals.db`, the model reads `PENDING`, and the response lists it in
+  `pending_approvals`. A person decides with any key of the team:
+
+  ```bash
+  curl localhost:8000/v1/approvals -H 'X-API-Key: …'                   # the team's pending list
+  curl -X POST localhost:8000/v1/approvals/1 -H 'X-API-Key: …' -H 'Content-Type: application/json' \
+       -d '{"decision": "reject", "reason": "the bucket is copied to a second account"}'
+  ```
+
+  *Approve* writes the finding the HW 3 way; if the architecture changed (or is gone) since the
+  proposal, it is 409 `stale_approval` and the approval stays pending. *Reject* needs a reason and
+  records a rejection, so the next review of the same version does not propose it again. A second
+  decision returns the first. An approval of another team is 404.
+- **Reviews are jobs** (ADR-0018). `POST /v1/reviews {"architecture_id": "lakehouse-iceberg"}`
+  answers 202 with a `job_id`; `GET /v1/jobs/{id}` says `queued`, `running`, `done` (with the
+  fields of `/v1/ask`) or `failed` (with an error code). The key, the rate limit and the budget are
+  checked when the review is posted, so a refusal is an HTTP error, never a failed job. At most
+  `max_concurrent_jobs` run at once. `GET /v1/architectures` lists the team's architectures.
+  **A restart** ends every running job: there is no worker process (spec D30), so at the next start
+  each job still `queued` or `running` is marked `failed` with `interrupted_by_restart`, and the
+  client posts the review again. A lost job costs one repeated request (at most $0.05), and
+  repeating is safe because a review writes nothing by itself; a worker would add a service, a
+  second copy of the index and idempotency for every job. A job also needs a run slot: when all
+  `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`.
 - **Why the index is built into the image.** The embedding cache is not in Git, and embedding the
   2,869 chunks on a CPU takes minutes; `RUN python -m src.api.warm` pays that once per build, so a
   container starts with a warm index. The build time is measured on the first build (not yet done).

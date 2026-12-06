@@ -11,9 +11,10 @@
   saturation numbers of the metrics (step 35).
 - `run_agent`: one `AgentSession` per request (D28), with the team's store and MCP tools. The
   service's autonomy is set here, never read from `config/agent.yaml`, so `auto` (tests only) cannot
-  reach the service (F47). Until the approval queue of step 33 it is `read_only`: `record_finding`
-  and `remember` answer NOT DONE. The session is never closed and never renewed, so a request writes
-  no episode (spec §7 "Memory through the API").
+  reach the service (F47). It is `queue` (spec §9, ADR-0016): `record_finding` validates as in HW 3
+  and puts the finding in the team's approvals file for a person to decide; `remember` answers NOT
+  DONE (D46). The session is never closed and never renewed, so a request writes no episode (spec
+  §7 "Memory through the API").
 """
 
 import asyncio
@@ -22,7 +23,7 @@ import math
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -31,15 +32,19 @@ import anyio
 from redis.exceptions import RedisError
 
 from src.agent.critic import CITE
+from src.agent.findings import PENDING, Proposal
 from src.agent.loop import TurnResult
 from src.agent.mcp_client import McpTools
 from src.agent.session import AgentSession
 from src.agent.store import Store
+from src.agent.tools import ToolOutcome
 from src.agent.tracing import RequestTrace, Tracer
+from src.api.approvals import Approval, ApprovalStore
 from src.api.auth import Caller
 from src.api.cache import (
     AnswerCache,
     CachedAnswer,
+    bump_state,
     cache_key,
     cacheable,
     state_version,
@@ -47,14 +52,14 @@ from src.api.cache import (
 )
 from src.api.errors import ApiError
 from src.api.limits import check_rate, reserve, settle
-from src.api.schemas import AskResponse, Source, Usage
+from src.api.schemas import AskResponse, PendingApproval, Source, Usage
 from src.api.seed import SEED_DIR, apply_seed, load_seed, seed_hash
 from src.api.settings import Settings
 from src.rag.index import Index
 
 log = logging.getLogger("src.api")
 
-SERVICE_AUTONOMY = "read_only"  # "queue" from step 33 (spec D29, ADR-0016)
+SERVICE_AUTONOMY = "queue"  # spec D29, ADR-0016
 NOT_READY_RETRY_S = 5
 # After a failed MCP start the team's requests run with the local tools for this long before one
 # request tries again: a start can take its whole timeout, under the team's lock, inside a run slot.
@@ -66,6 +71,7 @@ class TeamRuntime:
     team: str
     store: Store
     mcp: Any  # McpTools, or None when its server did not start
+    approvals: ApprovalStore  # var/api/<team>.approvals.db, opened on its first use
 
 
 class Teams:
@@ -125,7 +131,12 @@ class Teams:
                 except BaseException:
                     store.close()
                     raise
-                runtime = self._runtimes[team] = TeamRuntime(team, store, None)
+                approvals = ApprovalStore(
+                    self.settings.api.var_dir / f"{team}.approvals.db"
+                )
+                runtime = self._runtimes[team] = TeamRuntime(
+                    team, store, None, approvals
+                )
             # the first request, or a server that did not start and whose cool-down is over
             runtime.mcp = await self._start_mcp(team)
             if runtime.mcp is None:
@@ -155,6 +166,7 @@ class Teams:
                 except Exception as error:  # noqa: BLE001 - shut-down goes on
                     log.warning("closing the MCP server of %s: %s", runtime.team, error)
             runtime.store.close()
+            runtime.approvals.close()
 
 
 class RunSlots:
@@ -199,6 +211,7 @@ class Resources:
     llm: Any = None  # ToolUseLLM, or None when no model key is set
     redis: Any = None  # redis.asyncio.Redis: limits, budget, cache
     index_task: Any = None  # the background task that builds the index at start-up
+    jobs: Any = None  # jobs.Jobs: the review jobs (step 33)
 
 
 @dataclass
@@ -207,6 +220,8 @@ class AgentRun:
     session_id: int
     sources: list[dict]  # {"label", "title", "section", "url"}
     wrote: bool  # a tool that is not read-only was called (refused or not)
+    # the approvals this request's record_finding calls put in the queue (one per proposal)
+    pending: list[Approval] = field(default_factory=list)
 
 
 def _never(*_args: Any) -> bool:
@@ -262,6 +277,22 @@ async def run_agent(
     if max_seconds is not None:
         limits = limits.model_copy(update={"max_seconds": max_seconds})
     cfg = agent.model_copy(update={"autonomy": SERVICE_AUTONOMY, "limits": limits})
+    pending: dict[int, Approval] = {}
+
+    def propose(proposal: Proposal) -> ToolOutcome:
+        approval = runtime.approvals.add(
+            proposal,
+            key_name=caller.name,
+            trace_id=trace.trace_id,
+            now=datetime.now(UTC),
+        )
+        pending[approval.id] = approval
+        return ToolOutcome(
+            text=PENDING.format(id=approval.id),
+            is_error=False,
+            data={"approval_id": approval.id, "status": "pending"},
+        )
+
     session = AgentSession(
         cfg,
         llm=llm,
@@ -272,6 +303,7 @@ async def run_agent(
         confirm=_never,
         faults=res.settings.faults,
         mcp=runtime.mcp,
+        propose=propose,
     )
     result = await session.ask(question, trace=trace, on_event=on_event)
     registry = session.registry
@@ -286,6 +318,7 @@ async def run_agent(
             result.answer, runtime.store.label_map(session.session_id), res.index
         ),
         wrote=wrote,
+        pending=list(pending.values()),
     )
 
 
@@ -439,6 +472,7 @@ def _usage(trace: RequestTrace, steps: int) -> Usage:
 # the cache fails open (an optimisation that is down costs money, not correctness).
 
 CACHED_FIELDS = {"answer", "sources", "stop", "partial"}
+PENDING_FIELDS = set(PendingApproval.model_fields)
 
 
 async def _lookup(adm: Admission, res: Resources) -> None:
@@ -480,6 +514,18 @@ async def _store(adm: Admission, response: AskResponse) -> None:
     except RedisError as error:
         log.warning(
             "request %s: the answer was not written to the cache: %s",
+            adm.trace.trace_id,
+            error,
+        )
+
+
+async def _bump(adm: Admission, res: Resources) -> None:
+    """Raise the team's state version; a Redis error is logged (the cache fails open)."""
+    try:
+        await bump_state(res.redis, adm.caller.team)
+    except RedisError as error:
+        log.warning(
+            "request %s: the team's cache state was not bumped: %s",
             adm.trace.trace_id,
             error,
         )
@@ -550,7 +596,15 @@ async def handle_ask(
             usage=_usage(adm.trace, state.steps),
             cost_usd=round(state.usd, 6),
             trace_id=adm.trace.trace_id,
+            pending_approvals=[
+                PendingApproval(**a.model_dump(include=PENDING_FIELDS))
+                for a in run.pending
+            ],
         )
+        if (
+            run.pending
+        ):  # the team's state changed: its cached answers stop matching (§8)
+            await _bump(adm, res)
         if adm.cache is not None and cacheable(run, res.settings):
             await _store(adm, response)
         # 34: unmask

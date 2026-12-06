@@ -10,6 +10,10 @@ Order of checks, cheapest first, so a refusal or a repeat never reaches the pers
 4. the guard: `read_only` never writes, `confirm` asks the person, `auto` (tests only) writes;
 5. the write: insert, or reopen a resolved row, in one transaction (`Store.insert_or_reopen_finding`).
 
+HW 4 (spec §9, ADR-0016): with autonomy `queue` (the service's), steps 1-3 run unchanged and steps 4-5
+are replaced by `propose`: the validated row goes to the team's approval queue, and the model reads
+`PENDING`. A person's decision over the API makes the write.
+
 The pillar is derived from the id, not sent by the model (ADR-0002). The `duplicate` fault commits the
 write and then reports a dropped connection; the tool is never retried automatically, and a second
 call meets the `UNIQUE` key.
@@ -45,6 +49,10 @@ PILLARS = {
 }
 NOT_CONFIRMED = "NOT DONE: the person did not confirm; do not retry"
 READ_ONLY = "NOT DONE: recording is switched off (autonomy read_only); report the finding in the answer"
+PENDING = (
+    "PENDING: the finding is proposed as approval #{id} and waits for a person; "
+    "do not call record_finding again for it"
+)
 
 
 # Unicode categories a terminal does not show as a glyph or a space: control, format, line and
@@ -117,6 +125,19 @@ def guard(
     return None if confirm(prompt or name, args) else NOT_CONFIRMED
 
 
+class Proposal(BaseModel):
+    """A validated finding that waits for a person (autonomy `queue`): every value of its row."""
+
+    architecture_id: str
+    best_practice: str
+    pillar: str
+    severity: str
+    summary: str
+    source_label: str
+    source_chunk_id: str
+    architecture_hash: str
+
+
 @dataclass
 class FindingContext:
     store: Store
@@ -132,6 +153,14 @@ class FindingContext:
     faults: list[Fault] = field(default_factory=list)
     # a rejection of (architecture, hash, best practice), or None (Task 24.4, spec §6.1)
     rejected: Callable[[str, str, str], dict | None] = lambda *_: None
+    # autonomy `queue` (HW 4): takes the validated finding in place of the guard and the write
+    propose: Callable[[Proposal], ToolOutcome] | None = None
+
+    def __post_init__(self) -> None:
+        if self.autonomy == "queue" and self.propose is None:
+            raise ValueError(
+                "autonomy queue needs propose: the queue to put a finding in"
+            )
 
 
 def _not_done(text: str) -> ToolOutcome:
@@ -193,6 +222,19 @@ def make_record_finding(ctx: FindingContext) -> ToolEntry:
             )
 
         pillar = pillar_of(bp)
+        if ctx.autonomy == "queue":
+            return ctx.propose(
+                Proposal(
+                    architecture_id=args.architecture_id,
+                    best_practice=bp,
+                    pillar=pillar,
+                    severity=args.severity,
+                    summary=args.summary,
+                    source_label=label,
+                    source_chunk_id=chunk_id,
+                    architecture_hash=arch_hash,
+                )
+            )
         # every value of the row that the model chose is on the line (spec §8, patch 25.1)
         prompt = (
             f'Record [{args.severity} · {pillar} · {bp}] "{args.summary}" '

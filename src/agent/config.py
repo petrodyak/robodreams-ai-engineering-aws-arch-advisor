@@ -13,7 +13,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 Effort = Literal["low", "medium", "high"]
-Autonomy = Literal["read_only", "confirm", "auto"]
+# `queue` is the service's (HW 4, ADR-0016): record_finding proposes an approval a person decides
+Autonomy = Literal["read_only", "confirm", "auto", "queue"]
 
 
 class Limits(BaseModel):

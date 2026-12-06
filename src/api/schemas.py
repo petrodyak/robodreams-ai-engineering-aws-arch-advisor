@@ -5,9 +5,15 @@ length limit is a constant here because a Pydantic model is fixed at import; a t
 `max_question_chars` of `config/api.yaml`.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 MAX_QUESTION_CHARS = 4000
 
@@ -58,3 +64,32 @@ class AskResponse(BaseModel):
     usage: Usage
     cost_usd: float
     trace_id: str
+
+
+Reason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+
+
+class Decision(BaseModel):
+    """`POST /v1/approvals/{id}`: a person's decision on one proposed finding (spec §9)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "reject"]
+    reason: Reason | None = None
+
+    @model_validator(mode="after")
+    def _a_reject_has_a_reason(self) -> "Decision":
+        # the HW 3 rejection stores why (rejections.reason is NOT NULL): the next review reads it
+        if self.decision == "reject" and self.reason is None:
+            raise ValueError("a reject needs a reason")
+        return self
+
+
+class ReviewRequest(BaseModel):
+    """`POST /v1/reviews`: the architecture to review, by the id pattern of the registry."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    architecture_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,39}$")
