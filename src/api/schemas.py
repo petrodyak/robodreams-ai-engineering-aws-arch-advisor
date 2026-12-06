@@ -8,12 +8,15 @@ length limit is a constant here because a Pydantic model is fixed at import; a t
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
     StringConstraints,
     model_validator,
 )
+
+from src.agent.findings import not_shown
 
 MAX_QUESTION_CHARS = 4000
 
@@ -66,8 +69,18 @@ class AskResponse(BaseModel):
     trace_id: str
 
 
+def _one_shown_line(value: str) -> str:
+    # the reason is stored, read by the model and shown in the report of a write: a line break or
+    # a control character in it could pass for the code's own line (review of patch 34.1)
+    if not_shown(value):
+        raise ValueError("the reason must be one line without control characters")
+    return value
+
+
 Reason = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=300),
+    AfterValidator(_one_shown_line),
 ]
 
 

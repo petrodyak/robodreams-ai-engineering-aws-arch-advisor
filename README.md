@@ -422,9 +422,48 @@ agent's code appends `Rejected by the user for this version: REL09-BP01 (<reason
 (`tests/test_agent_feedback.py::test_rejection_attached_to_architecture` pins it); the model is not
 trusted to remember it. `record_finding` for the rejected best practice answers `NOT DONE: rejected by the user on <date>:
 <reason>` without asking, and the critic sends back an answer that raises it as a `Finding` line. A
-changed architecture gets a new hash, and the rejection no longer applies. A rejection holds for its
-best-practice id only: in the second review above the single-Region exposure is still raised, under
-REL13-BP02.
+changed architecture gets a new hash, and the rejection no longer applies.
+
+**A rejection and a "no" hold for the gap, not for one id (patch 34.1).** The same gap has
+neighbour ids: a missing backup is REL09-BP01 and also REL13-BP02. So after a rejection
+`record_finding` refuses every other best practice of the same pillar for that version of the
+architecture, without asking anybody, unless the user's message of that request asks to record
+and names the id ("record REL13-BP02"; a question about the id is not such a request). A "no" at
+the `[y/N]` prompt is kept for the session in the same way, it closes its pillar for the rest of
+the request it was given in, and a later yes in that pillar takes it back. The note appended to
+the architecture says the same to the model, but the gate does not rest on the note. Three limits:
+a review may still raise a neighbour practice as a `Finding` line (REL13-BP02 in the second review
+above), because the gate is on the write and not on the text; the same gap filed under an id of
+another pillar is not caught; and the gate reads words, not intent, so "do not record REL13-BP02"
+opens it as well (the call then reaches the `[y/N]` prompt or the approval queue, where a person
+still decides).
+
+**What happened to a request to record is said by the code, not by the model.** After the critic,
+the code appends a block built from the tool log, one line per `record_finding` call of the request:
+
+```
+Recording, from the tool log (nothing else was recorded in this request):
+- REL13-BP02 on lakehouse-iceberg: not recorded: REL09-BP01 (the table bucket is copied to a
+  second account every night) was rejected in the same pillar for this version; to record it, ask
+  for REL13-BP02 by its id
+```
+
+(One call is one line; it is wrapped here to fit the page.)
+
+A request with a word of recording that called no tool ends with `Recording, from the tool log:
+nothing was recorded in this request (record_finding was not called).`; so does an answer in which
+the model itself says something was recorded (after "say so if you want one recorded", the reply
+"yes, go ahead" has no such word). A call that a limit cut before it ran (the last step, the time,
+a repeat, a response cut by its token limit) is listed as `not run`. One call is one line: a
+rejection reason or a tool argument is put on one line and an id is printed only when it is one,
+so no value can pass for a line of the code, and a reason with a line break or a control character
+is refused where it is entered (`/reject`, `POST /v1/approvals/{id}`). If the model writes its own
+copy of the header, the copy is renamed to "Recording, in the model's words". Over the API the
+block is the end of `answer` (in a stream: the last `token`), and a request to record neither
+reads nor writes the cache. Both rules answer the lecturer's feedback on HW 3 (`REPORT-hw3.md` §5,
+t29). What stays the model's: the block is triggered by words (`record`, `запиши`, `recorded`), so
+a request phrased without them that the model also skips without them ("add it to the registry" →
+"Done.") still ends with no block.
 
 **`/down`: a comment becomes a rule for the form of later answers.**
 
@@ -511,7 +550,10 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   the team's architecture files and of its memory seed, so a change to any of them is a miss. The
   sandbox's state changes at every start, and so does its key. **Never cached:** a partial answer
   (a limit stopped the run), an error, a run that called a tool with a side effect (it changed
-  state the key does not see), a run with `FAULTS` set, a review job. Two identical questions at
+  state the key does not see), a run with `FAULTS` set, a review job, and a request to record a
+  finding ("record it", "record the finding", "record REL09-BP01", "запиши"), which also never
+  reads the cache: it is a request to act, so it always reaches the agent (patch 34.1). A question
+  that only mentions a record ("a Route 53 alias record") is cached. Two identical questions at
   the same moment both run the model (no single-flight). `CACHE=off` in `.env` turns it off.
 - **Redis down.** The limits fail closed: every `/v1` call is 503 `not_ready` with a `Retry-After`,
   because an unlimited service is what they exist to prevent; `/healthz` stays 200 and shows

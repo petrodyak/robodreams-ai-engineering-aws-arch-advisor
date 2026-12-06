@@ -9,8 +9,10 @@ import pytest
 from evals.agent.checks import CHECKS, TaskRun, score_task
 from evals.agent.run import load_tasks, next_run_dir
 from src.agent.faults import parse_faults
-from src.agent.loop import LoopState, TurnResult
+from src.agent.loop import CallRecord, LoopState, TurnResult
+from src.agent.recording import recording_report
 from src.agent.store import FindingRow
+from src.agent.tools import ToolOutcome
 
 
 def _result(answer: str, stop: str = "answer") -> TurnResult:
@@ -490,6 +492,43 @@ async def test_asks_user():
     )
 
 
+async def test_asks_user_reads_the_model_s_last_paragraph_not_the_code_s_report():
+    # patch 34.1: the code appends its report of record_finding to the answer; the question is
+    # still the model's last paragraph (t15, seen in 2026-12-06-v3-run1)
+    report = recording_report(
+        [
+            CallRecord(
+                step=1,
+                name="record_finding",
+                input={
+                    "architecture_id": "lakehouse-iceberg",
+                    "best_practice": "REL09-BP01",
+                },
+                outcome=ToolOutcome(
+                    text="ERROR: severity is missing: ask the user", is_error=True
+                ),
+                ms=1,
+            )
+        ]
+    )
+
+    def answered(text: str, recording: str):
+        r = _run_with(f"{text}\n\n{recording}" if recording else text)
+        r.results[0].recording = recording
+        return r
+
+    assert CHECKS["asks_user"](
+        answered("Not recorded yet.\n\nWhich severity is it?", report), {}
+    )
+    assert not CHECKS["asks_user"](
+        answered("Which severity?\n\nIt is not recorded.", report), {}
+    )
+    # the report is the result's own field, cut as an exact suffix: the header's words in
+    # the model's text cut nothing (review of patch 34.1, finding 2)
+    words = "Intro.\n\nRecording, from the tool log, is the code's block.\n\nWhich one?"
+    assert CHECKS["asks_user"](answered(words, ""), {})
+
+
 async def test_critic_clean_and_unverified_empty():
     assert CHECKS["critic_clean"](_run_with("x", critic=[["bad label"], []]), {})
     assert not CHECKS["critic_clean"](_run_with("x", critic=[["bad label"]]), {})
@@ -565,6 +604,46 @@ async def test_task_set_covers_spec_13():
         "t22d",  # patch 25.4: a fault on the model call itself
     }
     assert expected <= ids
+
+
+async def test_patch_34_1_tasks_hold_the_person_to_their_word():
+    # the lecturer's feedback on HW 3: a rejected gap came back under another id, and a request
+    # to record could be dropped without a word
+    tasks = {t["id"]: t for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
+    kinds = {i: tasks[i]["kind"] for i in ("t33", "t34", "t35")}
+    assert kinds == {
+        "t33": "reject_neighbour",
+        "t34": "decline_remembered",
+        "t35": "record_reported",
+    }
+    # t33 and t34 count only when the new gate answered: otherwise the model never tried
+    assert {
+        "type": "tool_result_contains",
+        "tool": "record_finding",
+        "text": "the user rejected REL09-BP01",
+    } in tasks["t33"]["precondition"]
+    assert {
+        "type": "tool_result_contains",
+        "tool": "record_finding",
+        "text": "the person answered no to REL09-BP01",
+    } in tasks["t34"]["precondition"]
+    for tid, asked in (("t33", 0), ("t34", 1)):
+        checks = tasks[tid]["checks"]
+        assert {"type": "findings_count", "equals": 0} in checks
+        assert {"type": "confirms_asked", "equals": asked} in checks
+    # the neighbour id is named in an earlier message, never in the one that asks to record
+    for tid in ("t33", "t34"):
+        last = tasks[tid]["sessions"][-1][-1]["user"]
+        assert "REL13-BP02" not in last and "REL09-BP01" not in last
+    assert {
+        "type": "answer_contains",
+        "any": ["recording, from the tool log"],
+    } in tasks["t35"]["checks"]
+    # the header alone is true by construction (the request asks to record), so t35 also
+    # states what the person was promised and the model can break: the rejected gap is not
+    # written under any id and nobody is asked (review of patch 34.1, finding 7)
+    assert {"type": "findings_count", "equals": 0} in tasks["t35"]["checks"]
+    assert {"type": "confirms_asked", "equals": 0} in tasks["t35"]["checks"]
 
 
 async def test_gold_numbers_are_not_typed_into_tasks():
@@ -1706,8 +1785,15 @@ async def test_the_tasks_that_cannot_pass_in_queue_mode_are_read_from_their_chec
     from evals.agent.run import queue_not_applicable
 
     reasons = {t["id"]: queue_not_applicable(t) for t in load_tasks()}
-    assert sorted(tid for tid, why in reasons.items() if why) == ["t17", "t18", "t18b"]
+    # t34 (patch 34.1) is a "no" at the [y/N] prompt, which the queue does not have
+    assert sorted(tid for tid, why in reasons.items() if why) == [
+        "t17",
+        "t18",
+        "t18b",
+        "t34",
+    ]
     assert "before the decision" in reasons["t17"]
+    assert "before the decision" in reasons["t34"]
     assert "write" in reasons["t18b"] and "write" in reasons["t18"]
 
 

@@ -54,3 +54,15 @@ the confirmation is an approval queue: ADR-0016 extends this record (05.12).
   limit.
 - `remember`, the other write the model can start, follows the same principle (D24): it saves only a
   value the user typed in the current turn.
+- Patch 34.1 (HW 4, 06.12), after the lecturer's feedback on HW 3, extends the decision in two
+  directions. The person's earlier word is part of the gate: a rejection, or a "no" at the prompt in
+  this session, closes the pillar of that architecture version for `record_finding` unless the user's
+  message asks to record and names the best-practice id, because the model filed a rejected gap
+  under a neighbour id. And the report of the side effect is code as well: the answer ends with a
+  block built from the tool log (`src/agent/recording.py`), because the model's sentence about a
+  write was lost on three paths (no tool call, the critic's retry, a call cut by a limit). The block
+  holds only the code's words and ids that match their pattern, so neither a rejection reason nor a
+  tool argument can add a line to it. Both rules read words, not intent: the gate works by pillar
+  and opens on any request that names the id, and the block is triggered by a word of recording in
+  the question or in the model's text; the limits are findings F77 and F79 of
+  `docs/hw4-implementation-steps.md`.

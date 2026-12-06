@@ -25,10 +25,13 @@ from src.agent.findings import (
     Confirm,
     FindingContext,
     Proposal,
+    asks_to_record,
     make_record_finding,
     normalize_bp,
+    not_shown,
 )
 from src.agent.loop import CallRecord, TurnResult, run_turn
+from src.agent.recording import claims_a_record, disown, recording_report
 from src.agent.search_tool import (
     OVERLAY_DOC,
     SearchArgs,
@@ -59,11 +62,18 @@ def service_stopped(calls: list) -> bool:
 
 
 def rejection_note(rows: list[dict]) -> str:
-    """`Rejected by the user for this version: REL01-BP01 (<reason>)`, or "" (spec §6.1)."""
+    """`Rejected by the user for this version: REL01-BP01 (<reason>). …`, or "" (spec §6.1).
+
+    The second sentence is patch 34.1: the model filed a rejected gap under a neighbour id (F60), so
+    the note says what a rejection covers. The gate in `record_finding` does not rest on it.
+    """
     if not rows:
         return ""
     items = "; ".join(f"{r['best_practice']} ({r['reason']})" for r in rows)
-    return f"Rejected by the user for this version: {items}"
+    return (
+        f"Rejected by the user for this version: {items}. A rejection covers the gap itself: "
+        "do not raise or record the same gap under another best-practice id."
+    )
 
 
 def system_blocks(
@@ -161,6 +171,9 @@ class AgentSession:
         self.last_result: TurnResult | None = None
         self.last_question = ""
         self.questions: list[str] = []
+        # the number of the request in the session, raised when it starts: `questions` grows
+        # only after an answer, and a request may die before one (patch 34.1)
+        self._request = 0
         self.search_tool = SearchTool(
             self.index,
             self.store,
@@ -181,7 +194,11 @@ class AgentSession:
             blocked_docs=self.blocked_docs,
             today=self.today_fn(),
             faults=self.faults,
-            rejected=self._rejection,
+            rejections=self.store.rejections,
+            # what the gate of patch 34.1 reads: the user's message of this request and the
+            # request's number in the session
+            user_text=lambda: self._question,
+            turn=lambda: self._request,
             propose=self.propose,
         )
         local = {
@@ -237,12 +254,6 @@ class AgentSession:
         """Called when get_architecture returned a version: remember it, attach its rejections."""
         self.last_arch = architecture_id
         return rejection_note(self.store.rejections(architecture_id, architecture_hash))
-
-    def _rejection(
-        self, architecture_id: str, architecture_hash: str, bp: str
-    ) -> dict | None:
-        rows = self.store.rejections(architecture_id, architecture_hash)
-        return next((r for r in rows if r["best_practice"] == bp), None)
 
     def _take_rejected(self) -> list[str]:
         taken, self._rejected_now = self._rejected_now, []
@@ -309,6 +320,9 @@ class AgentSession:
             or best_practice not in self.known_bp
         ):
             return f"not a Well-Architected best-practice id of the corpus: {bp} (e.g. REL09-BP01)"
+        if not_shown(reason):
+            # the reason is read by the model and shown in the report of a write (patch 34.1)
+            return "the reason must be one line without control characters"
         arch, arch_hash = self.last_arch, self.arch_hashes[self.last_arch]
         self.store.add_rejection(
             arch, best_practice, reason, arch_hash, self.today_fn()
@@ -338,6 +352,7 @@ class AgentSession:
         streams `token`, `tool_start` and `retry` to its client).
         """
         self._question = question  # what `remember` checks a value against (D24)
+        self._request += 1
         self.search_tool.new_request()
         meta = {
             "model": self.cfg.model,
@@ -435,6 +450,27 @@ class AgentSession:
             critic_retries=self.cfg.critic_retries,
             on_event=on_event,
         )
+        # The report of a write is the code's, appended after the critic so that no retry can
+        # remove it (patch 34.1). It is there when the tool was called or cut, when the
+        # question has a word of recording, or when the model's own text says something was
+        # recorded (a partial result is the code's text, not the model's). A copy of the
+        # header in the model's text is renamed: in the answer and the history, not in the
+        # tokens a streaming client already has, where the code's block is still the last.
+        by_model = result.answer == result.last_text
+        answer, imitated = disown(result.answer) if by_model else (result.answer, False)
+        report = recording_report(
+            result.state.calls,
+            result.state.dropped,
+            stop=result.stop,
+            asked=asks_to_record(question)
+            or imitated
+            or (by_model and claims_a_record(answer)),
+        )
+        result.answer, result.recording = answer, report
+        if report:
+            result.answer = f"{answer}\n\n{report}"
+            # a client that streams sees it too
+            on_event("token", {"text": f"\n\n{report}"})
         trace.end(result)
         return result
 

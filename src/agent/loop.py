@@ -9,11 +9,13 @@
 - One step before a limit, a wrap-up system message asks for an answer with what is there (§6); its
   response ends the request, and any tool call in it is not run. Without text, the answer is
   `partial_result`, built from the trace only, so it never claims what the model did not do.
+  A tool call that was asked for and never ran (here, or in a batch that a limit cut) is kept in
+  `LoopState.dropped`, for the report of a write (patch 34.1, `src/agent/recording.py`).
 - Append-only (§6): the loop only appends to `messages`; the assistant turn is the response's content
   unchanged, thinking blocks included; all tool results of one turn go back in one user message, in
   block order.
 - `stop_reason` `refusal` ends the request; `max_tokens` (the per-call cut) ends it as `truncated`
-  and its tool calls are not run.
+  and its tool calls are not run (they are kept in `dropped` as well).
 - A model call that still fails after its retries ends the request as `error` with the partial
   result (patch 25.1): the tools that already ran, a write included, are reported and the turn
   reaches the history and the trace. Only Ctrl-C passes through.
@@ -77,6 +79,10 @@ class LoopState:
     wrap_up: str | None = (
         None  # the limit that triggered the wrap-up message, once sent
     )
+    # (name, input) of the tool calls the model asked for that never ran: those of the wrap-up
+    # response, and the rest of a batch that a limit cut. The report of a write names them (patch
+    # 34.1): a `record_finding` that did not run must not look like one that did.
+    dropped: list[tuple[str, dict]] = field(default_factory=list)
 
 
 @dataclass
@@ -93,6 +99,9 @@ class TurnResult:
     # time ran out inside a model call (stop "max_seconds"); None for the price-tier stop of HW 3.
     # The service reads it to tell an outage of the provider from a bug (HW 4).
     exception: BaseException | None = None
+    # the code's report of this request's `record_finding` calls, which is also the end of
+    # `answer` (patch 34.1; set by `AgentSession`); "" when there is none
+    recording: str = ""
 
 
 def elapsed(state: LoopState, now: float) -> float:
@@ -172,6 +181,25 @@ def partial_result(state: LoopState, stop: str, why: str = AT_A_LIMIT) -> str:
         ),
     ]
     return "\n".join(lines)
+
+
+def _asked_tools(content: list) -> list[tuple[str, dict]]:
+    """(name, input) of the `tool_use` blocks of a response: SDK objects from the API, dicts in
+    the tests. For a response cut by `max_tokens`, whose `tool_uses` is empty by design; the
+    input of a block that was cut may be incomplete."""
+    asked = []
+    for block in content:
+        get = (
+            block.get
+            if isinstance(block, dict)
+            else lambda key, b=block: getattr(b, key, None)
+        )
+        if get("type") == "tool_use":
+            tool_input = get("input")
+            asked.append(
+                (str(get("name")), tool_input if isinstance(tool_input, dict) else {})
+            )
+    return asked
 
 
 def _repeat_key(name: str, raw_input: dict) -> str:
@@ -288,10 +316,12 @@ async def run_turn(
         if t.stop_reason == "refusal":
             return finish(REFUSED, "refusal", False)
         if t.stop_reason == "max_tokens":
+            state.dropped += _asked_tools(t.content)
             return finish(
                 t.text or partial_result(state, "truncated"), "truncated", True
             )
         if state.wrap_up is not None:
+            state.dropped += [(u.name, u.input) for u in t.tool_uses]
             return finish(
                 t.text or partial_result(state, state.wrap_up), state.wrap_up, True
             )
@@ -321,14 +351,17 @@ async def run_turn(
         if t.text:
             on_event("retry", {"reason": WENT_ON})
         results = []
-        for use in t.tool_uses:
+        for position, use in enumerate(t.tool_uses):
+            unrun = [(u.name, u.input) for u in t.tool_uses[position:]]
             # no tool starts after the deadline, a write least of all: the tools before it in
             # this batch may have spent the time that was left (review v1, P2-09)
             if elapsed(state, clock()) >= limits.max_seconds:
+                state.dropped += unrun
                 return finish(partial_result(state, "max_seconds"), "max_seconds", True)
             key = _repeat_key(use.name, use.input)
             if state.repeats[key] >= limits.max_repeats:
                 on_event("repeat", {"name": use.name, "input": use.input})
+                state.dropped += unrun
                 return finish(partial_result(state, "max_repeats"), "max_repeats", True)
             cap = limits.max_calls_per_tool.get(use.name)
             if cap is not None and state.per_tool[use.name] >= cap:

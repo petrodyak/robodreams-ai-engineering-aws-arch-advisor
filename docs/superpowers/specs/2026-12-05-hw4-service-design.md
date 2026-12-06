@@ -728,7 +728,8 @@ stage 4: with one client of the server there is nothing it would give yet); Auro
 | F47 smaller gate items | `autonomy: auto` is refused by the service; the rest open |
 | F62 Langfuse receives unredacted text | closed for the service by the tracer's `redact` hook (§10); open for the CLI |
 | F70 the eval runner exits 0 with nothing passed; limits soft by one call | the pass-rate gate of D39 is checked by the runner (exit 1 below the threshold); the daily budget reserves before the run (§8); the per-request limit stays soft by one model call, stated in the README |
-| F52–F56 (HW 2 CI), F57–F61, F63, F64 (agent quality) | open, not touched by this stage |
+| F52–F56 (HW 2 CI), F57–F61, F63, F64 (agent quality) | open, not touched by this stage, except the two parts below |
+| F60, its last sentence: a rejection holds for one best-practice id. F61, its t29 case: the answer no longer mentions the request to record | closed by patch 34.1 (06.12), added after this spec on the lecturer's feedback on HW 3 and on Petro's word: `record_finding` refuses the other best practices of the pillar after a rejection or a "no" unless the user's message asks to record and names the id, and the answer ends with a report of the `record_finding` calls built by code. The rest of F60 (the depth of a review) and of F61 (check 5 of the critic, one retry) stays open. Details: `hw4-implementation-steps.md`, Patch 34.1 |
 
 ## 24. Left to the builder
 
