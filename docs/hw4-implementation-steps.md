@@ -86,7 +86,7 @@ the plan under the same number.
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | 🔄 PR #71 |
 | 34.1 | Patch: a rejection and a "no" hold for the gap, not for one best-practice id; the report of a write is built by code (the lecturer's feedback on HW 3; F60, F61) | `hw4-patch-34.1-rejection-and-recording-report` | — | 06.12 | 🔄 PR #72 |
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | 🔄 PR #73 |
-| 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ⬜ |
+| 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | 🔄 PR #74 |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ⬜ |
 | 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ⬜ |
 | 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ⬜ |
