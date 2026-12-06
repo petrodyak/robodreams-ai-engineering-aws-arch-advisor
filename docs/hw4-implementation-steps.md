@@ -604,6 +604,60 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   touched (the rest of F61, F63). `REPORT-hw3.md` is the submitted report and is not edited; the
   patch is reported in `REPORT-hw4.md` and `REPORT-Course-Project.md` (steps 39 and 40).
 
+### Step 35 — observability
+
+- **Branch:** `hw4-step-35-observability` from `origin/hw4` at bba9ddc (after PR #72), in a worktree
+  outside the synced folder (`~/worktrees/aws-arch-advisor-hw4-step-35`): the main checkout held
+  another session's uncommitted edits.
+- **Task 35.1, stages and the request log.** `RequestTrace.stage()` / `add_stage()`; a trace line
+  gets `stages` (no schema bump: a key added; `[]` on a line of the CLI or the evals; a line of
+  HW 3 without it is still read by the eval checks, tested on t19 of 25.11): `rate_limit`,
+  `guard_input` (masks, blocked, the family when blocked), `cache` (hit), one `model` per call
+  (tokens, cost, time to first token, attempts, backoff), one `tool` per call, `critic` (the loop
+  times it), `guard_output` (links removed), `total` (the admission to the close, so it is at least
+  the agent's `totals.ms`). The search is split into `embed_ms`, `retrieve_ms`, `rerank_ms` on a
+  shallow copy of the shared index with timed functions; `SearchTool(timings=…)` is on in the
+  service only, because a HW 3 test pins the exact `data` of a search result. `src/api/logs.py:
+  request_log` writes one JSON line per request (logger `api.request`, its own stdout handler): trace
+  id, key name, endpoint, status (499 for a client that left), duration, cost, stop. **F74 closed:**
+  the Langfuse trace is opened by its first model or tool call, or by its end, so it is opened in
+  the task that closes it (a test saw two tasks before, one after; the live stream logged no
+  "Failed to detach context").
+- **Task 35.2, metrics.** `src/api/metrics.py: Metrics` (its own registry, `_created` series off),
+  moved from the trace line in `Admission.close`, so the ask, the stream and a review job count
+  alike; `GET /metrics` without a key refreshes the gauges (run slots, jobs, the circuit — 0 until
+  step 36 — and each key's share of its daily budget). "The corpus has nothing" is the critic's rule,
+  now `session.relevant_searches`, used by the critic and by `AgentRun.found_nothing`. No label holds
+  a key, a question or a trace id (tested). A refusal before the key is known (401, 422) is not
+  counted.
+- **Task 35.3, the alert.** `src/api/alerts.py`: `FailureWindow`, `ProviderHealth` (a success per
+  `model_call` event, a failure when a run stopped on a provider error, or on a deadline whose cause
+  is one; a refused key and a bug are not), `Alert` (more than 20 % of at least five calls in five
+  minutes; fires once, resolves once), sinks (the log at error level, `var/alerts.jsonl` next to
+  `var/traces/`, the webhook when `ALERT_WEBHOOK_URL` is set; a failing sink stops no other) and the
+  lifespan's `alert_loop` every 30 s. `.env.example` named `var/api/alerts.jsonl`: corrected (Petro,
+  06.12: the spec's `var/alerts.jsonl`). README: trace, log, metrics, the alert table.
+- **Review** (a fresh reviewer, whole step): nothing critical. Fixed here (Petro, 06.12): a deadline
+  that followed a provider error had no cause, so a hanging provider or a storm of 429s never
+  counted (the model client now keeps the last transient error as the deadline's cause; the
+  reviewer's script reproduced it and now counts it); the attempts of a failed call were not in
+  `aaa_model_attempts`; a review job that Redis could not record was logged and counted as 500
+  while the client got 503; the log redaction changed about 0.27 % of trace ids (13–19 digits in a
+  hex id that pass Luhn, or a leading 0 and nine digits): a card, phone or taxpayer number glued to a
+  Latin letter is no longer masked (README "Not masked"; 20,000 random ids checked; the guardrail
+  eval unchanged; the regexes are untouched, so the phone fix left on `hw4-step-34-guardrails`
+  applies cleanly). Deferred: F80, F81, F82.
+- **Live check** through `uvicorn` from the worktree, Langfuse on: one `/v1/ask` with an e-mail
+  address (masked in the trace and absent from the log) and one stream, both answered with sources;
+  every stage in both trace lines (the search ≈ 22 + 13 + 424 ms: the reranker is most of it), two
+  request log lines, `/metrics` with both requests, ≈ $0.0022.
+- **Tests:** 1303 before the step, 1345 after its three tasks, 1354 after the review fixes:
+  `tests/test_api_trace.py`, `tests/test_api_metrics.py`, `tests/test_api_alerts.py`, and new cases
+  in `tests/test_agent_llm.py`, `tests/test_api_pii.py`. Mutations checked: `>=` for "more than",
+  no once-only rule, any deadline cause counted, a sink error not caught, no success recorded, a
+  refusal counted as an answer, no cache decision, the Langfuse start not deferred — each fails a
+  test (the deadline cause survived first; a test was added).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -618,11 +672,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
-| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0037: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015) and the manual check of step 32 (≈ $0.0012) |
+| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0059: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012) and the live check of step 35 (≈ $0.0022) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
 **≈ $1.04** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
-≈ $0.0037 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
+≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1).
 
 ## 6. Deferred findings
@@ -636,12 +690,15 @@ it or the reason it stays open.
 | F71 | Ctrl-C during a model call records `CancelledError` as the trace's answer, where HW 3 recorded `KeyboardInterrupt`; a second Ctrl-C during the clean-up leaves the task to be finished by the next `run` (harmless) | step 30 review (M3) | — | open: only the text of the trace line differs |
 | F72 | The SIGINT handler that `cli.main` installs changes nothing: `runner_call` never calls `Runner.run()`, so asyncio installs no handler of its own, and `_interrupt` acts as the default one; the docstring gives a reason that does not hold | step 30 review (M4) | — | open: reword the docstring |
 | F73 | The `fixed_rag` ablation runs its search synchronously on the event loop without the tool timeout (as in HW 3) | step 30 review (M5) | — | open: only the ablation; the service does not run it |
-| F74 | A streamed request's Langfuse trace is opened in the request's task (the admission) and closed in the stream's task: OpenTelemetry logs "Failed to detach context" twice (`start_as_current_observation` and `propagate_attributes` attach to the current context); the request and the local trace are not affected | step 31 manual run | step 35 (the trace stages) | open |
+| F74 | A streamed request's Langfuse trace is opened in the request's task (the admission) and closed in the stream's task: OpenTelemetry logs "Failed to detach context" twice (`start_as_current_observation` and `propagate_attributes` attach to the current context); the request and the local trace are not affected | step 31 manual run | step 35 (the trace stages) | closed in step 35: the Langfuse trace is opened by its first call or its end, in the task that ends it |
 | F75 | With the checkout in a OneDrive folder, every request of the sandbox team failed with `attempt to write a readonly database`: OneDrive's File Provider moved the open SQLite file into its `wharf/delete/` folder after the start renamed the old one to `.prev`, and SQLite refuses writes to a moved file | manual `make serve` run, 06.12 | patch 31.1 (`VAR_DIR`) | closed by patch 31.1 once merged: `VAR_DIR` outside the synced folder; the traces (`var/traces/`, append-only, never renamed) stay in the checkout |
 | F76 | The eval runner's per-task SQLite files (`evals/agent/results/<run>/db/`, not in Git) live in the checkout: in the OneDrive folder two of the five tasks run in queue mode on 06.12 ended in `attempt to write a readonly database` (t19 in `read_only`, which never touches the queue, then passed on a repeat; t29 twice, and passed in a run whose files were outside the synced folder). The class of F75 | step 33, the queue run | — | open: Petro's call whether the runner takes a `VAR_DIR`-like folder for its databases; until then a paid run from this checkout may need a repeat |
 | F77 | The gate of patch 34.1 works by pillar, which is wider and narrower than "the same gap". Wider: after a rejection or a "no", a different gap of the same pillar is recorded only when the user's message asks to record it by its id (the answer says so). Narrower: a neighbour id of another pillar is not caught (t35 fails when the model files the gap there), the gate reads words and not intent ("do not record REL13-BP02" names the id and opens it; the call then reaches the `[y/N]` prompt or the queue), and a review may still raise a neighbour practice as a `Finding` line, because the gate is on the write and check 4 of the critic still compares ids | patch 34.1 | — | open by design: telling two gaps apart needs a model or an embedding threshold that nobody measured; a finding that names the architecture component would give a key in code, and changes the registry schema |
 | F78 | t15 (a request to record without a severity) is decided by a question mark: `asks_user` wants "?" in the model's last paragraph, and the model often asks in the first one or writes "Reply with the severity". 1 of 3 in the final HW 3 runs and in the gate runs of step 30, 0 of 3 and 0 of 1 (`queue`) in the runs of patch 34.1. The patch changes nothing the model reads in this task (one turn, no rejection); in every run no row was written and nobody was asked | patch 34.1 (seen since step 26) | — | open: Petro's call whether the check accepts a request for the severity without a question mark; a change of a check needs its own run |
 | F79 | Three things about the report of patch 34.1 that a reader of the numbers should know. The block is triggered by keywords: `asks_to_record` on the question ("record…", three Ukrainian verb stems) and, since the review, `claims_a_record` on the model's text ("recorded", "reopened", "finding #N", "approval #N"). A question that only mentions records gets the true line "nothing was recorded"; a request worded without these words that the model also skips without them ("add it to the registry" → "Done.") gets no line. The cache rule has a narrower net of its own (`requests_a_record`, the verb with what follows it): a request to record that it misses ("Please record.") can be answered from the cache when the same text was asked within the hour and the model called no tool then. And the phrase checks of t17 and t19 ("not recorded") are now satisfied by the code's line whatever the model writes: they measure the answer the person reads, no longer the model's obedience to rule 8 | patch 34.1 | — | open: stated in the reports of steps 39 and 40 |
+| F80 | A review job cancelled at a shut-down is logged and counted with status 499 ("the client went away"), though the service stopped it | step 35 review (finding 3) | — | open: only the code of a line in the log and the metrics |
+| F81 | A stream whose run does not stop within `STOP_WAIT_S` after its client left is closed by the admission's backstop: logged and counted as 200 with no stop, and its Langfuse trace is closed in another task than the one that opened it (F74 can come back on this path) | step 35 review (finding 5) | — | open: a run that ignores its cancel for 10 s |
+| F82 | A cache hit of a "the corpus has nothing" answer counts in `aaa_answers_total` but not in `aaa_not_found_answers_total` (the flag is not cached), so the share is understated when such answers repeat | step 35 review (finding 7) | — | open |
 
 ## 7. Risks
 

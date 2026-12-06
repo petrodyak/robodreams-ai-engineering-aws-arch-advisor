@@ -193,6 +193,9 @@ class ToolUseLLM:
 
         first_text_at: float | None = None
         text_sent = False  # the attempt in progress has passed text to on_token
+        # the provider's last transient error: the cause of a deadline that follows it, so the
+        # service can tell an outage from its own time limit (HW 4, step 35 review)
+        last_error: Exception | None = None
 
         async def attempt() -> Any:
             nonlocal first_text_at, text_sent
@@ -207,7 +210,7 @@ class ToolUseLLM:
                     # not transient for `is_transient`, so the retry re-raises it at once
                     raise DeadlineExceeded(
                         f"no time left for the model call ({deadline_s:.0f} s given)"
-                    )
+                    ) from last_error
                 kwargs["timeout"] = max(1.0, min(timeout_s or TIMEOUT_S, remaining))
             if before_attempt is not None:
                 before_attempt()
@@ -234,6 +237,17 @@ class ToolUseLLM:
                     request=httpx2.Request("POST", _MESSAGES_URL),
                 ) from error
 
+        async def recorded() -> Any:
+            nonlocal last_error
+            try:
+                return await attempt()
+            except DeadlineExceeded:
+                raise
+            except Exception as error:
+                if is_transient_call(error):
+                    last_error = error
+                raise
+
         waited = 0.0
 
         async def wait(seconds: float) -> None:
@@ -247,7 +261,7 @@ class ToolUseLLM:
 
         try:
             response, attempts = await call_with_retry_async(
-                attempt, is_transient_call, retry_after=retry_after, sleep=wait
+                recorded, is_transient_call, retry_after=retry_after, sleep=wait
             )
         except DeadlineExceeded:
             raise

@@ -35,10 +35,11 @@ from src.agent.critic import CITE
 from src.agent.findings import PENDING, Proposal, requests_a_record
 from src.agent.loop import TurnResult
 from src.agent.mcp_client import McpTools
-from src.agent.session import AgentSession
+from src.agent.session import AgentSession, relevant_searches
 from src.agent.store import Store
 from src.agent.tools import ToolOutcome
 from src.agent.tracing import RequestTrace, Tracer
+from src.api.alerts import alerting
 from src.api.approvals import Approval, ApprovalStore
 from src.api.auth import Caller
 from src.api.cache import (
@@ -55,6 +56,8 @@ from src.api.guardrails import injection
 from src.api.guardrails.output import allowed_hosts, strip_foreign_urls
 from src.api.guardrails.pii import Masker
 from src.api.limits import check_rate, reserve, settle
+from src.api.logs import request_log
+from src.api.metrics import Metrics
 from src.api.schemas import AskResponse, PendingApproval, Source, Usage
 from src.api.seed import SEED_DIR, apply_seed, load_seed, seed_hash
 from src.api.settings import Settings
@@ -217,6 +220,14 @@ class Resources:
     jobs: Any = None  # jobs.Jobs: the review jobs (step 33)
     allowed_hosts: frozenset[str] | None = None  # the output check's hosts (step 34)
     hosts_of: Any = None  # the index they were computed from
+    metrics: Metrics = field(default_factory=Metrics)  # step 35, spec §11
+    health: Any = None  # alerts.ProviderHealth: every model call's outcome (§11)
+    alert: Any = None  # alerts.Alert over the same window
+    alert_task: Any = None  # the lifespan's task that evaluates the alert
+
+    def __post_init__(self) -> None:
+        if self.health is None:
+            self.health, self.alert = alerting(self.settings, self.metrics)
 
 
 @dataclass
@@ -227,6 +238,8 @@ class AgentRun:
     wrote: bool  # a tool that is not read-only was called (refused or not)
     # the approvals this request's record_finding calls put in the queue (one per proposal)
     pending: list[Approval] = field(default_factory=list)
+    # an answer after searches that found nothing relevant: "the corpus has nothing" (§11)
+    found_nothing: bool = False
 
 
 def _never(*_args: Any) -> bool:
@@ -284,6 +297,30 @@ async def run_agent(
     cfg = agent.model_copy(update={"autonomy": SERVICE_AUTONOMY, "limits": limits})
     pending: dict[int, Approval] = {}
 
+    def observe(kind: str, data: dict) -> None:
+        """The agent's stages in the trace (spec §11), then the caller's own handling."""
+        if kind == "model_call":
+            t = data["turn"]
+            res.health.record(True)  # a call that returned, after its retries (§11)
+            trace.add_stage(
+                "model",
+                t.latency_ms,
+                input_tokens=t.input_tokens,
+                output_tokens=t.output_tokens,
+                usd=t.cost_usd,
+                ttft_ms=t.ttft_ms,
+                attempts=t.attempts,
+                backoff_ms=t.backoff_ms,
+            )
+        elif kind == "tool_call":
+            record = data["record"]
+            timings = (record.outcome.data or {}).get("timings_ms", {})
+            trace.add_stage("tool", record.ms, tool=record.name, **timings)
+        elif kind == "critic":
+            trace.add_stage("critic", data.get("ms", 0), problems=len(data["problems"]))
+        if on_event is not None:
+            on_event(kind, data)
+
     def propose(proposal: Proposal) -> ToolOutcome:
         approval = runtime.approvals.add(
             proposal,
@@ -310,14 +347,22 @@ async def run_agent(
         mcp=runtime.mcp,
         propose=propose,
         chunk_guard=injection.check,  # spec §10: retrieved text with an instruction is withheld
+        search_timings=True,  # spec §11: the search stage in embed, retrieve and rerank
     )
-    result = await session.ask(question, trace=trace, on_event=on_event)
+    result = await session.ask(question, trace=trace, on_event=observe)
+    res.health.run_ended(result)  # a provider failure that stopped the run (§11)
     registry = session.registry
-    wrote = any(
-        c.name in registry and not registry[c.name].read_only
-        for c in result.state.calls
+    calls = result.state.calls
+    wrote = any(c.name in registry and not registry[c.name].read_only for c in calls)
+    # the critic's rule (HW 3): searched, and no search found anything in the high band
+    searched = any(c.name == "search_corpus" for c in calls)
+    found_nothing = (
+        result.stop == "answer"
+        and searched
+        and not relevant_searches(calls, cfg.relevance_threshold)
     )
     return AgentRun(
+        found_nothing=found_nothing,
         result=result,
         session_id=session.session_id,
         sources=cited_sources(
@@ -350,6 +395,8 @@ class Admission:
     masker: Masker = field(
         default_factory=Masker
     )  # this request's masks, in memory only
+    metrics: Metrics | None = None  # counts the request when it ends (§11)
+    found_nothing: bool = False  # set by `handle_ask` from the run
     _exit: Any = None  # the __exit__ of the trace's context manager
     _closed: bool = False
     _settled: bool = False
@@ -368,14 +415,44 @@ class Admission:
         if self._closed:
             return
         self._closed = True
+        status = _status_of(error)
         if isinstance(error, ApiError):
             self.trace.line["stop"] = error.code
             self.trace.line["answer"] = error.message
             error = None
-        if error is None:
-            self._exit(None, None, None)
-        else:
-            self._exit(type(error), error, error.__traceback__)
+        # the whole request, from the admission to now: the last stage (spec §11)
+        self.trace.add_stage("total", self.trace._offset_ms())
+        try:
+            if error is None:
+                self._exit(None, None, None)
+            else:
+                self._exit(type(error), error, error.__traceback__)
+        finally:
+            # after the exit: the tracer has set the stop of a failure by then
+            request_log(
+                self.trace,
+                endpoint=self.endpoint,
+                key_name=self.caller.name,
+                status=status,
+            )
+            if self.metrics is not None:
+                self.metrics.observe(
+                    self.trace.line,
+                    endpoint=self.endpoint,
+                    status=status,
+                    found_nothing=self.found_nothing,
+                )
+
+
+def _status_of(error: BaseException | None) -> int:
+    """The HTTP status a request ended with, as the log and the metrics count it."""
+    if error is None:
+        return 200
+    if isinstance(error, ApiError):
+        return error.status
+    if isinstance(error, asyncio.CancelledError):
+        return 499  # the client went away (nginx's code; no response was sent)
+    return 500
 
 
 async def admit(
@@ -390,10 +467,12 @@ async def admit(
 ) -> Admission:
     # the injection check reads the question as typed: a mask hides the address an attack names
     # (review I1); it returns a family name only, so nothing of the question leaves here
+    guard_started = time.perf_counter()
     family = injection.check(question)
     # then: nothing below sees the client's personal data, the trace included (spec §10)
     masker = Masker()
     question = masker.mask(question)
+    guard_ms = round((time.perf_counter() - guard_started) * 1000)
     meta = {
         "trace_id": trace_id,
         "key_name": caller.name,
@@ -411,13 +490,24 @@ async def admit(
         trace=trace,
         question=question,
         masker=masker,
+        metrics=res.metrics,
         _exit=manager.__exit__,
     )
     try:
         limits = res.settings.limits_for(caller.name)
         # first: nothing that costs runs for a request over its rate
-        await check_rate(
-            res.redis, caller.name, limits.requests_per_minute, now=time.time()
+        with trace.stage("rate_limit"):
+            await check_rate(
+                res.redis, caller.name, limits.requests_per_minute, now=time.time()
+            )
+        # The input check ran before the trace opened (the trace sees masks only); its stage is
+        # listed here, where its decision takes effect
+        trace.add_stage(
+            "guard_input",
+            guard_ms,
+            masks=sum(masker.counts.values()),
+            blocked=family is not None,
+            **({"family": family} if family is not None else {}),
         )
         # before the cache and before any model call: a blocked question spends nothing (§10)
         if family is not None:
@@ -433,7 +523,9 @@ async def admit(
         # reaches the agent, also when the model then calls no tool. Without a lookup there is
         # no cache on the admission, so nothing is read and nothing is written.
         if use_cache and res.settings.cache_enabled and not requests_a_record(question):
-            await _lookup(adm, res)
+            with trace.stage("cache") as stage:
+                await _lookup(adm, res)
+                stage["hit"] = adm.cached is not None
             if adm.cached is not None:
                 return adm
         adm.reservation = await reserve(
@@ -638,7 +730,10 @@ async def handle_ask(
                 max_seconds=max_seconds,
             )
         state = run.result.state
-        answer, removed = strip_foreign_urls(run.result.answer, corpus_hosts(res))
+        adm.found_nothing = run.found_nothing
+        with adm.trace.stage("guard_output") as stage:
+            answer, removed = strip_foreign_urls(run.result.answer, corpus_hosts(res))
+            stage["urls_removed"] = len(removed)
         if removed:
             log.warning(
                 "request %s: %d link(s) outside the corpus removed from the answer",

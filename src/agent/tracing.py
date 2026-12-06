@@ -56,6 +56,9 @@ TRACE_KEYS = (
     "stop",
     "totals",
     "answer",
+    # HW 4, no schema bump (a key added, none renamed): the service's stages (spec §11); an empty
+    # list on a line of the CLI or the evals, and missing on a line written before step 35
+    "stages",
 )
 
 
@@ -144,8 +147,51 @@ class RequestTrace:
             "stop": None,
             "totals": {},
             "answer": None,
+            "stages": [],
         }
         self._ended = False
+        # the arguments of the sink's `start`, sent with the first call that needs the sink (F74)
+        self._sink_start: tuple | None = None
+
+    def _offset_ms(self) -> int:
+        return round((time.perf_counter() - self._started) * 1000)
+
+    @contextmanager
+    def stage(self, name: str, **decision: Any) -> Iterator[dict]:
+        """A timed stage of the request (spec §11). The yielded dict takes decisions set inside;
+        a stage that raises keeps its time."""
+        started = time.perf_counter()
+        entry: dict[str, Any] = {
+            "name": name,
+            "start_ms": self._offset_ms(),
+            **decision,
+        }
+        self.line["stages"].append(entry)
+        try:
+            yield entry
+        finally:
+            entry["ms"] = round((time.perf_counter() - started) * 1000)
+
+    def add_stage(self, name: str, ms: int, **decision: Any) -> None:
+        """A stage whose time was measured elsewhere; it started `ms` before now."""
+        start = max(self._offset_ms() - ms, 0)
+        self.line["stages"].append(
+            {"name": name, "start_ms": start, "ms": ms, **decision}
+        )
+
+    def _open_sink(self) -> None:
+        """Open the Langfuse trace now, in the task that is running (F74).
+
+        The service opens a request's trace in the request's task and may end it in another (a
+        stream ends it in the task that runs it). Langfuse attaches its context in the task that
+        opens the trace and detaches it in the one that ends it, and OpenTelemetry logs "Failed
+        to detach context" when they differ. The trace is therefore opened by its first model or
+        tool call, or by its end: always in the task that ends it. The cost: Langfuse's trace
+        starts at that call, after the admission, whose time the local line keeps.
+        """
+        if self._sink_start is not None:
+            args, self._sink_start = self._sink_start, None
+            self.tracer._sink("start", *args)
 
     def fill(self, session_id: int, meta: dict) -> None:
         """Set the session and the agent's meta fields on a trace its caller opened (HW 4).
@@ -168,9 +214,11 @@ class RequestTrace:
     def model_call(self, t: Turn) -> None:
         entry = _model_call(t)
         self.line["model_calls"].append(entry)
+        self._open_sink()
         self.tracer._sink("model_call", self.trace_id, entry)
 
     def tool_call(self, record: CallRecord) -> None:
+        self._open_sink()
         entry = _tool_call(record)
         self.line["tool_calls"].append(entry)
         if record.name == "search_corpus" and not record.outcome.is_error:
@@ -235,7 +283,7 @@ class Tracer:
         self, session_id: int, question: str, meta: dict
     ) -> Iterator[RequestTrace]:
         t = RequestTrace(self, session_id, question, meta)
-        self._sink("start", t.trace_id, session_id, question, meta)
+        t._sink_start = (t.trace_id, session_id, question, meta)  # sent later (F74)
         try:
             yield t
         except BaseException as error:
@@ -251,7 +299,9 @@ class Tracer:
                     "the local trace was not written to %s: %s", self.path, error
                 )
             finally:
-                # whatever the write did, the Langfuse trace is closed
+                # whatever the write did, the Langfuse trace is closed (and opened first when no
+                # call opened it: a refused request, a cache hit)
+                t._open_sink()
                 self._sink("end", t.trace_id, t.line)
 
     def score(
