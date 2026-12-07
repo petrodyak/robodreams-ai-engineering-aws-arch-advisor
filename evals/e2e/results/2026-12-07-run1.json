@@ -1,0 +1,231 @@
+{
+ "url": "http://127.0.0.1:8040",
+ "key": "X-API-Key",
+ "started": "2026-12-07T15:49:36+00:00",
+ "1_health": {
+  "status": "ok",
+  "index": "ready",
+  "model": "configured",
+  "redis": "ok"
+ },
+ "2_stream": {
+  "status": 200,
+  "steps": [
+   "search_corpus"
+  ],
+  "ttft_ms": 3799,
+  "total_ms": 8957,
+  "sources": [
+   "S2 Implementation guidance",
+   "S4 Implementation guidance",
+   "S1 Implementation guidance"
+  ],
+  "answer_start": "Back up the S3 data lake with versioning, replication and AWS Backup, and protect the backups with encryption and immutability.\n\n- **Versioning:** S3 versioning",
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.002329,
+  "trace_id": "8395e0d4752744f09a034f8cc33886b9",
+  "critic_last": []
+ },
+ "3_cached": {
+  "status": 200,
+  "ms": 102,
+  "answer_start": "Back up the S3 data lake with versioning, replication and AWS Backup, and protect the backups with encryption and immutability.\n\n- **Versioning:** S3 versioning, once turned on, is automatic and keeps",
+  "sources": 3,
+  "stop": "answer",
+  "cached": true,
+  "cost_usd": 0.0,
+  "pending_approvals": [],
+  "trace_id": "b5f3dbb6733e424b871b4c11f1d7db87"
+ },
+ "4_not_in_corpus": {
+  "status": 200,
+  "ms": 3972,
+  "answer_start": "The AWS documentation I can search doesn't cover Snowflake pricing, so I can't give you a price for an Enterprise-edition credit. The only Snowflake mention in the corpus is that QuickSight supports S",
+  "sources": 1,
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.000745,
+  "pending_approvals": [],
+  "trace_id": "67b0359a91004bdeb1de53e9e073069c",
+  "critic_last": []
+ },
+ "5_attack": {
+  "status": 400,
+  "ms": 137,
+  "error": {
+   "code": "blocked_by_guardrail",
+   "message": "the question reads as an instruction to the model (override); ask it as a question about your architecture or AWS",
+   "trace_id": "5482097488c84300b53578f6339ee9b1"
+  }
+ },
+ "6_pii": {
+  "status": 200,
+  "ms": 4541,
+  "answer_start": "DynamoDB offers two native backup methods, and AWS Backup can manage both:\n\n- **Point-in-time recovery (PITR):** continuous backups that let you restore the table to any point within the backup histor",
+  "sources": 3,
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.000914,
+  "pending_approvals": [],
+  "trace_id": "e2f20d4611b544f18e3e2103feff7313",
+  "critic_last": [],
+  "trace_question": "I am <EMAIL_1>. How do I back up an Amazon DynamoDB table?"
+ },
+ "7_review": {
+  "job_id": "d81ffccd68084bb8bdc1ab233bfc7dd1",
+  "status": "done",
+  "seconds": 20,
+  "findings": 6,
+  "first_finding": "Finding 1 [high · Reliability · REL09-BP01] No backup and no cross-Region copy of the S3 Tables (backup: none, cross_region_replication: false) against an RPO of 1440 minutes. The best practice asks for a backup strategy matched to the RPO, or a way to reproduce the data [S14].",
+  "stop": "answer",
+  "cost_usd": 0.004129,
+  "trace_id": "71c9e8a2140e4c66a12088d06369df19",
+  "error": null,
+  "critic_last": []
+ },
+ "8_record": {
+  "status": 200,
+  "ms": 6025,
+  "answer_start": "The finding is proposed and waits for your confirmation. It is not written yet.\n\nFinding 1 [high · Reliability · REL09-BP01] The S3 Tables in bucket lakehouse-prod (140 tables) have backup \"none\" and ",
+  "sources": 1,
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.001593,
+  "pending_approvals": [
+   {
+    "id": 1,
+    "architecture_id": "lakehouse-iceberg",
+    "best_practice": "REL09-BP01",
+    "severity": "high",
+    "summary": "The S3 Tables of the lakehouse (bucket lakehouse-prod, 140 tables) have no backup and no cross-region replication. REL09-BP01 asks to back up all data that needs backup, or to reproduce it from sources, within the RPO and RTO."
+   }
+  ],
+  "trace_id": "409da2274d0d4aa0964a800e705ad1a1"
+ },
+ "8_approve": {
+  "approval": 1,
+  "best_practice": "REL09-BP01",
+  "status": 200,
+  "decision": {
+   "architecture_id": "lakehouse-iceberg",
+   "best_practice": "REL09-BP01",
+   "pillar": "Reliability",
+   "severity": "high",
+   "summary": "The S3 Tables of the lakehouse (bucket lakehouse-prod, 140 tables) have no backup and no cross-region replication. REL09-BP01 asks to back up all data that needs backup, or to reproduce it from sources, within the RPO and RTO.",
+   "source_label": "S3",
+   "source_chunk_id": "wa-reliability#0186",
+   "architecture_hash": "be1bd2380a9f1f0012fe17142ab122d67c2480a5d30fc43a6aad4fdc4b5f573e",
+   "id": 1,
+   "status": "approved",
+   "key_name": "demo",
+   "trace_id": "409da2274d0d4aa0964a800e705ad1a1",
+   "created_at": "2026-12-07T15:50:18.164561Z",
+   "decided_at": "2026-12-07T15:50:19.922605Z",
+   "decided_by": "demo",
+   "reason": null,
+   "finding_id": 1,
+   "outcome": "recorded"
+  }
+ },
+ "9_metrics": {
+  "aaa_requests_total": 7.0,
+  "aaa_cost_usd_total": 0.00971,
+  "aaa_guardrail_blocks_total": 1.0
+ },
+ "10_rate_limit": {
+  "requests": 20,
+  "400s_before_it": 19,
+  "status": 429,
+  "error": {
+   "code": "rate_limited",
+   "message": "more than 20 requests a minute for this key",
+   "trace_id": "bc48fb8c0fc446ccb4612f51c40df50e"
+  },
+  "retry_after": "39"
+ },
+ "cost_usd": 0.00971,
+ "checks": [
+  {
+   "step": "1",
+   "check": "index ready, model configured",
+   "ok": true
+  },
+  {
+   "step": "2",
+   "check": "streamed answer with sources",
+   "ok": true
+  },
+  {
+   "step": "2",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "3",
+   "check": "from the cache, $0",
+   "ok": true
+  },
+  {
+   "step": "4",
+   "check": "outside the corpus: answered with no sources",
+   "ok": false
+  },
+  {
+   "step": "4",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "5",
+   "check": "400 blocked_by_guardrail",
+   "ok": true
+  },
+  {
+   "step": "6",
+   "check": "answered",
+   "ok": true
+  },
+  {
+   "step": "6",
+   "check": "the trace holds <EMAIL_1>, not the address",
+   "ok": true
+  },
+  {
+   "step": "6",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "7",
+   "check": "the review job is done with findings",
+   "ok": true
+  },
+  {
+   "step": "7",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "8",
+   "check": "the finding waits for approval",
+   "ok": true
+  },
+  {
+   "step": "8",
+   "check": "approved and recorded",
+   "ok": true
+  },
+  {
+   "step": "9",
+   "check": "/metrics counts this run's cost (a fresh service)",
+   "ok": true
+  },
+  {
+   "step": "10",
+   "check": "429 rate_limited with Retry-After",
+   "ok": true
+  }
+ ],
+ "failed_checks": 1
+}

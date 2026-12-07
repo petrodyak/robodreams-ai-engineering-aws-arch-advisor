@@ -1,14 +1,101 @@
 # AWS Quotas & Architecture Advisor
 
 Course project for the AI Engineering course (RobotDreams).
-Reports: HW 1 (extraction) [`REPORT.md`](REPORT.md) · HW 2 (RAG) [`REPORT-hw2.md`](REPORT-hw2.md) ·
-HW 3 (agent) [`REPORT-hw3.md`](REPORT-hw3.md) and [`REFLECTION.md`](REFLECTION.md) ·
-HW 4 (service) [`REPORT-hw4.md`](REPORT-hw4.md).
+Reports: the course project [`REPORT-Course-Project.md`](REPORT-Course-Project.md) · HW 4 (service)
+[`REPORT-hw4.md`](REPORT-hw4.md) · HW 3 (agent) [`REPORT-hw3.md`](REPORT-hw3.md) and
+[`REFLECTION.md`](REFLECTION.md) · HW 2 (RAG) [`REPORT-hw2.md`](REPORT-hw2.md) · HW 1 (extraction)
+[`REPORT.md`](REPORT.md). The pitch: [`docs/pitch.md`](docs/pitch.md).
 
-**Problem.** AWS best practices and service limits are spread across thousands of
-documentation pages. An architect reviewing a design has to read them by hand.
-**User.** Cloud / data architects designing on AWS.
-**Data.** Public AWS documentation: the *AWS General Reference* (service endpoints and
+## Start here
+
+**What it is.** A service that reviews an AWS architecture against the AWS Well-Architected
+Framework and answers architecture questions, citing the document and section behind every
+claim, or saying that its documents do not cover the question. A team sends its question or its
+architecture over an HTTP API (or the page at `/`); the agent searches 34 public AWS documents,
+reads the team's architecture and the service quotas through its own MCP server, and answers. It
+writes nothing by itself: a finding it wants to record waits for a person to approve it.
+
+**The problem.** A data or cloud architect who reviews a design before it is built has to hold
+six Well-Architected pillars, the lenses for analytics, serverless, ML and generative AI, and the
+quotas of every service in mind. The 34 documents of this corpus alone name 467 distinct best
+practices (`REL09-BP01` and the like; `scripts/count_best_practices.py`). In practice a review checks the few best practices the reviewer
+remembers, and a gap such as "the lake has no backup, the RPO is 24 hours" is found in production.
+**The user** is that architect, and the team that owns the design.
+
+**Why an agent, and not something simpler.** A site search finds pages, not the gap between *this*
+design and a best practice. The AWS Well-Architected Tool is a questionnaire a person answers.
+Rules over deployed resources (AWS Config) check what is already built, not a design. The agent
+reads the design's own settings (backup none, RPO 1440 minutes, 140 Iceberg tables), searches the
+documents for what applies, and names the best practice with its source; the model is what turns
+a design into the right questions. Where a rule is enough (a quota value), the code answers from a
+table, not the model.
+
+**How usefulness is measured** (on the final version, [`REPORT-Course-Project.md`](REPORT-Course-Project.md)):
+the share of answers that cite the right document (source hit 1.00 on the HW 2 test set), the
+share judged correct against a reference (0.80), the pass rate of the agent's 40 review and
+question tasks (with a best-practice id and a source for every finding), the time of a review
+(about 20–30 s) and its cost (under a cent; $0.83 per 1,000 questions).
+
+**Run it** (Docker, or Python 3.12 with `uv` and a Redis):
+
+```bash
+cp .env.example .env                 # put ANTHROPIC_API_KEY in .env to get answers
+docker compose up --build            # the API and the page on http://localhost:8000, and Redis
+uv run python scripts/demo_scenario.py   # the whole path in ten checked steps, ≈ $0.013 (stream, cache,
+                                         # "not in the corpus", blocked attack, masked e-mail,
+                                         # review job, approval, metrics, rate limit)
+```
+
+The scenario expects a freshly started service and exits 1 if a check fails. Under Docker the
+traces are in the `api-var` volume, so its two trace checks (the masked e-mail, the critic) are
+reported as not checked; with `make serve` they run.
+
+Without a model key everything except the answers works, and `python3 scripts/smoke_service.py`
+checks it for free. `make serve` runs the API without Docker. Every endpoint with a `curl` is in
+"Stage 4: Service (HW 4)" below.
+
+**The whole system** (each stage is a homework; the arrows are the data):
+
+```mermaid
+flowchart LR
+    gr["AWS General Reference<br/>PDF per service"] -->|"HW 1: extraction,<br/>checked by hand"| gold[("quota tables<br/>data/gold/")]
+    docs["34 AWS documents:<br/>Well-Architected, lenses,<br/>Prescriptive Guidance"] -->|"HW 2: structure-aware<br/>chunks, BM25 + vectors"| index[("search index<br/>2,869 chunks")]
+    arch[("team architectures<br/>architectures/")] --> mcp
+    gold --> mcp["MCP server<br/>(HW 3)"]
+    index --> agent["agent: loop with limits,<br/>critic, Claude (HW 3)"]
+    mcp --> agent
+    agent --> api["API: keys, limits, cache,<br/>jobs, approvals, guardrails,<br/>fallback, metrics (HW 4)"]
+    api --> client["client · page · curl"]
+    api -.-> redis[("Redis")]
+    agent -.-> sqlite[("SQLite per team:<br/>memory, findings")]
+```
+
+The layers of the service itself are drawn in "Stage 4" below.
+
+**The limits, stated plainly:**
+
+- **The corpus is 34 documents** on data platforms and the Well-Architected Framework; a question
+  outside them is answered "not in my documents" — though the agent sometimes adds detail it
+  labels as general knowledge (task t32 in every final run). Quotas are known
+  for ten services only (the HW 1 golden set).
+- **English only:** the documents, the prompts and the answers; a question in another language
+  is not tested (the guardrails do read Ukrainian).
+- **One answer is not a conversation:** each request stands alone (the API has no session).
+- **The agent proposes, a person decides:** nothing is written without an approval, and the team's
+  memory cannot be changed over the API.
+- **Demo mode** (on in `.env.example`) lets anyone who reaches the port spend the demo key's
+  $0.50 a day; a deployment for real teams turns it off.
+- **Quality is not perfect:** about one agent task run in ten fails (pass rate 0.905 over three
+  runs of 40 tasks). Half of those are real: a question outside the corpus answered partly from
+  general knowledge, or a review line the critic sent back and the retry did not fix; the other
+  half are right answers that a check's wording misses. 2 of 17 hard attacks pass the input check (the limits
+  behind it hold). End-to-end p99 is about 10 s.
+- **One process:** jobs are lost at a restart (the client posts the review again), and the
+  alert's window starts empty.
+
+The full list with the reasons is in [`REPORT-Course-Project.md`](REPORT-Course-Project.md), §5.
+
+**Data.** Public AWS documentation only: the *AWS General Reference* (service endpoints and
 quotas, one PDF per service) for structured extraction, and AWS Prescriptive Guidance /
 Well-Architected lenses for retrieval.
 
@@ -19,7 +106,7 @@ Well-Architected lenses for retrieval.
 | 1. Extraction | Extracts endpoint and quota tables from per-service PDFs; compares a paid model vs a local model against a gold set | HW 1 done — [`REPORT.md`](REPORT.md) |
 | 2. RAG | Answers architecture questions with a citation to a document and section for every claim, or "I don't know" | HW 2 done — [`REPORT-hw2.md`](REPORT-hw2.md) |
 | 3. Agent | Reviews a described architecture against best practices and limits: a loop with limits, six narrow tools (three behind its own MCP server), memory and feedback | HW 3 done — [`REPORT-hw3.md`](REPORT-hw3.md) |
-| 4. Service | API with auth, logging, monitoring and per-request cost | — |
+| 4. Service | An HTTP API around the agent: keys per team, limits and budget, cache, stream, jobs, approvals, guardrails, trace and metrics, an alert, a fallback, Docker | HW 4 done — [`REPORT-hw4.md`](REPORT-hw4.md) |
 
 ## Data layout
 

@@ -6,6 +6,7 @@
 > | HW 2, RAG with sources and evals in CI | [`REPORT-hw2.md`](REPORT-hw2.md) |
 > | HW 3, agent system | [`REPORT-hw3.md`](REPORT-hw3.md), with the reflection on the AI-first workflow in [`REFLECTION.md`](REFLECTION.md) |
 > | HW 4, the service: API, cost and latency, guardrails, observability | [`REPORT-hw4.md`](REPORT-hw4.md) |
+> | The course project as a whole: the problem, evals on the final version, the end-to-end scenario, failures, limits | [`REPORT-Course-Project.md`](REPORT-Course-Project.md) |
 
 # HW 1 — Structured extraction: Claude Haiku 4.5 vs qwen2.5:7b
 

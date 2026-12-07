@@ -1,4 +1,6 @@
-"""`REPORT-hw4.md` (plan Task 39.1): every number in its tables comes from the file the row names.
+"""The reports of HW 4 and of the course project: every number in their tables comes from a file.
+
+`REPORT-hw4.md` (plan Task 39.1) and `REPORT-Course-Project.md` (step 40).
 
 A table of the report has a last column `From` with one or more repository paths in backticks.
 Every number in the row's other cells, the first (the row's name) excepted, must occur as a whole
@@ -12,8 +14,12 @@ field of the file (a small integer such as 0 or 1 occurs almost anywhere), and t
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
-REPORT = ROOT / "REPORT-hw4.md"
+# the number of sourced tables each report has: a table that loses its `From` column fails
+MIN_SOURCED = {"REPORT-hw4.md": 5, "REPORT-Course-Project.md": 7}
+REPORTS = [ROOT / name for name in MIN_SOURCED]
 NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
 
 
@@ -41,19 +47,23 @@ def occurs(number: str, text: str) -> bool:
     return re.search(rf"(?<![\d.]){re.escape(number)}(?!\d|\.\d)", text) is not None
 
 
-def sourced_tables() -> list[list[list[str]]]:
-    return [t for t in tables(REPORT.read_text(encoding="utf-8")) if t[0][-1] == "From"]
+def sourced_tables(report: Path) -> list[list[list[str]]]:
+    return [t for t in tables(report.read_text(encoding="utf-8")) if t[0][-1] == "From"]
 
 
-def test_the_report_has_its_sourced_tables():
-    assert REPORT.exists()
-    # benchmark, cost, before / after, guardrails, the outage
-    assert len(sourced_tables()) >= 5
+@pytest.mark.parametrize("report", REPORTS, ids=lambda p: p.name)
+def test_the_report_has_its_sourced_tables(report):
+    assert report.exists()
+    # HW 4: benchmark, cost, before / after, guardrails, the outage; the course project: the
+    # best-practice count, the agent runs and their mean, the HW 2 gate, the guardrails, the
+    # end-to-end scenario, cost and latency
+    assert len(sourced_tables(report)) >= MIN_SOURCED[report.name]
 
 
-def test_every_number_in_a_table_occurs_in_the_file_its_row_names():
+@pytest.mark.parametrize("report", REPORTS, ids=lambda p: p.name)
+def test_every_number_in_a_table_occurs_in_the_file_its_row_names(report):
     missing = []
-    for table in sourced_tables():
+    for table in sourced_tables(report):
         for row in table[1:]:
             paths = re.findall(r"`([^`]+)`", row[-1])
             texts = []
