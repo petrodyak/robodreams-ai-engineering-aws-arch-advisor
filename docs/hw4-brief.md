@@ -121,6 +121,11 @@ Langfuse or LangSmith. For this project Langfuse is already built (HW 3, spec D1
 
 The exact dates are in the LMS schedule (the lesson copy only).
 
+**Petro, 06.12:** the course project is finished by 10.12 inclusive, together with the case, and not in
+the week after the pitch. The course's own date of the final submission, 17.12 23:59, is unchanged.
+Repeated on 07.12 with "nothing is dropped". What step 40 delivered is in
+[`hw4-implementation-steps.md`](hw4-implementation-steps.md), section 4, step 40.
+
 ## Criteria (40 points)
 
 | HW step | Item | Points |

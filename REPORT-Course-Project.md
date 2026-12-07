@@ -263,7 +263,8 @@ reload (F90); the eval runner's SQLite files in a synced folder can fail with "r
 - **English only:** the documents, the prompts and the answers. A question in another language is
   not tested; the guardrails read Ukrainian and Ukrainian phone numbers.
 - **One request is not a conversation:** the API has no session; a follow-up must repeat its
-  context. The team's memory is read, not written, over the API.
+  context. The team's memory is read, not written, over the API. Future work: a `conversation_id`
+  with the history and its state kept in the team's database.
 - **The agent proposes, a person decides:** nothing is written without an approval; the approval
   list is per team, with no roles inside a team.
 - **About one task run in ten fails** (§5.1), and 2 of 17 hard attacks pass the input check.
@@ -274,7 +275,8 @@ reload (F90); the eval runner's SQLite files in a synced folder can fail with "r
   10.3 s. A review takes 20–30 s, so it runs as a job.
 - **Cost target:** −10.4 % reached against −30 % planned (`REPORT-hw4.md`, §4.3).
 - **One process:** the jobs run inside the API (ADR-0018) and are lost at a restart (the client
-  posts the review again); the alert's window starts empty after a restart.
+  posts the review again); the alert's window starts empty after a restart. Future work: the jobs
+  in a queue on Redis with a worker process of their own.
 - **Demo mode** (on in `.env.example`) lets anyone who reaches the port spend the demo key's
   $0.50 a day; a deployment for real teams turns it off and gives each team its own key.
 - **One provider:** the fallback is honest degradation (a cached answer, else 503 with

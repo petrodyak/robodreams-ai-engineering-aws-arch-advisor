@@ -91,7 +91,8 @@ the plan under the same number.
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ✅ PR #75 (9c66fef) |
 | 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ✅ PR #77 (9173407) |
 | 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ✅ PR #78 (d116511) |
-| 40 | Course project: the problem and the README's Start here, evals on the final version, the end-to-end scenario, `REPORT-Course-Project.md`, the pitch | `hw4-step-40-course-project` | course project (40 + 1) | 10.12 | 🔄 PR #79 |
+| 40 | Course project: the problem and the README's Start here, evals on the final version, the end-to-end scenario, `REPORT-Course-Project.md`, the pitch | `hw4-step-40-course-project` | course project (40 + 1) | 10.12 | ✅ PR #79 (e0f1185) |
+| 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | 🔄 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -100,8 +101,9 @@ alert.
 
 ### Improvements after the pitch
 
-Candidates for 10.12–17.12 (the course project). An item enters this list on Petro's word; whether it is
-built is decided after the pitch, with what the pitch showed.
+Candidates for after the pitch. An item enters this list on Petro's word. Since 06.12 the course
+project is finished by 10.12, so none of them is built for it: they are future work in the limits of
+`REPORT-Course-Project.md` (§5.2).
 
 | Improvement | Decided | Why not in the case |
 |---|---|---|
@@ -1022,7 +1024,8 @@ it or the reason it stays open.
 | 06.12 | Step 31 broke D44 ("every dependency of HW 4 arrives in one PR", step 29): the review fix M2 imports `anyio`, and Petro decided that a dependency a feature needs is added with `uv add` without asking, so `anyio` was added to `pyproject.toml` in step 31. Its `uv.lock` change started the live HW 2 gate (≈ $0.24, passed). From now on a step that adds a dependency states the paid gate run as part of its estimate. Patch 31.1 added after the merge of step 31 (F75) |
 | 06.12 | Patch 34.1 added on Petro's word, after the lecturer's feedback on the HW 3 code (quoted in section 4). The spec had said that F57–F61 are "open, not touched by this stage" (§23); the last sentence of F60 and the t29 case of F61 are now closed by the patch, and the spec row says so. Of the three ways to tell that a new finding is a rejected gap (the question prefix of the id, the pillar plus the user's own word, an embedding similarity), Petro took the second with the report built by code; a prompt version and a new API field were dropped while planning. The patch lands before step 37, so the gate runs and the benchmark measure the final agent |
 | 07.12 | Step 39: the image is checked in CI (`.github/workflows/image.yml`) and not on the laptop, which has no Docker (Petro). The plan's Task 39.2 had `docker compose up` in the clean clone; the clone ran `make serve`, the image runs in CI. `CLAUDE.md` is not changed by this step: its working copy in the main checkout holds another session's uncommitted edits |
-| 07.12 | Petro: everything planned is done by 10.12, the course project (step 40) included, and nothing is dropped; the course's 17.12 is not used. Step 40 is planned now instead of after the pitch: the README's Start here and the problem, the final evals (HW 3 three times, the HW 2 gate, the guardrail eval), an end-to-end scenario through the running service (`scripts/demo_scenario.py`, also the pitch's fallback), `REPORT-Course-Project.md` and `docs/pitch.md` |
+| 06.12 | Petro: the course project is finished by 10.12 inclusive, not in the week after the pitch (the course's own date of the final submission stays 17.12 23:59). Steps 33–38 were to move one day earlier; the improvements after the pitch are not built for the course project and become its future work. The notes went into `CLAUDE.md`, the brief and the spec (§19) in the working copy of the main checkout and reached `hw4` only with patch 40.1; this file's rows kept the dates of 05.12 |
+| 07.12 | Petro, repeating the decision of 06.12: everything planned is done by 10.12, the course project (step 40) included, and nothing is dropped; the course's 17.12 is not used. Step 40 is planned now instead of after the pitch: the README's Start here and the problem, the final evals (HW 3 three times, the HW 2 gate, the guardrail eval), an end-to-end scenario through the running service (`scripts/demo_scenario.py`, also the pitch's fallback), `REPORT-Course-Project.md` and `docs/pitch.md` |
 
 ## 9. AI-first log
 

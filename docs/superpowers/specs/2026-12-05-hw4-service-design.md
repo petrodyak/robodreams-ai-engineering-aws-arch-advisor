@@ -676,6 +676,11 @@ moves to after the pitch and the demo uses `/docs`. Before that: the second opti
 the recorded live runs (a test stays), the webhook sink of the alert. Never cut: a graded row of §1,
 the gate of D39, the masking of traces.
 
+> **Amended on 06.12 (Petro):** the course project is finished by 10.12 inclusive, so step 40 is not
+> planned after the pitch: its date is 10.12, and steps 33–38 were to move one day earlier. With
+> nothing built after the pitch, a page cut by D41 would not be built (none was cut). The table above
+> is as approved on 05.12; what step 40 delivered is in `docs/hw4-implementation-steps.md`, step 40.
+
 ## 20. Budget
 
 | Run | Count | Each | Total |
