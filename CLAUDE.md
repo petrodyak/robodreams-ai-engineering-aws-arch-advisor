@@ -13,7 +13,7 @@ I am taking the AI Engineering course (RobotDreams, cohort 2). This repository i
 1. **Structured extraction** — extracting endpoint and service quota tables from the AWS General Reference PDFs (one per service). Comparison of a paid and a local model. Done (HW 1, submitted 27.10).
 2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11; patch 20.8 after that feedback is PR #56).
 3. **Agent** — multi-step tasks with tools (AWS architecture review). Done (HW 3, deadline 02.12 23:59; the report is PR #58, merged 01.12; the hardening after the repository review is PR #61, merged 03.12).
-4. **Service** — API, security, monitoring, cost tracking. ← **current stage (HW 4, case deadline 10.12 19:30; the course project is pitched on 10.12 and submitted by 17.12 23:59)**
+4. **Service** — API, security, monitoring, cost tracking. ← **current stage (HW 4, case deadline 10.12 19:30; the course project is pitched on 10.12 and, on my decision of 06.12, finished by 10.12 too; the course's own final submission date is 17.12 23:59)**
 
 **The direction is fixed — do not suggest changing it.**
 If a decision at the current stage affects later stages (data structure, file names, JSON format), say so explicitly.
@@ -84,7 +84,7 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 ├── REPORT-hw2.md                # HW 2 RAG report (step 20)
 ├── REPORT-hw3.md                # HW 3 agent report (step 26)
 ├── REPORT-hw4.md                # HW 4 case report: benchmark, cost, optimisation, guardrail checks
-├── REPORT-Course-Project.md     # course project report (17.12): evals on the final version, failures
+├── REPORT-Course-Project.md     # course project report (step 40, by 10.12): evals on the final version, failures
 ├── REFLECTION.md                # HW 3 AI-first reflection (step 26)
 ├── Makefile                     # make run — one-command launch
 ├── Dockerfile                   # HW 4: the service image (index built at build time)
