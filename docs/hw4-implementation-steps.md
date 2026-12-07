@@ -92,7 +92,7 @@ the plan under the same number.
 | 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ✅ PR #77 (9173407) |
 | 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ✅ PR #78 (d116511) |
 | 40 | Course project: the problem and the README's Start here, evals on the final version, the end-to-end scenario, `REPORT-Course-Project.md`, the pitch | `hw4-step-40-course-project` | course project (40 + 1) | 10.12 | ✅ PR #79 (e0f1185) |
-| 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | 🔄 |
+| 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | 🔄 PR #80 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
