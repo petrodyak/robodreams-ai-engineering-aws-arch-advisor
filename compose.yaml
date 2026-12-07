@@ -27,7 +27,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 60s
+      # the index is warm in the image and loads in seconds; the slack covers a cold one (≈ 2 min)
+      start_period: 180s
   redis:
     image: redis:7-alpine
     healthcheck:

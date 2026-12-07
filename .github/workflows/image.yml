@@ -1,0 +1,41 @@
+# The service image (spec §15), built and started the way the README says: `docker compose up` on a
+# clean checkout, from .env.example only. Then scripts/smoke_service.py checks it without a model
+# key (no money is spent, no secret is read) and the service is seen running as a non-root user.
+# The build downloads the embedding and rerank models and embeds the corpus: minutes, so it runs
+# on pull requests and on demand, not on every push like check.yml (decision of step 39, Petro).
+name: image
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: docker compose up (build, then wait for the health check)
+        run: docker compose up --build --detach --wait --wait-timeout 300
+
+      - name: the smoke check, without a model key
+        run: python3 scripts/smoke_service.py http://127.0.0.1:8000
+
+      - name: the service runs as a non-root user
+        run: test "$(docker compose exec -T api id -u)" = "1000"
+
+      - name: the service log
+        if: always()
+        run: docker compose logs --no-color api | tail -n 100
+
+      - name: docker compose down
+        if: always()
+        run: docker compose down --volumes
