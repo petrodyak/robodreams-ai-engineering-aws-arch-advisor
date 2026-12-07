@@ -1,0 +1,41 @@
+{
+  "requests": 90,
+  "failed": 0,
+  "cached": 0,
+  "waits_429": 0,
+  "cold": {
+    "ttft_ms": 4788,
+    "total_ms": 6559
+  },
+  "ttft_ms": {
+    "n": 89,
+    "p50": 3286,
+    "p99": 8964
+  },
+  "total_ms": {
+    "n": 89,
+    "p50": 4812,
+    "p99": 11221
+  },
+  "cost_per_1000_usd": 0.8139,
+  "tokens_per_request": {
+    "input": 3155,
+    "output": 819,
+    "cache_read": 8871,
+    "cache_write": 0
+  },
+  "traced": 90,
+  "stages_ms_per_request": {
+    "critic": 1,
+    "guard_input": 0,
+    "guard_output": 0,
+    "model": 4533,
+    "rate_limit": 0,
+    "tool": 399,
+    "total": 5003
+  },
+  "local_s_per_request": {
+    "embed": 0.008,
+    "rerank": 0.367
+  }
+}

@@ -13,7 +13,8 @@ from src.agent.config import load_agent_config
 def test_load_agent_config_values():
     cfg = load_agent_config()
     assert cfg.model == "claude-haiku-5-5"
-    assert cfg.effort == "medium"
+    # step 37: the optimisation (medium → low), measured in evals/bench
+    assert cfg.effort == "low"
     assert (
         cfg.max_tokens_per_call == 8000
     )  # a six-pillar review with thinking was cut at 4000 (F33)
