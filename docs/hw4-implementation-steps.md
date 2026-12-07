@@ -85,6 +85,7 @@ the plan under the same number.
 | 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | 🔄 PR #70 |
 | 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | 🔄 PR #71 |
 | 34.1 | Patch: a rejection and a "no" hold for the gap, not for one best-practice id; the report of a write is built by code (the lecturer's feedback on HW 3; F60, F61) | `hw4-patch-34.1-rejection-and-recording-report` | — | 06.12 | 🔄 PR #72 |
+| 34.2 | Patch: Ukrainian phone numbers written without "+" are masked | `hw4-patch-34.2-phones-without-plus` | 3: PII (part of 3) | 07.12 | 🔄 PR #76 |
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | 🔄 PR #73 |
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | 🔄 PR #74 |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | 🔄 PR #75 |
@@ -603,6 +604,23 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   is still the last thing it gets. Check 4 and the one retry of the critic are not
   touched (the rest of F61, F63). `REPORT-hw3.md` is the submitted report and is not edited; the
   patch is reported in `REPORT-hw4.md` and `REPORT-Course-Project.md` (steps 39 and 40).
+
+### Patch 34.2 — phones written without "+"
+
+- **Branch:** `hw4-patch-34.2-phones-without-plus` from `origin/hw4` after PR #74, in a worktree
+  outside the synced folder (`~/worktrees/aws-arch-advisor-hw4-patch-34.2`).
+- **Why a patch.** The fix was committed on 06.12 to the branch of step 34 (a8b9b6f) after PR #71
+  was merged, so it never reached `hw4`. It is cherry-picked here unchanged.
+- **What it fixes.** A Ukrainian number written without "+" was not masked when a space or a dash
+  followed the 0 ("380 67 1234567", "0 67 123 45 67") or when the seven digits were grouped other
+  than 3-2-2 ("380 67 12 34 567"); with "+" the general international rule already caught them.
+  The `PHONE` rule of `src/api/guardrails/pii.py` now takes a space or a dash between the 0 and the
+  operator code and the seven digits in any grouping; it still needs 380, 38 or 0 at the start and
+  a digit boundary at both ends, so the account ids, dates and quotas of the not-personal-data
+  cases stay unmasked.
+- **Tests:** 1394 before the patch, 1401 after it: seven forms join the positive control of the
+  masks (`tests/test_api_pii.py`). No paid run: `make guardrail-eval` gives the same as on `hw4`
+  (attacks blocked 88 % of 17, normal requests blocked 0 % of 30).
 
 ### Step 35 — observability
 
