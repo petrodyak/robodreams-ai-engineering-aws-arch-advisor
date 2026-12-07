@@ -90,7 +90,7 @@ the plan under the same number.
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ✅ PR #74 (7147d39) |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ✅ PR #75 (9c66fef) |
 | 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ✅ PR #77 (9173407) |
-| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ⬜ |
+| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | 🔄 PR #78 |
 | 40 | Course project, planned on 10.12 after the pitch | `hw4-step-40-…` | course project (40 + 1) | 17.12 | ⬜ |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
