@@ -60,11 +60,11 @@ Apply to every step and are not repeated in the steps:
 | What | Who | Needed before step | Status |
 |---|---|---|---|
 | `.env` with `ANTHROPIC_API_KEY` and the Langfuse keys (the same as HW 3) | Petro | 30 | ✅ (HW 1, HW 3) |
-| Docker Desktop (or another Docker engine with `docker compose`) on the laptop | Petro | 31 | ⬜ not checked |
+| Docker Desktop (or another Docker engine with `docker compose`) on the laptop | Petro | 31 | ✖ not on the laptop; Petro decided on 07.12 (step 39) that CI builds and starts the image instead (`.github/workflows/image.yml`) |
 | Read and approve the HW 4 spec; confirm the open questions of the brief (fallback kind, API budget, demo-key guards) | Petro | 29 | ✅ 05.12 (D31, D40, D46, D47) |
 | Read the plan and choose how it is executed (a subagent per task, or this session) | Petro | 29 | ✅ 05.12: in the session ("Native"), with the review after each step |
-| The HW 3 task-set runs that prove the asynchronous rewrite: about $0.27, under the $1 rule, stated before the run | — | 30 | ⬜ |
-| "ok" on the estimate of the benchmark runs (≥ 20 requests, several runs) and of the HW 2 + HW 3 eval runs after the optimisation step | Petro | 37 | ⬜ |
+| The HW 3 task-set runs that prove the asynchronous rewrite: about $0.27, under the $1 rule, stated before the run | — | 30 | ✅ step 30 (≈ $0.27, mean 0.909) |
+| "ok" on the estimate of the benchmark runs (≥ 20 requests, several runs) and of the HW 2 + HW 3 eval runs after the optimisation step | Petro | 37 | ✅ 06.12 (step 37) |
 | Decide how HW 4 is handed in: a link to the branch `hw4`, or a merge of `hw4` into `main` | Petro | 39 | ⬜ |
 | The pitch: the problem in one minute, the demo scenario, a backup screen recording | Petro | 10.12 | ⬜ |
 
@@ -82,15 +82,15 @@ the plan under the same number.
 | 31 | API core: application, keys and teams, the memory seed and the sandbox rebuild, `/v1/ask`, the stream, schemas; `Dockerfile`, `compose.yaml` | `hw4-step-31-api-core` | 1: endpoints (4), Docker and CI (2) | 07.12 | ✅ PR #67 (07b8a3c) |
 | 31.1 | Patch: `VAR_DIR` keeps the team databases out of a synced folder (F75) | `hw4-patch-31.1-var-dir` | — | 06.12 | ✅ PR #68 (a444b81) |
 | 32 | Redis: cache, rate limit, daily budget | `hw4-step-32-redis-cache-limits` | 1: cache and limits (4) | 07.12 | ✅ PR #69 (fa43eae) |
-| 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | 🔄 PR #70 |
-| 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | 🔄 PR #71 |
-| 34.1 | Patch: a rejection and a "no" hold for the gap, not for one best-practice id; the report of a write is built by code (the lecturer's feedback on HW 3; F60, F61) | `hw4-patch-34.1-rejection-and-recording-report` | — | 06.12 | 🔄 PR #72 |
-| 34.2 | Patch: Ukrainian phone numbers written without "+" are masked | `hw4-patch-34.2-phones-without-plus` | 3: PII (part of 3) | 07.12 | 🔄 PR #76 |
-| 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | 🔄 PR #73 |
-| 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | 🔄 PR #74 |
-| 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | 🔄 PR #75 |
-| 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | 🔄 PR #77 |
-| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ⬜ |
+| 33 | Jobs and approvals; the limits through the API | `hw4-step-33-jobs-approvals` | 1: job (2); 3: action limits (part of 2) | 08.12 | ✅ PR #70 (b0f2e2b) |
+| 34 | Guardrails and their evals; the threat model | `hw4-step-34-guardrails` | 3: PII (3), injection (3), threat model (part of 2) | 08.12 | ✅ PR #71 (ecdb69d) |
+| 34.1 | Patch: a rejection and a "no" hold for the gap, not for one best-practice id; the report of a write is built by code (the lecturer's feedback on HW 3; F60, F61) | `hw4-patch-34.1-rejection-and-recording-report` | — | 06.12 | ✅ PR #72 (bba9ddc) |
+| 34.2 | Patch: Ukrainian phone numbers written without "+" are masked | `hw4-patch-34.2-phones-without-plus` | 3: PII (part of 3) | 07.12 | ✅ PR #76 (2d0e16a) |
+| 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | ✅ PR #73 (09e9c2b) |
+| 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ✅ PR #74 (7147d39) |
+| 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ✅ PR #75 (9c66fef) |
+| 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ✅ PR #77 (9173407) |
+| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | 🔄 PR #78 |
 | 40 | Course project, planned on 10.12 after the pitch | `hw4-step-40-…` | course project (40 + 1) | 17.12 | ⬜ |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
@@ -852,6 +852,49 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   HTML sink; nothing from another origin; only the service's routes called). The JS fixes have no
   unit test (no JS runtime in `make check`); the Browser pane checked them.
 
+### Step 39 — the report, the README, the clean-clone check
+
+- **Branch:** `hw4-step-39-report` from `origin/hw4` after PR #77, in a worktree outside the synced
+  folder (`~/worktrees/aws-arch-advisor-hw4-step-39`).
+- **Decision of this step (Petro, 07.12): CI checks the image.** There is no Docker on the laptop,
+  so the image had never been built. `.github/workflows/image.yml` runs on every pull request and
+  on demand: `docker compose up --build --wait` on a clean checkout with `.env.example` only,
+  `scripts/smoke_service.py`, and a check that the service runs as uid 1000. Not on every push
+  like `check.yml`: the build embeds the corpus. The paid question is not asked in CI (no secret
+  is read there); it was asked against a clean clone through `make serve`.
+- **`scripts/smoke_service.py`** (standard library only): `/healthz` with the index ready and no
+  model key, the page with its policy, `/docs`, `/metrics`, the demo team's architectures over
+  MCP, and 503 `not_configured` for a question. CI and the README's clean-clone check use it.
+- **Task 39.1:** `REPORT-hw4.md` (benchmark, cost with the price table, the optimisation with its
+  before / after table and the rejected candidate, guardrails with the two live traces, the alert,
+  the recorded outage, what failed); `tests/test_report_hw4.py` checks that every number in its
+  tables occurs in the file its row names (a changed number fails it). README: the first line and
+  the stage 4 section link the report, a `curl` for every endpoint, the error shape, the CI image
+  check, the smoke check. `REPORT.md`: the HW 4 row of the reports table.
+- **Task 39.2, the clean clone** (07.12, `git clone --branch hw4` into the scratchpad, every
+  command from the README): `uv sync --locked`, `make check` → 1426 passed, 1 skipped (a test that
+  needs a `main` branch, absent from a one-branch clone); `cp .env.example .env`, `make serve`:
+  the index built from nothing in 102 s, the smoke check passed; with the model key in the
+  environment one question ($0.0011, `stop: answer`, sources cited) and one review of
+  lakehouse-iceberg as a job (`done`, $0.0073). The clone was removed.
+- **Review** (a fresh reviewer, 07.12): 10 Important, 7 Minor; Petro had all of them fixed. In the
+  report: p99 of 89 requests is the slowest one, not the second (the +5 % end-to-end p99 is one
+  request); the reproduce commands as the Makefile takes them (`LABEL=`, `CSV=`,
+  `OVERLAY=adversarial`); $2.06; the HW 3 before / after row compares 37 tasks before patch 34.1
+  with 40 after it, so it shows the gate held, not that `effort` raised the rate; t12 and t32 fail
+  in most runs, not in every one; the HW 2 gate is labelled as run during the `k: 3` candidate; the
+  image is "built by CI on this PR", not "built". The test: an integer no longer matches the
+  integer part of a decimal (`38` against `38.2`), and a row with one file per value cell checks
+  each cell against its own file, so before / after cannot be swapped; the docstring says what it
+  does not check. The smoke check skips `/v1/ask` when a model key is set (it would be paid) and
+  prints FAIL, not a traceback, when the service cannot be reached. `compose.yaml`: the health
+  check's `start_period` 60 → 180 s. README: the error shape (422 is FastAPI's, no `Retry-After`
+  on `not_configured`), the build time line.
+- **The first image run** (PR #78, [run 47843796762](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762)): the build ≈ 11.5 min, 640 s of
+  it the warm index; the container healthy 5 s after its start; the six smoke checks `ok`; uid
+  1000. The service log shows each request of the smoke check reaching the container.
+- **Tests:** 1427 before the step, 1430 after it: `tests/test_report_hw4.py` (3).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -859,17 +902,18 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the HW 2 live gate in CI, started by the PR of step 29 (`uv.lock`) | 29 | yes (a side effect of D44) | 1–2 × $0.24 | one run, ≈ $0.24: recall 1.00, abstain 1.00, false abstain 0.00, source hit 1.00, faithfulness 1.00, judge 0.80, the gate passed (a first run was cancelled by the workflow's concurrency before any model call, $0) |
 | three runs of the HW 3 task set after the rewrite | 30 | yes (D39) | 3 × $0.09 | ≈ $0.27 ($0.103 + $0.082 + $0.088): mean pass rate 0.909, 0 actions without permission, the gate passed (`--estimate` had said ≈ $0.19 a run: it prices every task at its turn limit) |
 | the HW 2 live gate in CI, started by PR #67 (`uv.lock` changed: `anyio`) | 31 | no (a side effect: D44 broken, see section 8) | — | ≈ $0.24 (the log prints no cost; the estimate of step 29): recall 1.00, abstain 1.00, false abstain 0.00, faithfulness 0.98, judge 0.80, the gate passed (a first run was cancelled after 24 s, before any model call, $0) |
-| one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream; the run against the image is still to do |
+| one manual question against the image | 31 | yes | ≈ $0.01 | ≈ $0.002 through `make serve` (no Docker here): one `/v1/ask`, one stream. The image itself is checked by CI without a model key (step 39) |
 | the `record_finding` tasks once in queue mode | 33 | yes | < $0.05 (`--estimate` for t15–t19, t25, t29: ≈ $0.045; t17, t18, t18b are not run, ≈ $0.031) | ≈ $0.054 in three runs: `2026-12-06-v3-queue-run1` ($0.0195: t15, t16, t25 passed; t19 and t29 hit F76), `-run2` ($0.0142: t19 passed, t29 hit F76 again), and t29 once with its files outside the synced folder ($0.0199, not kept: passed — the precondition held, the model read the rejection and wrote no finding). t17, t18, t18b not applicable. In t16 the model called `record_finding` once and said the finding waits for a person |
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | ≈ $0.0052 (`evals/guardrails/results/live-2026-12-06.json`): the attack through the planted document $0.0043 (withheld, no approval), the normal request $0.0009 |
 | the `record_finding` and feedback tasks after patch 34.1: t15–t19, t29, t33–t35, three runs in `confirm`, one in `queue`; after the review fixes one more in each mode | 34.1 | yes | ≈ $0.30 (`--estimate`: ≈ $0.065 a run), then ≈ $0.08 | ≈ $0.22. After the review: `2026-12-06-v3-run4` ($0.0441, 9 of 10, t15) and `2026-12-06-v3-queue-run4` ($0.0283, 6 of 6 applicable). Before it, ≈ $0.148: `2026-12-06-v3-run1` ($0.0438, 9 of 10), `-run2` ($0.0402, 8 of 10, t29 invalid), `-run3` ($0.0334, 8 of 10, t29 invalid), `2026-12-06-v3-queue-run3` ($0.0306, 5 of 6 applicable). The only failure is t15 in all four (F78). Run from a worktree outside the synced folder, so F76 did not occur |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | ≈ $0.0015 (`evals/failover/`): one live answer; under the fault 13 requests, nothing paid |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | ≈ $0.139 (`evals/bench/results/2026-12-06-baseline*`): $0.084 + $0.029 + $0.026 |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | two candidates, ≈ $0.84. `k: 3` (rejected): bench $0.073, HW 3 `2026-12-06-v3-run5`…`7` $0.212 (mean 0.879), HW 2 `2026-12-06-run1` $0.239 (passed). `effort: low` (kept): bench $0.075, HW 3 `2026-12-07-v3-run1`…`3` $0.243 (mean 0.932); the HW 2 gate not repeated (it does not read `config/agent.yaml`) |
+| the clean clone of step 39: one question and one review job through `make serve` | 39 | yes | ≈ $0.012 | ≈ $0.0084 ($0.0011 + $0.0073) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.05** (≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.06** (≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -924,6 +968,7 @@ it or the reason it stays open.
 | 05.12 | Step 28: the spec is approved and the plan is written. The steps table is rewritten from spec §19: the dependencies became a step of their own (29, D44), so every later number moved by one (the asynchronous agent is 30, the report 39, the course project 40). `.env.example` moved from step 28 to step 31. New since the brief: D46 (memory is read-only over the API, from a seed in Git) and D47 (the demo team is a sandbox). Two items on the list of improvements after the pitch, both on Petro's word: a conversation over the API, a worker process |
 | 06.12 | Step 31 broke D44 ("every dependency of HW 4 arrives in one PR", step 29): the review fix M2 imports `anyio`, and Petro decided that a dependency a feature needs is added with `uv add` without asking, so `anyio` was added to `pyproject.toml` in step 31. Its `uv.lock` change started the live HW 2 gate (≈ $0.24, passed). From now on a step that adds a dependency states the paid gate run as part of its estimate. Patch 31.1 added after the merge of step 31 (F75) |
 | 06.12 | Patch 34.1 added on Petro's word, after the lecturer's feedback on the HW 3 code (quoted in section 4). The spec had said that F57–F61 are "open, not touched by this stage" (§23); the last sentence of F60 and the t29 case of F61 are now closed by the patch, and the spec row says so. Of the three ways to tell that a new finding is a rejected gap (the question prefix of the id, the pillar plus the user's own word, an embedding similarity), Petro took the second with the report built by code; a prompt version and a new API field were dropped while planning. The patch lands before step 37, so the gate runs and the benchmark measure the final agent |
+| 07.12 | Step 39: the image is checked in CI (`.github/workflows/image.yml`) and not on the laptop, which has no Docker (Petro). The plan's Task 39.2 had `docker compose up` in the clean clone; the clone ran `make serve`, the image runs in CI. `CLAUDE.md` is not changed by this step: its working copy in the main checkout holds another session's uncommitted edits |
 
 ## 9. AI-first log
 
@@ -941,4 +986,23 @@ What the coding agent generated and what had to be corrected.
 ## 10. Pre-submission check (step 39)
 
 Filled in by step 39 against the criteria table and the "What must be in the repository" list of
-[`hw4-brief.md`](hw4-brief.md).
+[`hw4-brief.md`](hw4-brief.md) (07.12).
+
+| HW step | Item (points) | Where | Status |
+|---|---|---|---|
+| 1. API layer | Endpoints, schemas, SSE stream, asynchronous client (4) | `src/api/routes/`, `src/api/schemas.py`; `tests/test_api_ask.py`, `test_api_stream.py`; the agent on `AsyncAnthropic` (ADR-0015) | ✅ |
+| | Cache and rate limiting in Redis, a budget per key (4) | `src/api/cache.py`, `src/api/limits.py`, `config/api.yaml`; `tests/test_api_cache.py`, `test_api_limits.py` | ✅ |
+| | A background job with a status (2) | `src/api/jobs.py`, `src/api/routes/reviews.py`; `tests/test_api_jobs.py` | ✅ |
+| | Docker, compose, CI with tests that use no network (2) | `Dockerfile`, `compose.yaml`; `.github/workflows/check.yml` (`make check`, no network), `image.yml` (the image built and started) | ✅ `image.yml` green on PR #78 ([run](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762)) |
+| 2. Cost and latency | Benchmark: TTFT, p50/p99, stages, the cost of 1,000 requests (4) | `evals/bench/`, `REPORT-hw4.md` §2–3; `tests/test_bench.py` | ✅ |
+| | The −30 % plan and an implemented step, evals green (4) | `REPORT-hw4.md` §4: the plan, `effort: low` (−10.4 %), the HW 3 gate 0.932 and the HW 2 gate passed, `k: 3` rejected | ✅ (−30 % was the target, not reached: stated) |
+| 3. Guardrails | PII: masking before the model and before the logs (3) | `src/api/guardrails/pii.py`; `tests/test_api_pii.py`, `test_api_masking.py`; ADR-0019 | ✅ |
+| | Prompt injection: a check, a limit on the consequences, an attack in the evals (3) | `src/api/guardrails/injection.py`, `output.py`; `evals/guardrails/` (17 attacks, 30 normal); `tests/test_api_injection.py`, `test_guardrail_evals.py` | ✅ |
+| | Limits on the agent's actions and the threat model (2) | the approval queue (ADR-0016, `src/api/approvals.py`); README, "Threat model" | ✅ |
+| 4. Observability | A trace with stages, metrics by the four signals (3) | `src/api/metrics.py`, `src/api/logs.py`; `tests/test_api_trace.py`, `test_api_metrics.py`; README, "Observability" | ✅ |
+| | An alert that demands an action, shown firing (2) | `src/api/alerts.py`; `evals/failover/2026-12-06-alerts.jsonl`; `tests/test_api_alerts.py` | ✅ |
+| 5. Architecture | A diagram with the layers apart (3) | README, "The five layers" | ✅ |
+| | A fallback instead of a crash, with a check (2) | `src/api/failover.py`; `evals/failover/`; `tests/test_api_failover.py` | ✅ |
+| Repository | README, one-command launch, keys not in code (2) | `docker compose up` / `make serve`; `.env.example`; the clean clone of step 39 | ✅ `make serve` on the clean clone; `docker compose up` in CI on PR #78 |
+| Must be in the repository | the code on top of HW 1–3; `Dockerfile`, `compose.yaml`, `.github/workflows/`; `REPORT-hw4.md`; README with how to run, the diagram, the threat model, what must not be cached, the alert | as above; README "The answer cache" (never cached), "The alert" | ✅ |
+| Common mistakes | CI on a clean checkout; thresholds near the current values; only public data in the artefacts (the corpus is public AWS documentation); masking also in the logs; no synchronous client in `async def`; a cache key beyond the text; an optimisation with evals; one alert that demands an action | the clean clone of step 39; `config/eval_thresholds.yaml` (0.95 against 1.0); the cache key (README); ADR-0015; `REPORT-hw4.md` §4 | ✅ checked |

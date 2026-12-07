@@ -2,7 +2,8 @@
 
 Course project for the AI Engineering course (RobotDreams).
 Reports: HW 1 (extraction) [`REPORT.md`](REPORT.md) · HW 2 (RAG) [`REPORT-hw2.md`](REPORT-hw2.md) ·
-HW 3 (agent) [`REPORT-hw3.md`](REPORT-hw3.md) and [`REFLECTION.md`](REFLECTION.md).
+HW 3 (agent) [`REPORT-hw3.md`](REPORT-hw3.md) and [`REFLECTION.md`](REFLECTION.md) ·
+HW 4 (service) [`REPORT-hw4.md`](REPORT-hw4.md).
 
 **Problem.** AWS best practices and service limits are spread across thousands of
 documentation pages. An architect reviewing a design has to read them by hand.
@@ -516,23 +517,46 @@ How the agent was built with a coding agent: [`REFLECTION.md`](REFLECTION.md).
 
 **Problem.** The stage 3 agent answers one person in a terminal. Stage 4 puts it behind an HTTP API
 that several clients call at once: each key belongs to a team, a request streams its answer, and
-the agent runs on one event loop (ADR-0015). This section grows with each step of HW 4.
+the agent runs on one event loop (ADR-0015). The measurements (benchmark, cost, the optimisation
+with its before / after table, the guardrail checks, the recorded outage) are in
+[`REPORT-hw4.md`](REPORT-hw4.md).
 
 ```bash
+cp .env.example .env                 # then put ANTHROPIC_API_KEY in .env to get answers
 docker compose up --build            # the one command: the API on :8000 and Redis
 make serve                           # the API without Docker, for development (needs a Redis on :6379)
+python3 scripts/smoke_service.py     # the smoke check of a running service: free (skips /v1/ask when a key is set)
 ```
+
+Every endpoint (`/docs` has the schemas). Without `X-API-Key` a request is the demo key's
+(demo mode, `DEMO_KEY_NAME`); with demo mode off, add `-H 'X-API-Key: <key>'` to every `/v1` call.
 
 ```bash
-curl localhost:8000/healthz          # 503 not_ready while the index loads, then 200
+curl localhost:8000/healthz          # 503 not_ready while the index loads, then 200 (index, model, redis)
+curl localhost:8000/metrics          # Prometheus text, no key
+open http://localhost:8000/          # the page (UI_ENABLED=1); /docs is the OpenAPI page
 curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
-     -d '{"question": "What does REL09-BP01 ask for?"}'          # demo mode: no key needed
+     -d '{"question": "What does REL09-BP01 ask for?"}'          # one JSON answer
 curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json' \
-     -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE events
+     -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE: step, token, retry, done | error
+curl localhost:8000/v1/architectures                              # the team's architectures
+curl -X POST localhost:8000/v1/reviews -H 'Content-Type: application/json' \
+     -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id
+curl localhost:8000/v1/jobs/<job_id>                              # queued | running | done | failed
+curl localhost:8000/v1/approvals                                  # the team's pending approvals
+curl -X POST localhost:8000/v1/approvals/1 -H 'Content-Type: application/json' \
+     -d '{"decision": "approve"}'                                 # or reject, with a reason
 ```
 
+A refusal of the service is `{"error": {"code", "message", "trace_id"}}` with its HTTP status, and
+`Retry-After` on 429 and on 503 except `not_configured`; a body that does not fit the schema is
+FastAPI's own 422 (`{"detail": [...]}`).
+
 - **Docker.** `compose.yaml` needs Docker Compose 2.24 or later (its `env_file` entries say which
-  file is optional). The port is published on `127.0.0.1` only: the demo key needs no key at all,
+  file is optional). CI builds and starts it on every pull request
+  (`.github/workflows/image.yml`): `docker compose up --build --wait` on a clean checkout with
+  `.env.example` only, then `scripts/smoke_service.py` and a check that the service runs as a
+  non-root user. No paid question is asked in CI. The port is published on `127.0.0.1` only: the demo key needs no key at all,
   and its limits below bound what a caller who reaches it can spend, not who can.
 - **Limits per key** (`config/api.yaml`, in Redis). A key may send `requests_per_minute` requests
   a minute (a fixed one-minute window) and spend `daily_usd` a UTC day; above either the request is
@@ -570,8 +594,9 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   without a key is the demo key's request; its team is the *sandbox*, rebuilt from
   `data/api/memory/<team>.json` at every start (its old files are kept as `.prev`).
 - **A clean clone** starts from `.env.example`: demo mode on, example keys for both teams, no
-  model key. `/healthz` and `/docs` work; `/v1/ask` answers 503 `not_configured` until
-  `ANTHROPIC_API_KEY` is in `.env`.
+  model key. `/healthz`, `/docs`, `/metrics`, the page and `/v1/architectures` work; `/v1/ask`
+  answers 503 `not_configured` until `ANTHROPIC_API_KEY` is in `.env`. `scripts/smoke_service.py`
+  checks exactly that (standard library only, any Python 3).
 - **Memory through the API** is read-only: the team's facts and feedback rules come from its seed
   file, and a request changes neither (`remember` answers `NOT DONE`).
 - **Findings go through approvals** (ADR-0016). Over the API the agent never writes a finding: a
@@ -741,7 +766,13 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   run reaches the model's failure. A recorded run is in `evals/failover/`.
 - **Why the index is built into the image.** The embedding cache is not in Git, and embedding the
   2,869 chunks on a CPU takes minutes; `RUN python -m src.api.warm` pays that once per build, so a
-  container starts with a warm index. The build time is measured on the first build (not yet done).
+  container starts with a warm index. The first build on a GitHub runner (07.12,
+  [the `image` run](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762)) took about 11.5 minutes, 640 s of them the warm index (`index warm:
+  2869 chunks in 640 s`); the container then became healthy 5 s after it started. The warm index
+  is the last layer, after the code, so a change to the code, the config or the data builds it
+  again; only the dependency layer is reused locally, and CI keeps no layer cache, so every run
+  of the `image` workflow pays the full build. Without the warm index, `make serve` on a clean clone builds it at start
+  (102 s on the author's laptop, Apple silicon).
 
 ## Known limits (stage 1)
 
