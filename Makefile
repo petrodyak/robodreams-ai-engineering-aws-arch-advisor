@@ -193,6 +193,17 @@ check: schema
 serve:
 	$(if $(FAULTS),FAULTS=$(FAULTS)) uv run uvicorn src.api.main:create_app --factory --host 127.0.0.1 --port 8000
 
+# HW 4 benchmark (spec §13): a client of a running service (`CACHE=off make serve` first); paid
+# through the service. BENCH_KEY is the benchmark's own key (config/api.yaml: bench).
+# make bench LABEL=baseline [CONCURRENCY=4] [PASSES=3]
+bench:
+	uv run python -m evals.bench.run --label $(LABEL) --passes $(or $(PASSES),3) --concurrency $(or $(CONCURRENCY),1)
+	uv run python -m evals.bench.report evals/bench/results/$$(date -u +%F)-$(LABEL).csv
+
+# the summary again, from a CSV of the benchmark and the service's trace file
+bench-report:
+	uv run python -m evals.bench.report $(CSV)
+
 # HW 4 guardrail evals (spec §10): the input check over evals/guardrails/cases.jsonl, no model call
 guardrail-eval:
 	uv run python -m evals.guardrails.run

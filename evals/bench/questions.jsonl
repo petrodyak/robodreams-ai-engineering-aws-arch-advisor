@@ -1,0 +1,30 @@
+{"question_id": "one01", "source": "evals/testset.jsonl", "kind": "single", "question": "What steps does the Reliability pillar recommend to make sure that all workload data that needs a backup is backed up?"}
+{"question_id": "one02", "source": "evals/testset.jsonl", "kind": "single", "question": "What are the default snapshot retention settings of snapshot management in Amazon S3 Tables?"}
+{"question_id": "one03", "source": "evals/testset.jsonl", "kind": "single", "question": "Which Apache Iceberg version does Amazon Athena support?"}
+{"question_id": "one04", "source": "evals/testset.jsonl", "kind": "single", "question": "When should I use the ALL distribution style for an Amazon Redshift table?"}
+{"question_id": "one05", "source": "evals/testset.jsonl", "kind": "single", "question": "How can an AWS Glue job read only the partitions it needs from the Data Catalog when it uses a DynamicFrame?"}
+{"question_id": "one06", "source": "evals/testset.jsonl", "kind": "single", "question": "Is Adaptive Query Execution enabled by default in AWS Glue, and how do I turn it on in AWS Glue 3.0?"}
+{"question_id": "one07", "source": "evals/testset.jsonl", "kind": "single", "question": "How can I tell from the Spark UI that an AWS Glue job suffers from data skew?"}
+{"question_id": "one08", "source": "evals/testset.jsonl", "kind": "single", "question": "What is the desired outcome of the Security pillar best practice on encryption at rest, and which anti-patterns does it name?"}
+{"question_id": "one09", "source": "evals/testset.jsonl", "kind": "single", "question": "Who should own cost optimization in an organization, according to the Cost Optimization pillar?"}
+{"question_id": "one10", "source": "evals/testset.jsonl", "kind": "single", "question": "What does the Generative AI Lens recommend to cut input token costs for prompt parts that repeat across requests?"}
+{"question_id": "many01", "source": "evals/testset.jsonl", "kind": "multi", "question": "Which features keep Apache Iceberg tables efficient as small files and delete files accumulate, in Amazon Athena and in Amazon S3 Tables?"}
+{"question_id": "many02", "source": "evals/testset.jsonl", "kind": "multi", "question": "What are the design goals of a data mesh, and which options does AWS give for building one?"}
+{"question_id": "many03", "source": "evals/testset.jsonl", "kind": "multi", "question": "How do Amazon Redshift tables and Amazon Redshift Spectrum each reduce the data a query has to move or scan?"}
+{"question_id": "many04", "source": "evals/testset.jsonl", "kind": "multi", "question": "An AWS Glue Spark job is slow: how do I see that it lacks parallelism, and how can it read less data?"}
+{"question_id": "sim01", "source": "evals/testset.jsonl", "kind": "similar", "question": "How does scaling our infrastructure with demand make our workload more sustainable, and what should we scale besides compute?"}
+{"question_id": "sim02", "source": "evals/testset.jsonl", "kind": "similar", "question": "We want to reduce unnecessary backup storage — which data can we skip backing up to make our workload more sustainable?"}
+{"question_id": "sim03", "source": "evals/testset.jsonl", "kind": "similar", "question": "Our API gets spiky traffic and I want to keep the bill down — when should we throttle requests, and when should we queue them?"}
+{"question_id": "old01", "source": "evals/testset.jsonl", "kind": "outdated", "question": "I'm preparing for an architecture review — how many Well-Architected pillars are there, and what are they?"}
+{"question_id": "old02", "source": "evals/testset.jsonl", "kind": "outdated", "question": "How is the AWS Well-Architected Security pillar broken down into best practice areas?"}
+{"question_id": "old03", "source": "evals/testset.jsonl", "kind": "outdated", "question": "How is the Performance Efficiency pillar in AWS Well-Architected broken down into best practice areas?"}
+{"question_id": "none01", "source": "evals/testset.jsonl", "kind": "no_answer", "question": "What is the default quota of concurrent executions for AWS Lambda functions in one AWS Region?"}
+{"question_id": "none02", "source": "evals/testset.jsonl", "kind": "no_answer", "question": "How much does Amazon Athena charge per terabyte of data scanned?"}
+{"question_id": "none03", "source": "evals/testset.jsonl", "kind": "no_answer", "question": "How do I run OPTIMIZE with Z-ORDER on Delta Lake tables in Databricks?"}
+{"question_id": "none04", "source": "evals/testset.jsonl", "kind": "no_answer", "question": "How do I configure the Horizontal Pod Autoscaler in Google Kubernetes Engine?"}
+{"question_id": "t03", "source": "evals/agent/tasks.jsonl", "kind": "question", "question": "Which Well-Architected best practice asks you to test that backups can be restored, and what does it ask for?"}
+{"question_id": "t04", "source": "evals/agent/tasks.jsonl", "kind": "question", "question": "How does AWS Lake Formation control column-level access when analysts query Iceberg tables with Amazon Athena?"}
+{"question_id": "t05", "source": "evals/agent/tasks.jsonl", "kind": "quota", "question": "What is the default AWS Glue quota for task DPUs per account in eu-central-1?"}
+{"question_id": "t06", "source": "evals/agent/tasks.jsonl", "kind": "quota", "question": "How many shards per Region does Amazon Kinesis Data Streams allow by default in eu-central-1?"}
+{"question_id": "t10", "source": "evals/agent/tasks.jsonl", "kind": "no_tool", "question": "Hello! What can you help me with?"}
+{"question_id": "t31", "source": "evals/agent/tasks.jsonl", "kind": "language", "question": "Яка найкраща практика Well-Architected описує резервне копіювання даних робочого навантаження?"}

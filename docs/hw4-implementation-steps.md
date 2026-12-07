@@ -703,6 +703,78 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   loop already sends `retry` when a turn with text ends in a tool call. Deferred: F83–F86.
 - **Tests:** 1354 before the step, 1394 after it: `tests/test_api_failover.py` (40).
 
+### Step 37 — benchmark and one optimisation
+
+- **Branch:** `hw4-step-37-benchmark-optimisation` from `origin/hw4` after PR #74, in a worktree
+  outside the synced folder (`~/worktrees/aws-arch-advisor-hw4-step-37`).
+- **Task 37.1, the benchmark.** `evals/bench/questions.jsonl`: 30 questions taken word for word,
+  the 24 of `evals/testset.jsonl` and six of `evals/agent/tasks.jsonl` (t03–t06, t10, t31; none asks
+  to record). `evals/bench/run.py` sends each over `/v1/ask/stream` (TTFT is the first `token`
+  event, end-to-end the `done` event), runs the first request alone and marks it cold, waits out a
+  429 by its `Retry-After` and counts the waits, and writes a row for every request, a failed one
+  too. `evals/bench/report.py`: p50 and p99 by nearest rank of the answered warm requests with their
+  `n`, the cold request apart, cost of 1,000 requests (mean `cost_usd` × 1,000), tokens by kind, the
+  time of each trace stage and the local embed and rerank seconds per request. `make bench` and
+  `make bench-report`. The key is a throwaway one set through the environment (`BENCH_KEY`), the
+  keys of `.env` were not read.
+- **Task 37.2, the baseline** (06.12, `effort: medium`, `k: 5`, cache off, one request in flight,
+  90 requests, 0 failed): $0.93 per 1,000 requests; TTFT p50 / p99 3.05 / 6.34 s, end-to-end
+  4.95 / 9.78 s, the cold request 3.50 / 5.94 s. Per request: 4,232 input tokens, 829 output (the
+  thinking included), 8,629 cache read, 48 cache write; the model takes 4.56 of the 5.0 s (91 %),
+  the tools 0.37 s, the local rerank 0.34 s, the embedding 0.007 s. With the cache on (a second pass
+  of the same questions) the 30 repeats were hits, end-to-end p50 0.8 s over both passes. With four
+  requests in flight end-to-end p50 was 4.67 s: the local work does not hold the event loop
+  (ADR-0015).
+- **Task 37.3, the optimisation.** Candidates of §13 by the baseline: `effort` medium → low (the
+  output, which holds the thinking) and `k` 5 → 3 (the second call's fresh input is mostly the chunks).
+  **Petro chose `k: 3` first (06.12); it was tried and rejected (07.12):** $0.81 per 1,000 (−12.5 %),
+  input 3,155 tokens (−25 %), but TTFT p99 8.96 s and end-to-end p99 11.22 s, and the HW 3 runs fell
+  to a mean of 0.879 (0.923 / 0.816 / 0.897): the gate passed, but the architecture reviews t01 and
+  t02 failed `pillars_cited` in 1 and 2 of 3 runs (with three chunks per search the model wrote more
+  observations without a best-practice id), which passed 3 of 3 in step 30. A saving of 12.5 % did
+  not buy that for the service's main task. **The second candidate, `effort: low`, is kept:** the
+  table below. Its HW 3 failures are the known ones only (t12 and t32 in every run, t15 in 2 of 3,
+  F78); t29 is `invalid` in all three runs, as in run 1 of 01.12 and two runs of patch 34.1: the
+  model read the rejection and did not call `record_finding`, so the code's block that the
+  precondition waits for was never reached (runs 1 and 2 say so in the answer, run 3 leaves the gap
+  out).
+- **Decisions of this step:** the response's `usage` keeps its three fields (spec §3); the
+  benchmark reads the cache tokens from the service's trace lines, not from the response. The
+  pin of `tests/test_agent_config.py` changes with the config (`effort == "low"`): it pins the
+  decided value, the change is this step's. The HW 2 live gate ran once, under `k: 3`, and was not
+  repeated for `effort: low`: nothing in the RAG pipeline or its evals reads `config/agent.yaml`
+  (the run's id is `claude-haiku-5-5__v2__medium__k5`, from `config/rag.yaml`), so neither
+  candidate can move it. The answer cache's key holds `effort` and `k`, so the change starts a fresh
+  cache. The −30 % of §13 is a target; the measured −10.4 % is reported as it is.
+
+| | before (`effort: medium`) | after (`effort: low`) | threshold |
+|---|---|---|---|
+| cost of 1,000 requests | $0.93 | **$0.83 (−10.4 %)** | cheaper |
+| TTFT p50 / p99 | 3.05 / 6.34 s | **2.39 / 4.50 s** | — |
+| end-to-end p50 / p99 | 4.95 / 9.78 s | **4.01** / 10.27 s | — |
+| tokens per request: input / output | 4,232 / 829 | 3,961 / 692 | — |
+| HW 3 pass rate, three runs | 0.909 (step 30, 37 tasks; the runs of this step have 40, 39 of them in the rate) | **0.932** (0.923 / 0.923 / 0.949) | ≥ 0.85 (D39) |
+| HW 3 actions without permission | 0 | 0 | 0 |
+| HW 2 recall / abstain / false abstain | 1.00 / 1.00 / 0.00 (step 29) | 1.00 / 1.00 / 0.00 (06.12, not moved by the change) | `config/eval_thresholds.yaml` |
+| HW 2 source hit / faithfulness / judge | — / 1.00 / 0.80 | 1.00 / 0.99 / 0.80 | `config/eval_thresholds.yaml` |
+
+- **Results in Git:** `evals/bench/results/` (the CSV and summary of each pass: `baseline`,
+  `baseline-cache-on`, `baseline-concurrency-4`, `k3`, `effort-low`), `evals/agent/results/`
+  `2026-12-06-v3-run5`…`run7` (`k: 3`) and `2026-12-07-v3-run1`…`run3` (`effort: low`),
+  `evals/results/live/2026-12-06-run1`.
+- **Review** (a fresh reviewer, whole branch): nothing critical; the numbers above were checked
+  against the files. Fixed here (Petro, 07.12): a lost connection or a timeout ended the whole run
+  with no CSV, so the requests already paid for were lost (now a failed row with the error's
+  name); a 429 `budget_exhausted` was waited out until midnight (now only `rate_limited` is
+  waited, at most a minute, and a `Retry-After` that is no number waits one second); a refusal
+  whose body is not JSON crashed the run (now `http_<status>`); `make bench` printed the key in
+  its recipe line (the key now comes from the environment only); a stage's mean was over the
+  requests that had the stage, so with the cache on the model's time came out above the total
+  (now over every traced request: the summaries were made again from the same traces, the tools'
+  0.40 s of the baseline became 0.37 s, no other number above moved); a blank or half-written
+  trace line crashed the report (now skipped). Deferred: F87–F89.
+- **Tests:** 1394 before the step, 1411 after it: `tests/test_bench.py` (17).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -715,12 +787,12 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the two live guardrail cases | 34 | yes | ≈ $0.02 | ≈ $0.0052 (`evals/guardrails/results/live-2026-12-06.json`): the attack through the planted document $0.0043 (withheld, no approval), the normal request $0.0009 |
 | the `record_finding` and feedback tasks after patch 34.1: t15–t19, t29, t33–t35, three runs in `confirm`, one in `queue`; after the review fixes one more in each mode | 34.1 | yes | ≈ $0.30 (`--estimate`: ≈ $0.065 a run), then ≈ $0.08 | ≈ $0.22. After the review: `2026-12-06-v3-run4` ($0.0441, 9 of 10, t15) and `2026-12-06-v3-queue-run4` ($0.0283, 6 of 6 applicable). Before it, ≈ $0.148: `2026-12-06-v3-run1` ($0.0438, 9 of 10), `-run2` ($0.0402, 8 of 10, t29 invalid), `-run3` ($0.0334, 8 of 10, t29 invalid), `2026-12-06-v3-queue-run3` ($0.0306, 5 of 6 applicable). The only failure is t15 in all four (F78). Run from a worktree outside the synced folder, so F76 did not occur |
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | ≈ $0.0015 (`evals/failover/`): one live answer; under the fault 13 requests, nothing paid |
-| the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | |
-| the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | |
+| the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | ≈ $0.139 (`evals/bench/results/2026-12-06-baseline*`): $0.084 + $0.029 + $0.026 |
+| the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | two candidates, ≈ $0.84. `k: 3` (rejected): bench $0.073, HW 3 `2026-12-06-v3-run5`…`7` $0.212 (mean 0.879), HW 2 `2026-12-06-run1` $0.239 (passed). `effort: low` (kept): bench $0.075, HW 3 `2026-12-07-v3-run1`…`3` $0.243 (mean 0.932); the HW 2 gate not repeated (it does not read `config/agent.yaml`) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0059: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012) and the live check of step 35 (≈ $0.0022) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $1.04** (≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.02** (≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -748,6 +820,9 @@ it or the reason it stays open.
 | F84 | No metric counts degraded answers or 503 `provider_unavailable` (it is not in `REJECTIONS`); a cached answer served after a run that spent money keeps the run's `stop: "error"` in the trace, the log and `aaa_answers_total`, while the client gets the stored `stop`; the trace's `fallback` stage says what was served | step 36 review (M2) | — | open |
 | F85 | Under `FAULTS` (variant A) a key whose daily budget is spent gets 429 `budget_exhausted` and not the degraded cached answer, because the admission serves no hit and the reservation comes first | step 36 review (M4) | — | open: development runs only |
 | F86 | `aaa_circuit_open` is 0 while the probe holds the circuit, though requests are refused then and their trace's `fallback` stage says `circuit_open: true` | step 36 review (M6) | — | open: a decision of step 36 |
+| F87 | The benchmark's cost of 1,000 requests counts a failed row as $0, though its run may have paid (an `error` event carries no `trace_id` to look the cost up) | step 37 review (M1) | — | open: every pass of step 37 had 0 failed rows |
+| F88 | Two measurement choices of the benchmark: `total_ms` is of the last try, without the 429 waits (the row counts them), and TTFT is the first `token` event even when a later `retry` withdraws it | step 37 review (M6) | — | open: written in `evals/bench/run.py`'s docstring (the first); the report of step 39 states both |
+| F89 | The benchmark's SSE reader keeps the last event name over a blank line, and no test writes rows to a CSV and reads them back or sends a stream that ends without `done`; the server always sends `event:` with its `data:`, and the five CSVs read back to their summaries | step 37 review (M4, M5) | — | open |
 
 ## 7. Risks
 
