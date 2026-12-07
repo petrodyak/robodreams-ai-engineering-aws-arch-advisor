@@ -6,7 +6,7 @@ diagram, the threat model, what is not cached and the alert are in the README, s
 "Stage 4: Service (HW 4)". This report is the measurement.
 
 **Snapshot of 2026-12-07.** Every number in a table below comes from the committed file that its
-`From` column names, and `tests/test_report_hw4.py` checks that: a table shows the file's value as
+`From` column names, and `tests/test_report_tables.py` checks that: a table shows the file's value as
 it is (milliseconds, dollars to four places), the prose around it rounds. Model
 `claude-haiku-5-5`, system prompt v3, tool descriptions v1, no `temperature` / `top_p` / `top_k`
 (spec D19, D45); `effort: low` and `k: 5` after step 37 (`config/agent.yaml`).

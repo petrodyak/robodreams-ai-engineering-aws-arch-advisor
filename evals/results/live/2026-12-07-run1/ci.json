@@ -1,0 +1,381 @@
+{
+  "run_id": "claude-haiku-5-5__v2__medium__k5",
+  "new_calls": 64,
+  "thresholds": {
+    "retrieval_recall_at_5_min": 0.95,
+    "abstain_accuracy_min": 0.95,
+    "false_abstain_rate_max": 0.05,
+    "source_hit_min": 0.95,
+    "faithfulness_min": 0.9,
+    "judge_pass_rate_min": 0.75
+  },
+  "failures": [],
+  "metrics": {
+    "abstain_accuracy": 1.0,
+    "false_abstain_rate": 0.0,
+    "source_hit": 1.0,
+    "key_facts": 0.95,
+    "citations_valid": 1.0,
+    "retrieved": 1.0,
+    "in_context": 1.0,
+    "context_share": 0.7816666666666666,
+    "failed": [
+      "many03",
+      "many04"
+    ],
+    "judge_pass_rate": 0.8,
+    "faithfulness": 0.9798611111111111,
+    "judge_failed": [
+      "one02",
+      "many03",
+      "many04",
+      "old03"
+    ],
+    "retrieval_recall_at_5": 1.0
+  },
+  "items": {
+    "one01": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer covers identifying data sources, classifying by criticality (RPO/RTO), and creating backups with AWS Backup or native features, and it conveys that non-backed-up data should be reproducible; it does not omit AWS Elastic Disaster Recovery in any way that contradicts the reference, and the extra detail is not contradictory."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one02": {
+      "judge": {
+        "passed": false,
+        "reason": "The answer gives MinimumSnapshots 1 and MaximumSnapshotAge 120 hours correctly, but omits that expired snapshots are removed and that objects referenced only by them become noncurrent and are deleted after the NoncurrentDays of the unreferenced file removal policy."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one03": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states Athena supports Apache Iceberg version 1.4.2, matching the reference exactly; the source label is ignored."
+      },
+      "faithfulness": {
+        "supported": [
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one04": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states that ALL distribution suits small tables used in join conditions, under 1 GB, matching the reference; the added AUTO information does not contradict it."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one05": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states the reference facts: push_down_predicate or catalogPartitionPredicate in from_catalog for partition pruning, with the year='2023' and month='03' example; the extra exclusions detail does not contradict it."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one06": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states both facts from the reference: AQE is enabled by default in Glue 4.0, and in Glue 3.0 it is turned on by setting spark.sql.adaptive.enabled=true, with no contradiction."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one07": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states both reference facts: the Stage tab Event Timeline shows uneven or overly long tasks, and Summary Metrics percentiles are very biased, with the max far above the 75th percentile, and it contradicts nothing."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one08": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states the desired outcome (default encryption of private data at rest plus an inventory of unencrypted data and its controls) and names all three reference anti-patterns, with extra anti-patterns that do not contradict the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one09": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer names a Cloud Business Office, Cloud Center of Excellence or FinOps team, says it can be an individual or a team with finance, technology and business people, and says it establishes and maintains cost awareness across the organization; the extra detail does not contradict the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "one10": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states prompt caching on supported foundation models, reduced-rate billing for cached tokens, and lower latency because repeated portions are not reprocessed, and its extra details do not contradict the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "many01": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer covers Athena OPTIMIZE REWRITE DATA (compaction and delete file merging) and VACUUM (snapshot expiration and orphan file removal), and S3 Tables automated compaction (default 512 MB), snapshot management and unreferenced file removal, enabled by default; it does not contradict the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "many02": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer names all three design goals (data as a product, federated governance, common access) and all three AWS options (Amazon DataZone, open-source frameworks such as data.all, AWS Lake Formation), with no contradiction of the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "many03": {
+      "judge": {
+        "passed": false,
+        "reason": "The answer never says that distribution style collocates joined rows on the same node, and it omits the DISTKEY-on-join-columns, no-skew and ALL-for-small-tables (under 1 GB) guidance, saying only that the distribution key spreads data across nodes and can improve joins; the Spectrum facts (columnar, partition pruning, predicate pushdown) are covered."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          false,
+          true,
+          true
+        ],
+        "score": 0.8333333333333334
+      }
+    },
+    "many04": {
+      "judge": {
+        "passed": false,
+        "reason": "The answer omits the reference's key facts for reading less data: using a columnar format such as Parquet or ORC and partition pruning with push_down_predicate; it also never states that the number of RDD partitions sets the degree of parallelism."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 0.875
+      }
+    },
+    "sim01": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer says scaling matches supply to demand, avoids overprovisioning and scales back down, and names DynamoDB read/write capacity units and Kinesis Data Streams shards as non-compute resources to scale, with no contradiction of the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "sim02": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states all reference facts: skip data with no business value, data easily recreated, and ephemeral storage that does not help recovery, and back up only business-value or compliance data; the extra details do not contradict the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "sim03": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states throttling suits clients that can retry and buffering suits clients that cannot, and that both flatten demand peaks and reduce provisioned capacity, with no contradiction of the reference."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false
+        ],
+        "score": 0.8888888888888888
+      }
+    },
+    "old01": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states six pillars and names all six (operational excellence, security, reliability, performance efficiency, cost optimization, sustainability), matching the reference; the omitted note about the archived 2020 five-pillar edition is a parenthetical, not something the question asks for."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "old02": {
+      "judge": {
+        "passed": true,
+        "reason": "The answer states seven areas and lists all seven matching the reference; the omitted note about the archived July 2020 six-area edition is parenthetical and not required by the question."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "old03": {
+      "judge": {
+        "passed": false,
+        "reason": "The five areas match the reference, but the answer adds that the pillar was restructured in October 2023 from eight areas, which contradicts the reference's statement that the earlier (July 2020) edition listed four areas, and it omits the four-area archived edition."
+      },
+      "faithfulness": {
+        "supported": [
+          true,
+          true
+        ],
+        "score": 1.0
+      }
+    },
+    "none01": {
+      "judge": null,
+      "faithfulness": null
+    },
+    "none02": {
+      "judge": null,
+      "faithfulness": null
+    },
+    "none03": {
+      "judge": null,
+      "faithfulness": null
+    },
+    "none04": {
+      "judge": null,
+      "faithfulness": null
+    }
+  },
+  "cost": {
+    "answers_usd": 0.0160723,
+    "judge_usd": 0.22697600000000004,
+    "judge_usd_all_verdicts": 0.22697600000000004,
+    "answers_usd_per_1000": 0.6696791666666667
+  }
+}

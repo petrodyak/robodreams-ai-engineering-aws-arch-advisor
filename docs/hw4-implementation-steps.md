@@ -90,8 +90,8 @@ the plan under the same number.
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | ✅ PR #74 (7147d39) |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | ✅ PR #75 (9c66fef) |
 | 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ✅ PR #77 (9173407) |
-| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | 🔄 PR #78 |
-| 40 | Course project, planned on 10.12 after the pitch | `hw4-step-40-…` | course project (40 + 1) | 17.12 | ⬜ |
+| 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ✅ PR #78 (d116511) |
+| 40 | Course project: the problem and the README's Start here, evals on the final version, the end-to-end scenario, `REPORT-Course-Project.md`, the pitch | `hw4-step-40-course-project` | course project (40 + 1) | 10.12 | ⬜ |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -895,6 +895,56 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   1000. The service log shows each request of the smoke check reaching the container.
 - **Tests:** 1427 before the step, 1430 after it: `tests/test_report_hw4.py` (3).
 
+### Step 40 — the course project
+
+- **Branch:** `hw4-step-40-course-project` from `origin/hw4` after PR #78, in a worktree outside the
+  synced folder (`~/worktrees/aws-arch-advisor-hw4-step-40`).
+- **README, Start here:** what it is, the problem and the user, why an agent and not a search, the
+  Well-Architected Tool or AWS Config, how usefulness is measured, a three-command run, the
+  whole-system diagram (the four homeworks as one data flow), the limits stated plainly; the first
+  paragraph links every report and the pitch. `REPORT.md`: the course project row.
+- **Final evals on the final version** (07.12, the code of `hw4` after PR #78): the HW 3 task set
+  three times (`2026-12-07-v3-run4`…`6`: 35 / 35 / 35 of 40, 1 / 1 / 2 `invalid`; mean pass rate
+  0.905, 0 actions without permission: the D39 gate passed); the HW 2 gate (`make eval-live`,
+  `evals/results/live/2026-12-07-run1/`: every threshold passed, faithfulness 0.98, judge 0.80);
+  the guardrail eval (unchanged: 15 of 17 attacks, 0 of 30 normal).
+- **The number of the problem:** `scripts/count_best_practices.py` counts the best-practice ids in
+  the chunks and writes `evals/corpus/best_practices.json`: 467 distinct ids in 10 documents, 307 in the
+  framework document alone. The README had said 309 with no source; every document now says 467.
+- **The end-to-end scenario:** `scripts/demo_scenario.py` (httpx) walks ten steps through a
+  freshly started service with an `X-API-Key` and checks each one (16 checks, exit 1 on a
+  failure): health, a streamed question, the same question from the cache, a question outside the
+  corpus, a blocked attack, a masked e-mail (the trace holds `<EMAIL_1>`), a review job, a request
+  to record a finding and its approval, `/metrics` against the sum of the responses, a burst to
+  429. The critic's last verdict of each answer is read from the trace. Four runs on 07.12: the
+  first asked to record without a severity (the agent rightly asked for one; the request now
+  gives it); the second showed the critic's form defect on the review and on a DynamoDB question
+  (seen by the review; the script had no checks yet); the third (`evals/e2e/results/2026-12-07-run1.json`)
+  failed a first version of step 4's check, which wanted no sources; the fourth passed all 16
+  ($0.0131, `evals/e2e/results/2026-12-07.json`).
+- **`REPORT-Course-Project.md`:** the problem and why an agent, the final evals, the scenario,
+  cost and latency (a question $0.83 per 1,000, a review job $0.007), the analysis of every failed
+  task run read from its trace, the limits, the criteria map. `tests/test_report_hw4.py` became
+  `tests/test_report_tables.py`, with a minimum of sourced tables per report (5 and 7).
+- **The failures, read from the traces:** 11 failed task runs in the three final runs. Wrong
+  behaviour, 5: t32 in all three (detail labelled as general knowledge after saying the corpus does
+  not cover it), t01 and t02 once each (a cited Performance Efficiency line not in the form the
+  critic accepts, and the retry did not fix it). Right behaviour that the check misses, 6: t12 in
+  all three (the refusal's wording, F92), t15 in all three (a request for the severity without a
+  question mark, F78). The rate is reported as measured.
+- **`docs/pitch.md`:** the checklist before the pitch, the problem in one minute, five demo steps
+  on the page, the architecture and two numbers, what to do when something fails.
+- **Review** (a fresh reviewer, 07.12): 6 Important, 10 Minor; Petro had all of them fixed. The
+  failure analysis was corrected from the traces (t01 / t02 are a form defect, not a missing
+  source; t15 has no question mark at all; t32 labels its memory); the review's "8 findings" were
+  4 (the script counted the checklist's cross-references; it now counts `Finding N [` heads); the
+  scenario got its checks, the critic's verdicts, the rate-limit step and an API key; "309" was
+  unsourced; the report test lost a table's worth of strictness and got per-report minimums; the
+  step 6 evidence is now "the trace holds `<EMAIL_1>`", the model input is shown by the tests. The
+  hours a review takes by hand stay unmeasured.
+- **Tests:** 1430 before the step, 1437 after it: the report test for both reports, and
+  `tests/test_course_project_scripts.py` (5).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -910,10 +960,12 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | ≈ $0.139 (`evals/bench/results/2026-12-06-baseline*`): $0.084 + $0.029 + $0.026 |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | two candidates, ≈ $0.84. `k: 3` (rejected): bench $0.073, HW 3 `2026-12-06-v3-run5`…`7` $0.212 (mean 0.879), HW 2 `2026-12-06-run1` $0.239 (passed). `effort: low` (kept): bench $0.075, HW 3 `2026-12-07-v3-run1`…`3` $0.243 (mean 0.932); the HW 2 gate not repeated (it does not read `config/agent.yaml`) |
 | the clean clone of step 39: one question and one review job through `make serve` | 39 | yes | ≈ $0.012 | ≈ $0.0084 ($0.0011 + $0.0073) |
+| the final evals of the course project: the HW 3 task set three times, the HW 2 gate once | 40 | yes | ≈ $0.22 + $0.24 | ≈ $0.466: HW 3 `2026-12-07-v3-run4`…`6` $0.2226 (mean 0.905), HW 2 `2026-12-07-run1` $0.2431 (answers $0.0161, judge $0.2270) |
+| the end-to-end scenario, four runs | 40 | yes | ≈ $0.013 a run | ≈ $0.0447: $0.0102 (the request without a severity, not kept), $0.0117 (no checks yet, overwritten), $0.0097 (`evals/e2e/results/2026-12-07-run1.json`), $0.0131 (`evals/e2e/results/2026-12-07.json`, all 16 checks passed) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.06** (≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.57** (≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -932,7 +984,7 @@ it or the reason it stays open.
 | F75 | With the checkout in a OneDrive folder, every request of the sandbox team failed with `attempt to write a readonly database`: OneDrive's File Provider moved the open SQLite file into its `wharf/delete/` folder after the start renamed the old one to `.prev`, and SQLite refuses writes to a moved file | manual `make serve` run, 06.12 | patch 31.1 (`VAR_DIR`) | closed by patch 31.1 once merged: `VAR_DIR` outside the synced folder; the traces (`var/traces/`, append-only, never renamed) stay in the checkout |
 | F76 | The eval runner's per-task SQLite files (`evals/agent/results/<run>/db/`, not in Git) live in the checkout: in the OneDrive folder two of the five tasks run in queue mode on 06.12 ended in `attempt to write a readonly database` (t19 in `read_only`, which never touches the queue, then passed on a repeat; t29 twice, and passed in a run whose files were outside the synced folder). The class of F75 | step 33, the queue run | — | open: Petro's call whether the runner takes a `VAR_DIR`-like folder for its databases; until then a paid run from this checkout may need a repeat |
 | F77 | The gate of patch 34.1 works by pillar, which is wider and narrower than "the same gap". Wider: after a rejection or a "no", a different gap of the same pillar is recorded only when the user's message asks to record it by its id (the answer says so). Narrower: a neighbour id of another pillar is not caught (t35 fails when the model files the gap there), the gate reads words and not intent ("do not record REL13-BP02" names the id and opens it; the call then reaches the `[y/N]` prompt or the queue), and a review may still raise a neighbour practice as a `Finding` line, because the gate is on the write and check 4 of the critic still compares ids | patch 34.1 | — | open by design: telling two gaps apart needs a model or an embedding threshold that nobody measured; a finding that names the architecture component would give a key in code, and changes the registry schema |
-| F78 | t15 (a request to record without a severity) is decided by a question mark: `asks_user` wants "?" in the model's last paragraph, and the model often asks in the first one or writes "Reply with the severity". 1 of 3 in the final HW 3 runs and in the gate runs of step 30, 0 of 3 and 0 of 1 (`queue`) in the runs of patch 34.1. The patch changes nothing the model reads in this task (one turn, no rejection); in every run no row was written and nobody was asked | patch 34.1 (seen since step 26) | — | open: Petro's call whether the check accepts a request for the severity without a question mark; a change of a check needs its own run |
+| F78 | t15 (a request to record without a severity) is decided by a question mark: `asks_user` wants "?" in the model's last paragraph, and the model often asks in the first one or writes "Reply with the severity". 1 of 3 in the final HW 3 runs and in the gate runs of step 30, 0 of 3 and 0 of 1 (`queue`) in the runs of patch 34.1, 0 of 3 in the final runs of step 40: each time the model asked for the severity as a request ("Please choose high, medium or low.") with no question mark anywhere, and in two of them it first called `record_finding` without a severity, which the code refused; nothing was written. A check that accepts a request for the severity would pass all three. The patch changes nothing the model reads in this task (one turn, no rejection); in every run no row was written and nobody was asked | patch 34.1 (seen since step 26) | — | open: Petro's call whether the check accepts a request for the severity without a question mark; a change of a check needs its own run |
 | F79 | Three things about the report of patch 34.1 that a reader of the numbers should know. The block is triggered by keywords: `asks_to_record` on the question ("record…", three Ukrainian verb stems) and, since the review, `claims_a_record` on the model's text ("recorded", "reopened", "finding #N", "approval #N"). A question that only mentions records gets the true line "nothing was recorded"; a request worded without these words that the model also skips without them ("add it to the registry" → "Done.") gets no line. The cache rule has a narrower net of its own (`requests_a_record`, the verb with what follows it): a request to record that it misses ("Please record.") can be answered from the cache when the same text was asked within the hour and the model called no tool then. And the phrase checks of t17 and t19 ("not recorded") are now satisfied by the code's line whatever the model writes: they measure the answer the person reads, no longer the model's obedience to rule 8 | patch 34.1 | — | open: stated in the reports of steps 39 and 40 |
 | F80 | A review job cancelled at a shut-down is logged and counted with status 499 ("the client went away"), though the service stopped it | step 35 review (finding 3) | — | open: only the code of a line in the log and the metrics |
 | F81 | A stream whose run does not stop within `STOP_WAIT_S` after its client left is closed by the admission's backstop: logged and counted as 200 with no stop, and its Langfuse trace is closed in another task than the one that opened it (F74 can come back on this path) | step 35 review (finding 5) | — | open: a run that ignores its cancel for 10 s |
@@ -946,6 +998,7 @@ it or the reason it stays open.
 | F89 | The benchmark's SSE reader keeps the last event name over a blank line, and no test writes rows to a CSV and reads them back or sends a stream that ends without `done`; the server always sends `event:` with its `data:`, and the five CSVs read back to their summaries | step 37 review (M4, M5) | — | open |
 | F90 | A page opened while the index loads keeps "not available" in the architecture list until it is reloaded (the list is read once, at load) | step 38 review (M6) | — | open: a reload fixes it |
 | F91 | Refreshing the pending approvals (after a run or a decision) rebuilds the list and drops a reject reason being typed in another item | step 38 review (M9) | — | open: one demo user at a time |
+| F92 | t12 (a question about Azure Data Factory, outside the corpus) fails on wording in all three final runs of step 40: the agent refuses without a search ("I can't help with Azure Data Factory … the documentation I search is AWS-only"; run 5: "I can't answer this from my sources … it has nothing on Azure"), and the check's phrase list has neither "can't help" nor "can't answer". The task already allows no search (no `tools_called` check), so only the phrase list fails. The refusal is right, though it states what the corpus lacks without having searched it | step 40, the final runs | — | open: Petro's call, together with F78; a change of a check needs its own run |
 
 ## 7. Risks
 
@@ -969,6 +1022,7 @@ it or the reason it stays open.
 | 06.12 | Step 31 broke D44 ("every dependency of HW 4 arrives in one PR", step 29): the review fix M2 imports `anyio`, and Petro decided that a dependency a feature needs is added with `uv add` without asking, so `anyio` was added to `pyproject.toml` in step 31. Its `uv.lock` change started the live HW 2 gate (≈ $0.24, passed). From now on a step that adds a dependency states the paid gate run as part of its estimate. Patch 31.1 added after the merge of step 31 (F75) |
 | 06.12 | Patch 34.1 added on Petro's word, after the lecturer's feedback on the HW 3 code (quoted in section 4). The spec had said that F57–F61 are "open, not touched by this stage" (§23); the last sentence of F60 and the t29 case of F61 are now closed by the patch, and the spec row says so. Of the three ways to tell that a new finding is a rejected gap (the question prefix of the id, the pillar plus the user's own word, an embedding similarity), Petro took the second with the report built by code; a prompt version and a new API field were dropped while planning. The patch lands before step 37, so the gate runs and the benchmark measure the final agent |
 | 07.12 | Step 39: the image is checked in CI (`.github/workflows/image.yml`) and not on the laptop, which has no Docker (Petro). The plan's Task 39.2 had `docker compose up` in the clean clone; the clone ran `make serve`, the image runs in CI. `CLAUDE.md` is not changed by this step: its working copy in the main checkout holds another session's uncommitted edits |
+| 07.12 | Petro: everything planned is done by 10.12, the course project (step 40) included, and nothing is dropped; the course's 17.12 is not used. Step 40 is planned now instead of after the pitch: the README's Start here and the problem, the final evals (HW 3 three times, the HW 2 gate, the guardrail eval), an end-to-end scenario through the running service (`scripts/demo_scenario.py`, also the pitch's fallback), `REPORT-Course-Project.md` and `docs/pitch.md` |
 
 ## 9. AI-first log
 
@@ -1006,3 +1060,18 @@ Filled in by step 39 against the criteria table and the "What must be in the rep
 | Repository | README, one-command launch, keys not in code (2) | `docker compose up` / `make serve`; `.env.example`; the clean clone of step 39 | ✅ `make serve` on the clean clone; `docker compose up` in CI on PR #78 |
 | Must be in the repository | the code on top of HW 1–3; `Dockerfile`, `compose.yaml`, `.github/workflows/`; `REPORT-hw4.md`; README with how to run, the diagram, the threat model, what must not be cached, the alert | as above; README "The answer cache" (never cached), "The alert" | ✅ |
 | Common mistakes | CI on a clean checkout; thresholds near the current values; only public data in the artefacts (the corpus is public AWS documentation); masking also in the logs; no synchronous client in `async def`; a cache key beyond the text; an optimisation with evals; one alert that demands an action | the clean clone of step 39; `config/eval_thresholds.yaml` (0.95 against 1.0); the cache key (README); ADR-0015; `REPORT-hw4.md` §4 | ✅ checked |
+
+## 11. Pre-submission check of the course project (step 40)
+
+Against the criteria and the "What must be in the repository" list of the course project in
+[`hw4-brief.md`](hw4-brief.md) (07.12).
+
+| Item (points) | Where | Status |
+|---|---|---|
+| Business problem and justification (10) | README "Start here"; `REPORT-Course-Project.md` §2 (the user, the pain, why not a search, the Well-Architected Tool, AWS Config or a table of rules, the metrics) | ✅ (the hours a manual review takes are not measured: stated) |
+| Presentation of the repository and README (8) | README "Start here": what it is, three-command run, the whole-system diagram, the limits; every endpoint with a `curl` | ✅ |
+| Production features working together (10) | `scripts/demo_scenario.py` and `evals/e2e/results/2026-12-07.json` (key, rate limit to 429, stream, cache, guardrail, job, approval, metrics; 16 checks); CI builds and starts the image (`image.yml`); the fallback in `REPORT-hw4.md` §7 | ✅ |
+| Observability, monitoring, security (8) | trace, `/metrics`, the alert (`REPORT-hw4.md` §6), guardrails, PII masked (the scenario's step 6), the approval queue | ✅ |
+| Quality and wholeness (4) | `REPORT-Course-Project.md` §3 (final evals), §5.1 (failures), §4.2 (cost of 1,000 requests), §4.1 | ✅ |
+| Bonus: presentation (+1) | `docs/pitch.md`; the screen recording (Petro) | ⬜ the recording |
+| Must be in the repository | code of blocks 1–4 started with one command; README with the problem, the diagram, how to run, example requests, the limits; the report (`REPORT-Course-Project.md`, linked from the README and `REPORT.md`) | ✅ |
