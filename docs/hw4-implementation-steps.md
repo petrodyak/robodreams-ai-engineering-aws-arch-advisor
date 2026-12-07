@@ -89,7 +89,7 @@ the plan under the same number.
 | 35 | Trace stages, log, metrics, the alert | `hw4-step-35-observability` | 4: trace and metrics (3), alert (2) | 09.12 | 🔄 PR #73 |
 | 36 | Fallback and circuit breaker; the diagram | `hw4-step-36-fallback` | 5: fallback (2), diagram (3) | 09.12 | 🔄 PR #74 |
 | 37 | Benchmark, cost, the optimisation step and its gate runs | `hw4-step-37-benchmark-optimisation` | 2: benchmark (4), plan and step (4) | 09.12 | 🔄 PR #75 |
-| 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ⬜ |
+| 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | 🔄 PR #77 |
 | 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ⬜ |
 | 40 | Course project, planned on 10.12 after the pitch | `hw4-step-40-…` | course project (40 + 1) | 17.12 | ⬜ |
 
@@ -793,6 +793,65 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   trace line crashed the report (now skipped). Deferred: F87–F89.
 - **Tests:** 1394 before the step, 1411 after it: `tests/test_bench.py` (17).
 
+### Step 38 — the page
+
+- **Branch:** `hw4-step-38-web-page` from `origin/hw4` after PR #76, in a worktree outside the
+  synced folder (`~/worktrees/aws-arch-advisor-hw4-step-38`).
+- **Task 38.1, one static page** (`src/api/static/index.html`, the sketch of §14): a question and
+  Ask, read from `/v1/ask/stream` with `fetch` and a stream reader (the steps and the answer come
+  in live; `retry` clears the preview, `done` replaces it with `done.answer`); the team's
+  architectures (`GET /v1/architectures`) and Run a review (`POST /v1/reviews`, the job polled
+  every two seconds); the sources, with a link only for an `https://` URL; a line with cost,
+  steps, trace id, cached and degraded; the pending approvals with Approve and Reject (a reject
+  needs a reason, as `Decision` does). An error shows its status, code, message and `Retry-After`;
+  a 401 adds that the page needs demo mode. `GET /` (`src/api/routes/ops.py`) serves the file only
+  with `UI_ENABLED=1` (else 404 `not_found`), needs no key and no index.
+- **Decision of this step (Petro, 07.12): a Content-Security-Policy on the page** —
+  `default-src 'self'`, `script-src` and `style-src` `'self'` plus the sha256 hash of the file's
+  one inline script and one inline style (§14 keeps both inline; `GET /` hashes the file it
+  serves, so the hash always fits), `connect-src 'self'`, `img-src 'self'`, `base-uri 'none'`,
+  `form-action 'none'`, `frame-ancestors 'none'`; with `nosniff` and `Referrer-Policy:
+  no-referrer`. The page already writes everything the service returns with `textContent`; the
+  policy stops an injected script, or a foreign load or call, even if that ever slipped. (The
+  first version allowed `'unsafe-inline'`; the review found that it would let an injected inline
+  script run, so the hash replaced it.)
+- **The manual check** (07.12, the Browser pane, a throwaway demo key set through the
+  environment, ≈ $0.022): a question streamed its step, answer, sources and cost line ($0.0022);
+  a question with an injected instruction showed 400 `blocked_by_guardrail`; a review of
+  lakehouse-iceberg ran as a job to `done` ($0.0090); a request to record a finding queued
+  approval #1 (REL09-BP01), approved from the page (`recorded`); a request to record SEC08-BP01
+  was answered that the id does not fit the gap (SEC08-BP02 does), and the request for SEC08-BP02
+  queued approval #2: Reject with an empty reason sent nothing, with a reason it was `rejected`.
+  The console had one line, the browser's own for the 400; no policy violation.
+- **Not done here:** Markdown in an answer is shown as written (`**bold**`), because rendering it
+  would need HTML; the team name of the sketch is shown as "demo mode" (no endpoint says the
+  caller's team). README: the page and its limit (§14).
+- **Review** (a fresh reviewer, 07.12): 2 Important, 10 Minor; Petro had these fixed. One paid
+  run at a time (I1): Enter in the question started a second stream while the first ran, so the
+  question, Ask, the architecture and Run a review are off while a run goes and a second call
+  returns. Polling survives a refusal that passes (I2): a 503 or 429 on `GET /v1/jobs/{id}` is
+  waited out (`Retry-After`, at most 30 s) instead of ending the poll while the job ran on and
+  was paid; the page stops after 300 polls (ten minutes) and names the job. A stream that ends
+  without `done` or `error` says so instead of looking like an answer (M3); the stream is
+  cancelled when a frame does not parse, so the run is not left going (M4); "not available" and
+  "no architectures" carry no architecture id (M5); an `error` event clears the preview and shows
+  no "200" (M7); Approve and Reject are off while their decision is sent (M8); the policy names the
+  inline script and style by hash (M10); `HEAD /` answers like `GET` (M11); the tests take the
+  page's path from their own file, check the page during the index load and name more HTML sinks
+  (M12). Deferred: F90–F91. **Checked again** in the Browser pane (≈ $0.010): the served policy
+  carries the two hashes, the page's own script runs, and a script element added to the page was
+  blocked with a policy violation; three Enters sent one `POST /v1/ask/stream` ($0.0023), with
+  the question and Ask off while it ran; a review whose first two polls were made to answer 503
+  (`Retry-After: 1`, a stand-in `fetch`) went on polling to `done` ($0.0076); with the same
+  stand-in, a placeholder architecture sent no review, a stream cut before `done`, a stream with
+  an `error` event and a frame that does not parse each cleared the preview and said why, and
+  three clicks on Approve sent one decision.
+- **Tests:** 1418 before the step, 1427 after it: `tests/test_api_page.py` (9: served with the UI
+  on and 404 off; the policy's directives; exactly the file's inline script and style allowed, no
+  `'unsafe-inline'`; `HEAD /`; no key needed, also while the index loads; no key in the file; no
+  HTML sink; nothing from another origin; only the service's routes called). The JS fixes have no
+  unit test (no JS runtime in `make check`); the Browser pane checked them.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -807,10 +866,10 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the recorded failure run with `FAULTS=503:model` | 36 | yes | ≈ $0.01 (one live question fills the cache; under the fault nothing is paid) | ≈ $0.0015 (`evals/failover/`): one live answer; under the fault 13 requests, nothing paid |
 | the benchmark baseline, one pass with the cache on, one with four requests in flight | 37 | yes | ≈ $0.28 | ≈ $0.139 (`evals/bench/results/2026-12-06-baseline*`): $0.084 + $0.029 + $0.026 |
 | the benchmark after the change; three HW 3 runs; the HW 2 live gate once | 37 | yes (D39) | ≈ $0.2 + $0.27 + $0.24 | two candidates, ≈ $0.84. `k: 3` (rejected): bench $0.073, HW 3 `2026-12-06-v3-run5`…`7` $0.212 (mean 0.879), HW 2 `2026-12-06-run1` $0.239 (passed). `effort: low` (kept): bench $0.075, HW 3 `2026-12-07-v3-run1`…`3` $0.243 (mean 0.932); the HW 2 gate not repeated (it does not read `config/agent.yaml`) |
-| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.0059: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012) and the live check of step 35 (≈ $0.0022) |
+| development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.02** (≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.05** (≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -841,6 +900,8 @@ it or the reason it stays open.
 | F87 | The benchmark's cost of 1,000 requests counts a failed row as $0, though its run may have paid (an `error` event carries no `trace_id` to look the cost up) | step 37 review (M1) | — | open: every pass of step 37 had 0 failed rows |
 | F88 | Two measurement choices of the benchmark: `total_ms` is of the last try, without the 429 waits (the row counts them), and TTFT is the first `token` event even when a later `retry` withdraws it | step 37 review (M6) | — | open: written in `evals/bench/run.py`'s docstring (the first); the report of step 39 states both |
 | F89 | The benchmark's SSE reader keeps the last event name over a blank line, and no test writes rows to a CSV and reads them back or sends a stream that ends without `done`; the server always sends `event:` with its `data:`, and the five CSVs read back to their summaries | step 37 review (M4, M5) | — | open |
+| F90 | A page opened while the index loads keeps "not available" in the architecture list until it is reloaded (the list is read once, at load) | step 38 review (M6) | — | open: a reload fixes it |
+| F91 | Refreshing the pending approvals (after a run or a decision) rebuilds the list and drops a reject reason being typed in another item | step 38 review (M9) | — | open: one demo user at a time |
 
 ## 7. Risks
 

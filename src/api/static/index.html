@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Architecture Advisor</title>
+<!--
+  The page of spec §14: one file, no framework, no build step, nothing from another origin.
+  It holds no key: in demo mode a request without one is the demo key's (spec §7).
+  Every text that comes from the service (answers, sources, findings, errors) is written with
+  textContent, never as HTML.
+-->
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 20px 0 6px; }
+  .row { display: flex; gap: 8px; margin: 8px 0; align-items: center; }
+  .row input, .row select { flex: 1; padding: 6px 8px; font: inherit; }
+  button { padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:disabled { cursor: progress; opacity: .6; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  #steps { color: var(--muted); font-size: 13px; min-height: 1.5em; }
+  #answer { white-space: pre-wrap; min-height: 2em; }
+  #sources { font-size: 13px; padding-left: 18px; }
+  #meta, .muted { color: var(--muted); font-size: 13px; }
+  #error { color: #dc2626; white-space: pre-wrap; }
+  #approvals li { margin: 6px 0; list-style: none; border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
+  #approvals ul { padding: 0; }
+  .sev { font-weight: 600; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AWS Architecture Advisor</h1>
+  <span id="team" class="muted">demo mode</span>
+</header>
+
+<div class="row">
+  <input id="question" maxlength="4000" placeholder="Ask about AWS architecture, e.g. how to back up a data lake">
+  <button id="ask">Ask</button>
+</div>
+<div class="row">
+  <label for="architecture">Architecture:</label>
+  <select id="architecture"><option value="">loading…</option></select>
+  <button id="review">Run a review</button>
+</div>
+
+<hr>
+<div id="steps"></div>
+<div id="error"></div>
+<div id="answer"></div>
+<ul id="sources"></ul>
+<div id="meta"></div>
+
+<hr>
+<section id="approvals">
+  <h2>Pending approvals</h2>
+  <ul id="pending"></ul>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const POLL_MS = 2000;
+const MAX_POLLS = 300;       // ten minutes of a job at two seconds: then the page stops asking
+const MAX_WAIT_S = 30;       // the longest Retry-After the page waits out while it polls
+let running = false;         // one paid run at a time: a second Ask or review waits for the first
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+// a refusal of the service: {"error": {code, message}} and Retry-After (spec §3)
+class ServiceError extends Error {
+  constructor(status, code, message, retryAfter) {
+    super(message);
+    this.status = status; this.code = code; this.retryAfter = retryAfter;
+  }
+}
+
+async function refusal(response) {
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON: a proxy's page */ }
+  const error = body && body.error && typeof body.error === "object" ? body.error : {};
+  const detail = body && Array.isArray(body.detail) ? body.detail.map((d) => d.msg).join("; ") : "";
+  return new ServiceError(
+    response.status,
+    error.code || (response.status === 422 ? "invalid_request" : `http_${response.status}`),
+    error.message || detail || response.statusText,
+    response.headers.get("Retry-After"),
+  );
+}
+
+async function call(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+  });
+  if (!response.ok) throw await refusal(response);
+  return response.json();
+}
+
+function showError(error) {
+  if (error instanceof ServiceError) {
+    let text = `${error.status ? error.status + " " : ""}${error.code}: ${error.message}`;
+    if (error.retryAfter) text += ` (retry after ${error.retryAfter} s)`;
+    if (error.status === 401) text += "\nThe page has no key: the service must run in demo mode (DEMO_KEY_NAME).";
+    $("error").textContent = text;
+  } else {
+    $("error").textContent = `error: ${error && error.message ? error.message : error}`;
+  }
+}
+
+function clearResult() {
+  $("steps").textContent = "";
+  $("error").textContent = "";
+  $("answer").textContent = "";
+  $("sources").replaceChildren();
+  $("meta").textContent = "";
+}
+
+function step(text) {
+  const prefix = $("steps").textContent ? " " : "";
+  $("steps").textContent += `${prefix}▸ ${text}`;
+}
+
+// the JSON of `done`, of a finished job and of a plain ask: AskResponse (spec §3)
+function render(result) {
+  $("answer").textContent = result.answer;
+  const list = $("sources");
+  list.replaceChildren();
+  for (const s of result.sources || []) {
+    const item = el("li");
+    item.append(el("span", `${s.label} ${s.title}${s.section ? " › " + s.section : ""} `));
+    if (/^https:\/\//.test(s.url)) {
+      const link = el("a", "open");
+      link.href = s.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(link);
+    }
+    list.append(item);
+  }
+  const u = result.usage || {};
+  const parts = [
+    `cost $${Number(result.cost_usd || 0).toFixed(4)}`,
+    `${u.steps ?? 0} steps`,
+    `trace ${String(result.trace_id || "").slice(0, 8)}…`,
+    `cached: ${result.cached ? "yes" : "no"}`,
+    `degraded: ${result.degraded ? "yes" : "no"}`,
+  ];
+  if (result.cached_age_s != null) parts.push(`age ${result.cached_age_s} s`);
+  if (result.partial) parts.push(`partial (${result.stop})`);
+  $("meta").textContent = parts.join(" · ");
+  if ((result.pending_approvals || []).length) loadApprovals();
+}
+
+function busy(on) {
+  running = on;
+  for (const id of ["question", "ask", "architecture", "review"]) $(id).disabled = on;
+}
+
+// --- Ask: POST /v1/ask/stream, read with a stream reader (EventSource cannot POST) ---------------
+
+function handleEvent(name, data) {
+  if (name === "step") step(data.tool);
+  else if (name === "token") $("answer").textContent += data.text;
+  else if (name === "retry") $("answer").textContent = "";  // the preview so far is void
+  else if (name === "done") render(data);                   // the final answer replaces the preview
+  else if (name === "error") {
+    $("answer").textContent = "";  // the preview of a run that failed is not an answer
+    showError(new ServiceError(null, data.code, data.message, data.retry_after));
+  }
+  return name === "done" || name === "error";
+}
+
+async function ask() {
+  const question = $("question").value.trim();
+  if (!question || running) return;
+  clearResult();
+  busy(true);
+  let reader = null;
+  let finished = false;  // a `done` or an `error` came: else the stream broke off
+  try {
+    const response = await fetch("/v1/ask/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ question }),
+    });
+    if (!response.ok) throw await refusal(response);
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        let name = "message";
+        const data = [];
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) name = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (data.length && handleEvent(name, JSON.parse(data.join("\n")))) finished = true;
+      }
+    }
+    if (!finished) {
+      $("answer").textContent = "";
+      showError(new Error("the stream ended without an answer; ask again"));
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    // a frame that did not parse leaves the stream open: close it, so the run is not left going
+    if (reader) reader.cancel().catch(() => {});
+    busy(false);
+  }
+}
+
+// --- Run a review: POST /v1/reviews, then the job every two seconds -----------------------------
+
+function placeholder(text) {
+  const option = el("option", text);
+  option.value = "";  // else the option's text would be sent as the architecture id
+  return option;
+}
+
+async function loadArchitectures() {
+  const select = $("architecture");
+  try {
+    const body = await call("/v1/architectures");
+    select.replaceChildren();
+    for (const a of body.architectures || []) {
+      const option = el("option", `${a.architecture_id} — ${a.name}`);
+      option.value = a.architecture_id;
+      select.append(option);
+    }
+    if (!select.options.length) select.append(placeholder("no architectures for this team"));
+  } catch (error) {
+    select.replaceChildren(placeholder("not available"));
+    showError(error);
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// one poll of the job; a refusal that will pass (503 not ready, 429 limited) is waited out
+async function poll(id) {
+  try {
+    return await call(`/v1/jobs/${encodeURIComponent(id)}`);
+  } catch (error) {
+    if (!(error instanceof ServiceError) || ![429, 503].includes(error.status)) throw error;
+    const wait = Number(error.retryAfter);
+    await sleep(1000 * (Number.isFinite(wait) && wait > 0 ? Math.min(wait, MAX_WAIT_S) : POLL_MS / 1000));
+    return null;
+  }
+}
+
+async function review() {
+  const architecture_id = $("architecture").value;
+  if (!architecture_id || running) return;
+  clearResult();
+  busy(true);
+  try {
+    const job = await call("/v1/reviews", { method: "POST", body: JSON.stringify({ architecture_id }) });
+    const label = `review of ${architecture_id}: job ${job.job_id.slice(0, 8)}…`;
+    step(`${label} ${job.status}`);
+    let polls = 0;
+    for (;;) {
+      if (++polls > MAX_POLLS) {
+        showError(new Error(`${label} still runs; the page stopped asking (job ${job.job_id})`));
+        break;
+      }
+      await sleep(POLL_MS);
+      const now = await poll(job.job_id);
+      if (now === null) continue;
+      $("steps").textContent = `▸ ${label} ${now.status}`;
+      if (now.status === "done") { render(now.result); break; }
+      if (now.status === "failed") {
+        const e = now.error || {};
+        showError(new ServiceError(null, e.code || "failed", e.message || "the review failed", e.retry_after));
+        break;
+      }
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    busy(false);
+    loadApprovals();
+  }
+}
+
+// --- Pending approvals: GET /v1/approvals, POST /v1/approvals/{id} -------------------------------
+
+async function decide(id, decision, reason, buttons) {
+  const body = decision === "reject" ? { decision, reason } : { decision };
+  for (const b of buttons) b.disabled = true;  // one decision per click, not two POSTs
+  try {
+    const result = await call(`/v1/approvals/${id}`, { method: "POST", body: JSON.stringify(body) });
+    $("error").textContent = "";
+    step(`approval #${id}: ${result.status}${result.outcome ? " (" + result.outcome + ")" : ""}`);
+  } catch (error) {
+    showError(error);
+  }
+  loadApprovals();
+}
+
+async function loadApprovals() {
+  const list = $("pending");
+  try {
+    const pending = await call("/v1/approvals");
+    list.replaceChildren();
+    if (!pending.length) list.append(el("li", "nothing waits for a decision", "muted"));
+    for (const a of pending) {
+      const item = el("li");
+      const head = el("div");
+      head.append(
+        el("span", `#${a.id} ${a.architecture_id} · ${a.best_practice} · `),
+        el("span", a.severity, "sev"),
+        el("span", ` · ${a.pillar}`),
+      );
+      const reason = el("input");
+      reason.placeholder = "reason (needed to reject)";
+      reason.maxLength = 300;
+      const approve = el("button", "Approve");
+      const reject = el("button", "Reject");
+      const buttons = [approve, reject];
+      approve.addEventListener("click", () => decide(a.id, "approve", undefined, buttons));
+      reject.addEventListener("click", () => {
+        if (!reason.value.trim()) { reason.focus(); return; }
+        decide(a.id, "reject", reason.value.trim(), buttons);
+      });
+      const actions = el("div", undefined, "row");
+      actions.append(reason, approve, reject);
+      item.append(head, el("div", `“${a.summary}”`), actions);
+      list.append(item);
+    }
+  } catch (error) {
+    list.replaceChildren(el("li", "not available", "muted"));
+    showError(error);
+  }
+}
+
+$("ask").addEventListener("click", ask);
+$("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) ask(); });
+$("review").addEventListener("click", review);
+loadArchitectures();
+loadApprovals();
+</script>
+</body>
+</html>

@@ -600,6 +600,20 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
   repeating is safe because a review writes nothing by itself; a worker would add a service, a
   second copy of the index and idempotency for every job. A job also needs a run slot: when all
   `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`.
+- **The page** (spec §14): with `UI_ENABLED=1`, `http://localhost:8000/` is one static file that
+  asks a question (the answer streams in), runs a review of a team architecture (the job is polled
+  every two seconds), shows the sources, the cost, the steps and the trace id, and lists the
+  pending approvals with Approve and Reject (a reject needs a reason). It holds no key: its calls
+  are demo-mode calls, so it works only with `DEMO_KEY_NAME` set, and it acts for the demo key's
+  team. Everything the service returns is written as text, never as HTML, and the page is served
+  with a Content-Security-Policy that lets it load and call only its own origin, keeps it out of
+  frames and runs only its own inline script and style (named by their sha256 hash, no
+  `'unsafe-inline'`). One run at a time: Ask and Run a review are off while a run goes. Markdown in an answer is shown as written (`**bold**`), not rendered.
+  **The limit, stated plainly:** with demo mode on, anyone who can reach the page can spend the
+  demo key's daily budget (`daily_usd: 0.50` in `config/api.yaml`) and approve or reject the
+  findings of the sandbox team. The damage is bounded: the budget is a daily one, the team's
+  memory cannot be changed over the API (D46), and a restart rebuilds the sandbox (D47).
+  A deployment for real teams sets `UI_ENABLED` and `DEMO_KEY_NAME` empty.
 - **The five layers** (spec §4) and where each keeps its state; one process holds all of them,
   `compose.yaml` adds Redis:
 
