@@ -259,8 +259,9 @@ seconds (`evals/failover/README.md` has the steps).
   (F82); a slow probe can let a second one through the circuit (F83); a page opened during the
   index load needs a reload (F90). F76: the eval runner's SQLite files in a synced folder can
   fail with "readonly database"; the paid runs of this stage ran from a worktree outside it.
-- **The image** had never been built when this report was written: the laptop has no Docker. CI
-  builds and starts it on the pull request of step 39 (`.github/workflows/image.yml`:
-  `docker compose up`, the smoke check without a model key, a non-root user); no paid question is
-  asked of the image. The same smoke check, one paid question and one review ran against a clean
-  clone through `make serve`.
+- **The image** is not run on the laptop, which has no Docker. CI built and started it for the
+  first time on the pull request of step 39 ([run 47843796762](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762), 07.12): about 11.5 minutes
+  of build, 640 s of them the warm index of 2,869 chunks, the container healthy 5 s after its
+  start, all six smoke checks passed without a model key, the service ran as uid 1000. No paid
+  question is asked of the image; one paid question and one review ran against a clean clone
+  through `make serve`.

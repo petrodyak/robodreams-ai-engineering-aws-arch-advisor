@@ -890,6 +890,9 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   prints FAIL, not a traceback, when the service cannot be reached. `compose.yaml`: the health
   check's `start_period` 60 → 180 s. README: the error shape (422 is FastAPI's, no `Retry-After`
   on `not_configured`), the build time line.
+- **The first image run** (PR #78, [run 47843796762](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762)): the build ≈ 11.5 min, 640 s of
+  it the warm index; the container healthy 5 s after its start; the six smoke checks `ok`; uid
+  1000. The service log shows each request of the smoke check reaching the container.
 - **Tests:** 1427 before the step, 1430 after it: `tests/test_report_hw4.py` (3).
 
 ## 5. Run matrix and budget
@@ -990,7 +993,7 @@ Filled in by step 39 against the criteria table and the "What must be in the rep
 | 1. API layer | Endpoints, schemas, SSE stream, asynchronous client (4) | `src/api/routes/`, `src/api/schemas.py`; `tests/test_api_ask.py`, `test_api_stream.py`; the agent on `AsyncAnthropic` (ADR-0015) | ✅ |
 | | Cache and rate limiting in Redis, a budget per key (4) | `src/api/cache.py`, `src/api/limits.py`, `config/api.yaml`; `tests/test_api_cache.py`, `test_api_limits.py` | ✅ |
 | | A background job with a status (2) | `src/api/jobs.py`, `src/api/routes/reviews.py`; `tests/test_api_jobs.py` | ✅ |
-| | Docker, compose, CI with tests that use no network (2) | `Dockerfile`, `compose.yaml`; `.github/workflows/check.yml` (`make check`, no network), `image.yml` (the image built and started) | ✅ once `image.yml` is green on the step's PR |
+| | Docker, compose, CI with tests that use no network (2) | `Dockerfile`, `compose.yaml`; `.github/workflows/check.yml` (`make check`, no network), `image.yml` (the image built and started) | ✅ `image.yml` green on PR #78 ([run](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762)) |
 | 2. Cost and latency | Benchmark: TTFT, p50/p99, stages, the cost of 1,000 requests (4) | `evals/bench/`, `REPORT-hw4.md` §2–3; `tests/test_bench.py` | ✅ |
 | | The −30 % plan and an implemented step, evals green (4) | `REPORT-hw4.md` §4: the plan, `effort: low` (−10.4 %), the HW 3 gate 0.932 and the HW 2 gate passed, `k: 3` rejected | ✅ (−30 % was the target, not reached: stated) |
 | 3. Guardrails | PII: masking before the model and before the logs (3) | `src/api/guardrails/pii.py`; `tests/test_api_pii.py`, `test_api_masking.py`; ADR-0019 | ✅ |
@@ -1000,6 +1003,6 @@ Filled in by step 39 against the criteria table and the "What must be in the rep
 | | An alert that demands an action, shown firing (2) | `src/api/alerts.py`; `evals/failover/2026-12-06-alerts.jsonl`; `tests/test_api_alerts.py` | ✅ |
 | 5. Architecture | A diagram with the layers apart (3) | README, "The five layers" | ✅ |
 | | A fallback instead of a crash, with a check (2) | `src/api/failover.py`; `evals/failover/`; `tests/test_api_failover.py` | ✅ |
-| Repository | README, one-command launch, keys not in code (2) | `docker compose up` / `make serve`; `.env.example`; the clean clone of step 39 | ✅ for `make serve`; `docker compose up` once `image.yml` is green on the step's PR |
+| Repository | README, one-command launch, keys not in code (2) | `docker compose up` / `make serve`; `.env.example`; the clean clone of step 39 | ✅ `make serve` on the clean clone; `docker compose up` in CI on PR #78 |
 | Must be in the repository | the code on top of HW 1–3; `Dockerfile`, `compose.yaml`, `.github/workflows/`; `REPORT-hw4.md`; README with how to run, the diagram, the threat model, what must not be cached, the alert | as above; README "The answer cache" (never cached), "The alert" | ✅ |
 | Common mistakes | CI on a clean checkout; thresholds near the current values; only public data in the artefacts (the corpus is public AWS documentation); masking also in the logs; no synchronous client in `async def`; a cache key beyond the text; an optimisation with evals; one alert that demands an action | the clean clone of step 39; `config/eval_thresholds.yaml` (0.95 against 1.0); the cache key (README); ADR-0015; `REPORT-hw4.md` §4 | ✅ checked |

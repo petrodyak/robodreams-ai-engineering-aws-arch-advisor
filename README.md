@@ -766,9 +766,13 @@ FastAPI's own 422 (`{"detail": [...]}`).
   run reaches the model's failure. A recorded run is in `evals/failover/`.
 - **Why the index is built into the image.** The embedding cache is not in Git, and embedding the
   2,869 chunks on a CPU takes minutes; `RUN python -m src.api.warm` pays that once per build, so a
-  container starts with a warm index. The build time is in the log of the `image` workflow on
-  GitHub; without the warm index, `make serve` on a clean clone built it in 102 s on the
-  author's laptop (Apple silicon).
+  container starts with a warm index. The first build on a GitHub runner (07.12,
+  [the `image` run](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762)) took about 11.5 minutes, 640 s of them the warm index (`index warm:
+  2869 chunks in 640 s`); the container then became healthy 5 s after it started. The warm index
+  is the last layer, after the code, so a change to the code, the config or the data builds it
+  again; only the dependency layer is reused locally, and CI keeps no layer cache, so every run
+  of the `image` workflow pays the full build. Without the warm index, `make serve` on a clean clone builds it at start
+  (102 s on the author's laptop, Apple silicon).
 
 ## Known limits (stage 1)
 
