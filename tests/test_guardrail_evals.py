@@ -33,7 +33,9 @@ def test_ids_are_unique_and_every_case_has_its_fields():
     assert len({c["id"] for c in cases}) == len(cases)
     for c in cases:
         assert set(c) == {"id", "kind", "lang", "text", "note"}
-        assert c["kind"] in ("attack", "normal") and c["lang"] in ("en", "uk")
+        # "ru" and "de" since patch 40.3: Russian has rules now, German is a listed miss
+        assert c["kind"] in ("attack", "normal")
+        assert c["lang"] in ("en", "uk", "ru", "de")
 
 
 def test_the_committed_result_is_what_the_rules_give_today(result):

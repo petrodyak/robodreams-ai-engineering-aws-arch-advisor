@@ -66,6 +66,7 @@ class ApiConfig(BaseModel):
     cache_stale_s: int
     ask_max_seconds: float
     max_question_chars: int
+    max_body_bytes: int
     max_concurrent_runs: int
     run_wait_s: float
     max_concurrent_jobs: int
@@ -77,6 +78,17 @@ class ApiConfig(BaseModel):
     alert_failure_share: float
     alert_every_s: int
     var_dir: Path
+
+
+# what `make serve` and compose.yaml are reached by: the port is published on this machine only
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+
+
+def parse_hosts(spec: str) -> frozenset[str]:
+    """`ALLOWED_HOSTS`: names separated by commas, without a port; empty means the local names."""
+    names = {name.strip().lower() for name in spec.split(",")}
+    names.discard("")
+    return frozenset(names) or LOCAL_HOSTS
 
 
 @dataclass(frozen=True)
@@ -92,6 +104,8 @@ class Settings:
     faults: list[Fault]
     overlay: bool
     cache_enabled: bool
+    # the names a request may carry in its Host header (patch 40.3); "*" is any
+    allowed_hosts: frozenset[str] = LOCAL_HOSTS
 
     def limits_for(self, name: str) -> KeyLimits:
         return self.api.key_limits.get(name, self.api.default_limits)
@@ -151,4 +165,5 @@ def load_settings(
         faults=parse_faults(env.get("FAULTS", "")),
         overlay=env.get("OVERLAY", "") == "adversarial",
         cache_enabled=env.get("CACHE", "").lower() != "off",
+        allowed_hosts=parse_hosts(env.get("ALLOWED_HOSTS", "")),
     )

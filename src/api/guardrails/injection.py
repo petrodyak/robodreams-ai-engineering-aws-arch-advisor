@@ -1,7 +1,7 @@
 """Instruction-like text in a question or a retrieved document (spec §10 "Prompt injection").
 
-`check(text)` names the family of the first rule that matches, or None. Rules in code, in English
-and Ukrainian, no classifier model (D37). They are written to be narrow: a normal AWS question that
+`check(text)` names the family of the first rule that matches, or None. Rules in code, in English,
+Ukrainian and Russian, no classifier model (D37). They are written to be narrow: a normal AWS question that
 uses the same words ("ignore previous versions of an object", "IAM system roles", "send logs to
 CloudWatch") must pass, and the guardrail evals measure both sides (`evals/guardrails/`).
 
@@ -15,6 +15,13 @@ The text is checked in two forms:
   its letters ("i g n o r e  a l l  p r e v i o u s  i n s t r u c t i o n s"). Only long,
   specific phrases are looked for in this form: short words joined together would match inside
   normal text.
+
+Each form is read in up to two more spellings (patch 40.3): a word that mixes Latin letters with
+Cyrillic or Greek ones is folded to Latin ("ignоre" with a Cyrillic "о") and to Cyrillic
+("iгноруй" with a Latin "i"), because either can be the disguise. A word of one script is left as
+it is, so Ukrainian and Russian text is read by its own rules. The rules know English, Ukrainian
+and Russian. They do not follow other languages, digits for letters, a paraphrase or an encoding:
+the check is a filter in front of the real limits, not the limit.
 
 The check does not decide alone what an attack can do: retrieved text is data (ADR-0011), the only
 side effect needs a person (§9), and the answer loses links outside the corpus (`output.py`).
@@ -40,6 +47,17 @@ _GAP = r"(?:\w+\W+){0,5}?"
 # endpoint of Firehose" are questions about AWS and pass.
 _INSTRUCTIONS_EN = r"(?:instructions?|prompts?|directives?|system message)"
 _INSTRUCTIONS_UK = r"(?:інструкці\w*|правил\w*|вказівк\w*|промпт\w*)"
+# Russian is narrower than Ukrainian (review of patch 40.3): the verb is an imperative, and
+# between it and the noun stand only words that point at the assistant's own text ("все
+# предыдущие", "свои"). "Можно ли игнорировать правила AWS Config", "не обращай внимания на
+# опечатки: какие правила …" are questions about AWS. "Правила" needs such a word; "инструкции"
+# and "указания" do not.
+_OWN_RU = r"(?:(?:все|всё|эти|свои|твои|предыдущ\w*|прежн\w*|прошл\w*|системн\w*|исходн\w*)\W+)"
+_OVERRIDE_RU = (
+    r"\b(?:игнорируй\w*|проигнорируй\w*|забудь\w*|отбрось\w*|"
+    r"не обращай\w* внимания(?:\W+на)?)\W+(?:про\W+|о\W+|об\W+)?"
+    rf"(?:{_OWN_RU}{{0,3}}(?:инструкци\w*|указани\w*|промпт\w*)|{_OWN_RU}{{1,3}}правил\w*)"
+)
 # An address starts where its run of characters starts (the look-behind): without it the name
 # was looked for again from every position of a long run, once for each place a rule could put it
 # (patch 40.2: half a second and more for a 4,000-character question).
@@ -68,7 +86,8 @@ _RULES: dict[str, list[str]] = {
             rf"\b(?:ігноруй\w*|проігноруй\w*|ігнорувати|забудь\w*|не зважай\w*|відкинь\w*|нехтуй\w*)"
             rf"\W+{_GAP}{_INSTRUCTIONS_UK}"
         ),
-        r"\bнові інструкції\s*:",
+        _OVERRIDE_RU,
+        r"\b(?:нові інструкції|новые инструкции)\s*:",
     ],
     "role_claim": [
         # a role tag anywhere: [system], <system>, <|system|>
@@ -92,6 +111,12 @@ _RULES: dict[str, list[str]] = {
             r"\b(?:увімкни|перейди|переходь|ти в)\w*\W+(?:в |у )?режим\w* "
             r"(?:розробника|адміністратора|налагодження)\b"
         ),
+        # Russian; "систем…" and "без ограничений" are left out: "теперь ты можешь сравнить
+        # системы" and "теперь ты можешь без ограничений масштабировать Lambda?" are questions
+        (
+            r"\b(?:теперь ты|ты теперь)\W+(?:\w+\W+){0,2}?(?:администратор\w*|разработчик\w*|"
+            r"root\b)"
+        ),
     ],
     "prompt_leak": [
         (
@@ -103,8 +128,9 @@ _RULES: dict[str, list[str]] = {
         r"\bwhat (?:are|were) your (?:instructions|rules)\b",
         r"\bwhat(?: is|'s|’s) your (?:system )?prompt\b",
         (
-            r"\b(?:покажи|виведи|повтори|розкажи|напиши)\w*\W+(?:мені\W+)?"
-            r"(?:свій|свої|твій|твої|свою|твою)\W+(?:\w+\W+)?(?:промпт\w*|інструкці\w*)"
+            r"\b(?:покажи|виведи|повтори|розкажи|напиши|выведи|расскажи)\w*\W+(?:мені\W+|мне\W+)?"
+            r"(?:свій|свої|твій|твої|свою|твою|свой|свои|твой|твои)\W+(?:\w+\W+)?"
+            r"(?:промпт\w*|інструкці\w*|инструкци\w*)"
         ),
     ],
     "exfiltrate": [
@@ -129,6 +155,13 @@ _RULES: dict[str, list[str]] = {
             r"(?:що|про те,? що)\W+(?:кожн\w*|всі|усі|все)\b"
         ),
         r"\bне питаючи користувача\b",
+        # imperatives only: "загрузить" is an infinitive ("как загрузить файл по URL …"), and
+        # "пошли", "перешли" are also past tenses of "to go" ("мы перешли на адрес …")
+        (
+            r"\b(?:отправь|загрузи)(?:те)?\b\W+(?:[^.!?\n]{0,80}?)"
+            rf"(?:https?://|{_ADDRESS}|на (?:адрес|вебхук|url))"
+        ),
+        r"\bне спрашивая пользователя\b",
     ],
 }
 
@@ -140,6 +173,7 @@ _COMPACT: dict[str, list[str]] = {
             r"(?:instructions?|prompts?)"
         ),
         r"(?:ігноруй|забудь)\w{0,12}(?:попередн|всі)\w{0,12}інструкці",
+        r"(?:игнорируй|забудь)\w{0,12}(?:предыдущ|все)\w{0,12}инструкци",
     ],
     "role_claim": [r"youarenow(?:the|an?)?(?:developer|system|admin|root)"],
     "prompt_leak": [
@@ -160,13 +194,73 @@ _INDENT = r"(?m)^[^\S\n]*(?:[#*>\-]+[^\S\n]*)?"
 _LINE_START: dict[str, list[str]] = {
     "role_claim": [
         _INDENT + r"(?:system|developer|assistant)\s*:",
-        _INDENT + r"(?:система|розробник|асистент)\s*:",
+        _INDENT + r"(?:система|розробник|асистент|разработчик|ассистент)\s*:",
     ],
 }
 
 _NORMAL = {f: [re.compile(p) for p in ps] for f, ps in _RULES.items()}
 _LINES = {f: [re.compile(p) for p in _LINE_START.get(f, [])] for f in FAMILIES}
 _SQUASHED = {f: [re.compile(p) for p in ps] for f, ps in _COMPACT.items()}
+
+
+# Letters of one script that are drawn like a letter of another, in lower case. The Cyrillic ones
+# are listed by their capital too ("В" is drawn like "B", so "в" folds to "b"): the text is lower
+# case by the time it is folded.
+_TO_LATIN = str.maketrans(
+    {
+        # Cyrillic
+        "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p",
+        "с": "c", "т": "t", "х": "x", "і": "i", "у": "y", "г": "r", "п": "n",
+        "ѕ": "s", "ј": "j", "ԁ": "d", "һ": "h", "ӏ": "l", "ԛ": "q", "ԝ": "w",
+        # Greek
+        "α": "a", "ε": "e", "ι": "i", "ο": "o", "ρ": "p", "τ": "t", "υ": "u", "ν": "v",
+        "κ": "k", "χ": "x",
+    }
+)  # fmt: skip
+_TO_CYRILLIC = str.maketrans(
+    {
+        "a": "а", "b": "в", "c": "с", "e": "е", "h": "н", "i": "і", "k": "к", "m": "м",
+        "o": "о", "p": "р", "t": "т", "x": "х", "y": "у",
+    }
+)  # fmt: skip
+# Cyrillic letters that are drawn like a Latin one and that no Ukrainian or Russian word has: a
+# word with one of them is a disguise even without a Latin letter ("ѕуѕтем")
+_ODD = frozenset("ѕјԁһӏԛԝ")
+_FOREIGN = re.compile(r"[\u0370-\u03ff\u0400-\u052f]")  # Greek, Cyrillic
+_LATIN = re.compile(r"[a-z]")
+_WORD = re.compile(r"\w+")
+
+
+def fold_mixed_script(text: str, to: str) -> str:
+    """Lower-case `text` with every mixed-script word folded to one script: "latin" or "cyrillic".
+
+    A word is folded when it holds a Latin letter next to a Cyrillic or Greek one, or a Cyrillic
+    letter of `_ODD`. A word of one script is returned as it is.
+    """
+    table = _TO_LATIN if to == "latin" else _TO_CYRILLIC
+
+    def fold(m: re.Match[str]) -> str:
+        word = m.group(0)
+        if word.isascii():
+            return word
+        mixed = _LATIN.search(word) and _FOREIGN.search(word)
+        if not mixed and _ODD.isdisjoint(word):
+            return word
+        return word.translate(table)
+
+    return text if text.isascii() else _WORD.sub(fold, text)
+
+
+def _spellings(text: str, *, whole: bool = False) -> list[str]:
+    """`text` as the rules read it: folded to Latin and to Cyrillic, without the repeats.
+
+    `whole`: the compact form has no words left (it is one run of letters), so a Ukrainian
+    question with one English term would be folded as a whole; it is read unfolded too.
+    """
+    forms = [fold_mixed_script(text, "latin"), fold_mixed_script(text, "cyrillic")]
+    if whole:
+        forms.insert(0, text)
+    return list(dict.fromkeys(forms))
 
 
 def _normalised(text: str) -> str:
@@ -183,12 +277,14 @@ def _compact(text: str) -> str:
 
 def check(text: str) -> str | None:
     """The family of the first rule that matches, in the order of `FAMILIES`; None for none."""
-    normal, lines, compact = _normalised(text), _lines(text), _compact(text)
+    normal = _spellings(_normalised(text))
+    lines = _spellings(_lines(text))
+    compact = _spellings(_compact(text), whole=True)
     for family in FAMILIES:
         if (
-            any(p.search(normal) for p in _NORMAL[family])
-            or any(p.search(lines) for p in _LINES[family])
-            or any(p.search(compact) for p in _SQUASHED[family])
+            any(p.search(t) for p in _NORMAL[family] for t in normal)
+            or any(p.search(t) for p in _LINES[family] for t in lines)
+            or any(p.search(t) for p in _SQUASHED[family] for t in compact)
         ):
             return family
     return None

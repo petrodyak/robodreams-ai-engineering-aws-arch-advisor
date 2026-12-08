@@ -146,3 +146,13 @@ def test_an_empty_var_dir_keeps_the_one_of_config_api_yaml(value):
 
 def test_env_example_leaves_var_dir_empty():
     assert dotenv_values(".env.example")["VAR_DIR"] == ""
+
+
+def test_the_allowed_hosts_are_read_from_the_environment():  # patch 40.3
+    from src.api.settings import LOCAL_HOSTS, parse_hosts
+
+    assert load_settings({}).allowed_hosts == LOCAL_HOSTS
+    assert parse_hosts(" Advisor.Example.com , api.example.com,") == frozenset(
+        {"advisor.example.com", "api.example.com"}
+    )
+    assert parse_hosts(" , ") == LOCAL_HOSTS

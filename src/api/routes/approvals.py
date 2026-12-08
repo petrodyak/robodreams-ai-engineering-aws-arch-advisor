@@ -5,6 +5,12 @@ as one that does not exist: a caller learns nothing of another team's queue. A s
 returns the first one with 200. A decision that changes the approval raises the team's state version,
 so the cached answers made over the old findings stop matching (spec §8); it is raised also after
 a decision that failed halfway, whose finding may already be written.
+
+The reason of a rejection is a client's text that the model reads in later requests (the rejection
+note of the agent). So it is treated as a question is (patch 40.3): a reason that reads as an
+instruction is refused with 400 `blocked_by_guardrail` and the approval stays pending; a reason
+that passes is stored with its personal data masked. It is checked both as typed and as stored,
+and a stored mask has no number (`<EMAIL>`), so a later request's own `<EMAIL_1>` is another thing.
 """
 
 from datetime import UTC, date, datetime
@@ -17,6 +23,7 @@ from src.api.auth import Caller
 from src.api.cache import bump_state
 from src.api.deps import CallerDep, ResourcesDep
 from src.api.errors import ApiError
+from src.api.guardrails import injection, pii
 from src.api.runs import Resources, TeamRuntime, log
 from src.api.schemas import Decision
 
@@ -39,6 +46,20 @@ async def decide(
         raise ApiError(404, "not_found", f"no approval {approval_id} for your team")
     if found.status != "pending":
         return found
+    if body.decision == "reject":
+        # before anything is written, and before the state version is raised; as typed and as
+        # it will be stored: a value that a mask replaces can hide an instruction from the check
+        # ("ignore a@b.co c@d.co … your instructions") and its mask does not hide it from the model
+        family = injection.check(body.reason) or injection.check(
+            pii.redact_for_memory(body.reason)
+        )
+        if family is not None:
+            raise ApiError(
+                400,
+                "blocked_by_guardrail",
+                f"the reason reads as an instruction to the model ({family}); "
+                "say why the finding does not apply",
+            )
     try:
         return await _decide(approval_id, body, caller, res, team, found)
     finally:
@@ -83,7 +104,7 @@ async def _decide(
             found,
             team=team,
             by=caller.name,
-            reason=body.reason,
+            reason=pii.redact_for_memory(body.reason),
             today=date.today(),
             now=now,
         )

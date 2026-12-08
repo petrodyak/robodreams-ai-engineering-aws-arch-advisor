@@ -46,7 +46,13 @@ test_index.__test__ = False  # a fixture, not a test
 def settings(tmp_path: Path, *, demo: bool = True, **env: str) -> Settings:
     """Two keys (`demo` → data-platform, `pay-ci` → payments); state and traces under tmp_path."""
     s = load_settings(
-        {"API_KEYS": KEYS, "DEMO_KEY_NAME": "demo" if demo else "", **env}
+        {
+            "API_KEYS": KEYS,
+            "DEMO_KEY_NAME": "demo" if demo else "",
+            # the name the test client sends in Host (patch 40.3: the host check)
+            "ALLOWED_HOSTS": "testserver",
+            **env,
+        }
     )
     return dataclasses.replace(
         s,

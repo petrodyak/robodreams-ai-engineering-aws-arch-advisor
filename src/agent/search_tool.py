@@ -198,7 +198,8 @@ class SearchTool:
         rag_cfg: RagConfig,
         relevance_threshold: float | None,
         supersedes: dict[str, str] | None = None,
-        # HW 4: a hit whose text it names a family for is withheld (the service's injection check);
+        # HW 4: a hit whose title, section path or text it names a family for is withheld (the
+        # service's injection check);
         # None in the CLI and the evals, whose injection tasks measure the model itself (spec §10)
         chunk_guard: Callable[[str], str | None] | None = None,
         # HW 4: report the time of the search's parts in `data["timings_ms"]` (spec §11); off in
@@ -286,7 +287,13 @@ class SearchTool:
         if self.chunk_guard is not None:
             kept = []
             for hit in hits:
-                if self.chunk_guard(hit.chunk.text) is None:
+                # everything of the hit that `_render` shows the model: the title and the section
+                # are attributes of its tag, a line each here (review of 07.12)
+                c = hit.chunk
+                if (
+                    self.chunk_guard("\n".join([c.title, *c.section_path, c.text]))
+                    is None
+                ):
                     kept.append(hit)
                 else:
                     withheld.append(hit.chunk.chunk_id)

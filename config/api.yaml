@@ -15,6 +15,10 @@ cache_stale_s: 86400        # an expired entry stays a day, for a degraded answe
 # one question (spec §7): shorter than a review, which keeps max_seconds of config/agent.yaml
 ask_max_seconds: 90
 max_question_chars: 4000
+# the largest request body (patch 40.3), refused with 413 before the key is checked. A client that
+# escapes non-ASCII as \uXXXX sends 6 bytes a character, 12 for one outside the basic plane: the
+# longest question, 4,000 characters, is then 24 KB or 48 KB
+max_body_bytes: 65536
 
 # concurrency (spec §7, §9)
 max_concurrent_runs: 4      # agent runs in progress at once

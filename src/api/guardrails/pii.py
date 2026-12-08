@@ -5,10 +5,20 @@ A value that matches a rule becomes a numbered mask, `<PHONE_1>`; the mapping li
 its own values back (`unmask`, and `Unmasker` for the stream).
 
 - **The rules**, in the order they run (a more specific rule first, so its digits are not taken by
-  a looser one): a secret after its label, an AWS access key id, an e-mail address, a Ukrainian
-  IBAN, a payment card (Luhn), a phone (the Ukrainian forms, then a general `+<digits>` form), the
+  a looser one): an API token by its prefix (Anthropic `sk-ant-`, GitHub `ghp_` and its kin), a
+  secret after its label, a password after its label, an AWS access key id, an e-mail address, an
+  IBAN (a Ukrainian one by its form, any other by its check digits), a payment card (Luhn), a
+  phone (the Ukrainian forms, a general `+<digits>` form, the `(415) 555-2671` form), the
   Ukrainian taxpayer number (checksum).
-- **Not masked**, stated in the README: twelve-digit AWS account ids, names, street addresses.
+- **A password** is a literal that follows `password`, `passwd`, `pwd` or `пароль` (a word of its
+  own or the end of a name: `MasterUserPassword`, `DB_PASSWORD`) and a `:` or `=`: anything in
+  quotes; without quotes, a value with a digit or a sign in it, up to white space, `;` or `&`; one
+  word of letters only when the line ends with it. Not a password, because a review needs to read
+  it: a reference or a placeholder (`!Ref …`, `{{resolve:…}}`, `${…}`, `<…>`, `****`), a keyword
+  (`true`, `null`), a name or a call that says where the password comes from (`var.db_password`,
+  `os.environ[…]`), the first word of a sentence (`Password: minimum 14 characters`).
+- **Not masked**, stated in the README: twelve-digit AWS account ids, names, street addresses,
+  tokens of other providers, a password with no label.
 - **A mask the client typed** (`what does <PHONE_1> mean?`) is text: its number is reserved, so
   the masks this object makes never take it, and `unmask` replaces only the masks it made.
 """
@@ -16,10 +26,20 @@ its own values back (`unmask`, and `Unmasker` for the stream).
 import re
 from collections.abc import Callable
 
-KINDS = ("EMAIL", "PHONE", "TAX_ID", "CARD", "IBAN", "AWS_KEY", "SECRET")
+KINDS = (
+    "EMAIL",
+    "PHONE",
+    "TAX_ID",
+    "CARD",
+    "IBAN",
+    "AWS_KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+)
 
 MASK = re.compile(r"<(" + "|".join(KINDS) + r")_(\d+)>")
-# the longest mask is "<AWS_KEY_" plus digits; 16 characters leave room for four-digit numbers
+# the longest mask is "<PASSWORD_" plus digits; 16 characters leave room for four-digit numbers
 HOLD_MAX = 16
 _HOLD = re.compile(rf"<[A-Z0-9_]{{0,{HOLD_MAX - 1}}}$")
 
@@ -46,13 +66,61 @@ def luhn_ok(digits: str) -> bool:
     return total % 10 == 0
 
 
+def iban_ok(text: str) -> bool:
+    """The check digits of an IBAN (ISO 13616): the number read with its first four characters
+    moved to the end and every letter as 10–35 leaves 1 when divided by 97."""
+    iban = text.replace(" ", "")
+    if not 15 <= len(iban) <= 34 or not iban.isascii() or not iban.isalnum():
+        return False
+    moved = iban[4:] + iban[:4]
+    return int("".join(str(int(ch, 36)) for ch in moved)) % 97 == 1
+
+
 def _digits(text: str) -> str:
     return re.sub(r"\D", "", text)
+
+
+# a password's label: a word of its own or the end of a longer name (`MasterUserPassword`,
+# `DB_PASSWORD`), then ":" or "="
+_PASSWORD_LABEL = r"(?:password|passwd|pwd|пароль)[\"']?\s*[:=]\s*"
+# what stands after the label and is a fact about the architecture, not a password
+_KEYWORDS = frozenset({"true", "false", "null", "none", "nil", "yes", "no"})
+# words of letters joined by "." or "_": a sentence's first word, a variable (`db_password`)
+_WORDS = re.compile(r"[^\W\d_]+(?:[._][^\W\d_]+)*")
+# a dotted name: `var.db_password`, `random_password.master.result`
+_DOTTED_NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)+")
+# the start of a call or of a look-up: `getenv(`, `os.environ[`
+_CALL = re.compile(r"[^\W\d][\w.]*[\[(]")
+
+
+def _not_a_keyword(value: str) -> bool:
+    return value.lower() not in _KEYWORDS
+
+
+def _password_like(value: str) -> bool:
+    """An unquoted value after a password's label is a literal password, not a keyword, a name
+    that says where the password comes from, or the first word of a sentence about it."""
+    if not _not_a_keyword(value):
+        return False
+    return not (
+        _WORDS.fullmatch(value) or _DOTTED_NAME.fullmatch(value) or _CALL.match(value)
+    )
 
 
 # (kind, pattern, the group that is masked, a check of the masked text)
 _Rule = tuple[str, re.Pattern[str], int, Callable[[str], bool] | None]
 RULES: tuple[_Rule, ...] = (
+    (
+        "TOKEN",
+        # a key that names itself by its prefix (patch 40.3): Anthropic, GitHub (classic and
+        # fine-grained). The prefix alone ("the prefix sk-ant-") is too short to be one.
+        re.compile(
+            r"(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36,}|"
+            r"github_pat_[A-Za-z0-9_]{22,})(?![A-Za-z0-9_-])"
+        ),
+        0,
+        None,
+    ),
     (
         "SECRET",
         # The label, then what joins it to the value, then 40 characters of the base64 alphabet.
@@ -69,6 +137,34 @@ RULES: tuple[_Rule, ...] = (
         None,
     ),
     (
+        "PASSWORD",
+        # in quotes: everything up to the closing quote, so a passphrase of several words is one
+        # value. The unquoted rules below then find a mask after the label and leave it.
+        re.compile(rf"(?i){_PASSWORD_LABEL}([\"'])(?![!{{$<*])([^\"'\n]{{3,}})\1"),
+        2,
+        _not_a_keyword,
+    ),
+    (
+        "PASSWORD",
+        # without quotes: the value runs to white space, a quote, ";" or "&" (a connection
+        # string, a query string), and a final comma or full stop is prose. It is a password
+        # only when `_password_like` says so.
+        re.compile(
+            rf"(?i){_PASSWORD_LABEL}[\"']?(?![!{{$<*])"
+            r"([^\s\"';&]{3,}?)(?=[,.]?(?:[\s\"';&]|$))"
+        ),
+        1,
+        _password_like,
+    ),
+    (
+        "PASSWORD",
+        # one word of letters is a password only when the line ends with it (`POSTGRES_PASSWORD:
+        # example`); in the middle of a line it starts a sentence about the password.
+        re.compile(rf"(?im){_PASSWORD_LABEL}([^\W\d_]{{3,}})(?=[,.]?[ \t]*\r?$)"),
+        1,
+        _not_a_keyword,
+    ),
+    (
         "AWS_KEY",
         re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])"),
         0,
@@ -76,17 +172,33 @@ RULES: tuple[_Rule, ...] = (
     ),
     (
         "EMAIL",
+        # the look-behind lets a match start only where a run of these characters starts: from
+        # inside the run it would reach the same "@", so without it a long run with no "@" is
+        # tried from every character (quadratic; review of patch 40.3)
         re.compile(
-            r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+            r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*"
+            r"\.[A-Za-z]{2,}"
         ),
         0,
         None,
     ),
     ("IBAN", re.compile(r"(?<![A-Za-z0-9])UA\d{2}(?: ?\d){25}(?!\d)"), 0, None),
     (
+        "IBAN",
+        # any other country (patch 40.3): two letters, two check digits, for some countries four
+        # letters of a bank code, then digits; accepted only when the check digits hold. When
+        # more groups of digits follow it ("… 0130 00 2026"), `_replace` tries it without them.
+        re.compile(
+            r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z]{4})?(?: ?\d){10,30}(?![A-Za-z0-9])"
+        ),
+        0,
+        iban_ok,
+    ),
+    (
         "CARD",
-        # 13–19 digits, in groups of four with one kind of separator, or in one run
-        re.compile(r"(?<!\d)\d{4}([ -]?)\d{4}\1\d{4}\1\d{1,7}(?!\d)"),
+        # 13–19 digits, in groups of four with one kind of separator (a space, a dash or a dot),
+        # or in one run
+        re.compile(r"(?<!\d)\d{4}([ .-]?)\d{4}\1\d{4}\1\d{1,7}(?!\d)"),
         0,
         lambda s: luhn_ok(_digits(s)),
     ),
@@ -102,6 +214,13 @@ RULES: tuple[_Rule, ...] = (
         None,
     ),
     ("PHONE", re.compile(r"(?<![\w+])\+\d(?:[ \-()]{0,2}\d){6,14}(?!\d)"), 0, None),
+    # the North American way of writing one, with the area code in brackets (patch 40.3)
+    (
+        "PHONE",
+        re.compile(r"(?<![\w+(])\(\d{3}\)[ -]?\d{3}[ -]\d{4}(?!\d)"),
+        0,
+        None,
+    ),
     ("TAX_ID", re.compile(r"(?<!\w)\d{10}(?!\w)"), 0, tax_id_ok),
 )
 
@@ -169,6 +288,15 @@ class Masker:
     ) -> str:
         value = m.group(group)
         if check is not None and not check(value):
+            if kind != "IBAN":
+                return m.group(0)
+            # the pattern is greedy: digits written after the IBAN were taken with it. Try it
+            # without its last groups, the longest first.
+            head = value
+            while " " in head:
+                head = head.rsplit(" ", 1)[0]
+                if check(head):
+                    return self._mask_for(kind, head) + value[len(head) :]
             return m.group(0)
         if kind == "PHONE" and _between_colons(m):
             return m.group(0)
@@ -185,6 +313,13 @@ class Masker:
 def redact(text: str) -> str:
     """Masks with a throw-away `Masker`: for traces and logs, where nothing is unmasked."""
     return Masker().mask(text)
+
+
+def redact_for_memory(text: str) -> str:
+    """As `redact`, with no number in a mask (`<EMAIL>`): for text that is stored and read by the
+    model in a later request. That request numbers its own masks from 1 again, and a stored
+    `<EMAIL_1>` repeated in the answer would be given back as the request's own first address."""
+    return MASK.sub(lambda m: f"<{m.group(1)}>", redact(text))
 
 
 class Unmasker:

@@ -92,16 +92,16 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | Id | Sev. | Finding | F | Status |
 |---|---|---|---|---|
 | S1 | High | The injection check backtracks for 20 s and more on a run of dashes or apostrophes; it runs on the event loop | — | 40.2 |
-| S2 | Medium | The reason of a rejection is typed by a client, stored unchecked and unmasked, and read by the model in later requests | F93 | task 40.3.1 |
-| S3 | Medium | No limit on the size of a request body; the body is parsed before the key is checked | F94 | task 40.3.2 |
+| S2 | Medium | The reason of a rejection is typed by a client, stored unchecked and unmasked, and read by the model in later requests | F93 | done in 40.3 (task 40.3.1) |
+| S3 | Medium | No limit on the size of a request body; the body is parsed before the key is checked | F94 | done in 40.3 (task 40.3.2) |
 | S4 | Medium | The public example keys of `.env.example` work next to a real model key | — | 40.2 (a warning); Q5 |
-| S5 | Medium | The secret mask needed a label form it did not know; outside the documented list nothing is masked: `sk-ant-…`, `ghp_…`, `password: …`, phones as `(415) 555-2671`, cards with dots, IBANs of other countries | — | 40.2 (the label); task 40.3.6 (the rest) |
+| S5 | Medium | The secret mask needed a label form it did not know; outside the documented list nothing is masked: `sk-ant-…`, `ghp_…`, `password: …`, phones as `(415) 555-2671`, cards with dots, IBANs of other countries | — | 40.2 (the label); done in 40.3 (task 40.3.6) |
 | S6 | Low–Med. | A request cancelled while a model call is in flight settles $0: a client that disconnects in a loop outruns its daily budget | F95 | task 40.4.2 |
 | S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) task 40.6.3, Q6; (b) task 40.4.3; (c) task 40.4.4 |
-| S8 | Low | The injection rules are passed by Cyrillic look-alike letters, Russian, German, leetspeak, paraphrase, base64 | — | task 40.3.5 |
-| S9 | Low | The link check knows `http(s)://` only: `//host` and `mailto:` pass; the summary of a queued approval never passes the check | — | task 40.3.3 |
-| S10 | Low | No check of the `Host` header: a page of another origin can reach a local service through DNS rebinding and use the demo key | — | task 40.3.7 |
-| S11 | Low | (a) `/metrics` needs no key and lists key names, `/docs` is on; (b) another team's architecture answers 403, a missing one 404; (c) the text of an internal exception can reach a client inside a 200 answer; (d) the chunk guard reads `chunk.text` only, not the title or the section path | — | (a) Q3; (b) Q4; (c) (d) task 40.3.4 |
+| S8 | Low | The injection rules are passed by Cyrillic look-alike letters, Russian, German, leetspeak, paraphrase, base64 | — | done in 40.3 (task 40.3.5) |
+| S9 | Low | The link check knows `http(s)://` only: `//host` and `mailto:` pass; the summary of a queued approval never passes the check | — | done in 40.3 (task 40.3.3) |
+| S10 | Low | No check of the `Host` header: a page of another origin can reach a local service through DNS rebinding and use the demo key | — | done in 40.3 (task 40.3.7) |
+| S11 | Low | (a) `/metrics` needs no key and lists key names, `/docs` is on; (b) another team's architecture answers 403, a missing one 404; (c) the text of an internal exception can reach a client inside a 200 answer; (d) the chunk guard reads `chunk.text` only, not the title or the section path | — | (a) Q3; (b) Q4; (c) (d) done in 40.3 (task 40.3.4) |
 
 ### Architecture (15)
 
@@ -145,18 +145,36 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 Count: 40 findings. Fixed by 40.2: S1, P1, P4 and parts of S4, S5, P14. By decision only: A9, and
 parts of S4, S7, S11, P7, P14. Everything else has a task.
 
+### Found after the review (9)
+
+L1–L5 come from a second review of `hw4` by another session (08.12; each reproduced on the
+working tree of patch 40.3). L6–L9 are what the review of patch 40.3 found and its fix pass left.
+
+| Id | Sev. | Finding | F | Status |
+|---|---|---|---|---|
+| L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | task 40.11.1 |
+| L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | task 40.11.1 |
+| L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | task 40.4.7 |
+| L4 | Low | `Jobs.get` reads a stored job with `model_validate_json` unguarded: a record of another shape (after a deploy that changes the answer's schema, within `job_ttl_s`) is a 500 on `GET /v1/jobs/{id}` | F111 | task 40.5.8 |
+| L5 | Low | `src/agent/llm.py`, `src/agent/faults.py` and four test files import `httpx2`, which `pyproject.toml` does not declare (it comes with `anthropic`) | F112 | Q11 |
+| L6 | Low | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | F104 | task 40.7.7 |
+| L7 | Low | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "ігнорувати … правил", "завантажити … https://", "забудь … правил" | F105 | task 40.11.2 |
+| L8 | Low | The injection check's time grows with the length after NFKC (58 ms for 4,000 `ﷺ`, each of which becomes 18 letters) | F106 | task 40.11.3 |
+| L9 | Low | The link check lets through the forms a browser also reads as a host (`/\host.tld`, `\\host.tld`) and other schemes (`ftp://`, `wss://`) | F107 | Q12 |
+
 ## 2. Order, size and what protects the pitch
 
 | Unit | Branch | Findings | Paid | Size |
 |---|---|---|---|---|
 | 40.3 | `hw4-patch-40.3-untrusted-edges` | S2, S3, S5, S8, S9, S10, S11c, S11d | no | 7 tasks |
-| 40.4 | `hw4-patch-40.4-limits` | S6, S7b, S7c/P12, P14 (ranges, total cap, idempotency) | no | 6 tasks |
-| 40.5 | `hw4-patch-40.5-process` | P2, P3, P8, P9, P10, P11, F83 | D39 gate ≈ $0.27 | 7 tasks |
+| 40.4 | `hw4-patch-40.4-limits` | S6, S7b, S7c/P12, P14 (ranges, total cap, idempotency), L3 | no | 7 tasks |
+| 40.5 | `hw4-patch-40.5-process` | P2, P3, P8, P9, P10, P11, F83, L4 | D39 gate ≈ $0.27 | 8 tasks |
 | 40.6 | `hw4-patch-40.6-observability` | A4, P5, P6, P7, P13, S7a | no | 6 tasks |
-| 40.7 | `hw4-patch-40.7-agent-seam` | A3, A5, A6, A7, A8, A14, part of A2 | D39 gate ≈ $0.27 | 6 tasks |
+| 40.7 | `hw4-patch-40.7-agent-seam` | A3, A5, A6, A7, A8, A14, part of A2, L6 | D39 gate ≈ $0.27 | 7 tasks |
 | 40.8 | `hw4-patch-40.8-structure` | A1, A2, A10, A11, A12, A13, A15 | no | 6 tasks |
 | 40.9 | `hw4-patch-40.9-image` | P14 (tags, CI build, baked files) | no | 3 tasks |
-| 40.10 | `hw4-patch-40.10-llm-kernel` | A9 | `evals.yml` ≈ $0.24 | only on Q1 |
+| 40.10 | `hw4-patch-40.10-llm-kernel` | A9, L5 | `evals.yml` ≈ $0.24 | only on Q1 (L5: Q11) |
+| 40.11 | `hw4-patch-40.11-guardrail-precision` | L1, L2, L7, L8 | no | 3 tasks |
 
 Paid total if everything runs: about $0.78; HW 4 has spent about $2.57 of $10 (D40).
 
@@ -207,6 +225,16 @@ Each has a recommendation. A task marked with a Q is not started before its answ
   tracking file. *Recommendation:* no; `REPORT-hw4.md` §8 says the numbers predate the patches.
 - **Q10 — where the line before the pitch is.** *Recommendation:* 40.2 → 40.3 → 40.4 → 40.5 → 40.6
   before the pitch as far as they get by the evening of 09.12; 40.7–40.10 after it, before 17.12.
+- **Q11 — L5, `httpx2` is imported and not declared.** `uv add httpx2` changes `uv.lock`, and a PR
+  that changes `uv.lock` starts the live gate of `evals.yml` (≈ $0.24). *Options:* (1) declare it
+  in unit 40.10, whose PR starts that gate anyway (only if Q1 is a yes); (2) declare it in a PR of
+  its own and pay the gate once more; (3) leave it and say so in the README. *Recommendation:* (1)
+  when Q1 is a yes, else (2): an undeclared import breaks the day `anthropic` drops the package.
+- **Q12 — L9, the link forms left as text.** A backslash form (`\\host\share`) is how a Windows
+  share of FSx is written, and `ftp://`, `wss://` are not places a page sends a reader to with one
+  click. *Options:* (1) keep, as `src/api/guardrails/output.py` now says; (2) treat `/\host.tld`
+  and `\\host.tld` inside a Markdown link target only (`](…)`) as links. *Recommendation:* (1):
+  the page shows an answer as plain text, so nothing in it is a link a click follows.
 
 ---
 
@@ -214,6 +242,23 @@ Each has a recommendation. A task marked with a Q is not started before its answ
 
 No file of `src/agent` changes behaviour on the path of the task set (the chunk guard is `None`
 outside the service), so the gate of D39 does not run.
+
+> **Done on 08.12** (tasks 40.3.1–40.3.7; 40.3.8 waits for Q3). As built, where it differs from
+> the tasks below: `fold_mixed_script(text, to)` folds to Latin or to Cyrillic and the check reads
+> both; Greek look-alikes fold too; the new mask kind is `TOKEN`, not `API_TOKEN`; a password
+> value that is a reference is not masked; no PII cases joined `evals/guardrails/`;
+> `compose.yaml` was not edited (it passes `.env.example` whole); an over-limit body with no
+> declared length is answered from inside the middleware's `receive`. The entry "Patch 40.3" of
+> `docs/hw4-implementation-steps.md` is the record.
+>
+> **After the review of the patch** (a fresh agent, 08.12; no Critical, three Important, all
+> fixed in the patch): the password mask takes a literal only (not `true`, `var.db_password`,
+> `os.environ[…]` or the first word of a sentence) and reads a label at the end of a name
+> (`MasterUserPassword`); the Russian rules are imperatives about the assistant's own text; the
+> stream's link check remembers the character before a piece and is linear. With them: the
+> body limit is 64 KB, not 32 (4,000 characters outside the basic plane are 48 KB escaped); a
+> stored reason has masks with no number; the e-mail rule is linear. What it left is L6–L9 of
+> section 1.
 
 ### Task 40.3.1: A rejection's reason is checked and masked (S2, F93)
 
@@ -504,6 +549,19 @@ as the jobs already are.
   `test_a_review_without_the_header_works_as_before`; `test_a_malformed_key_is_422`.
 - [ ] `make check`.
 
+### Task 40.4.7: A refused reservation is given back or never taken (L3, F110)
+
+**Files:** Modify `src/api/limits.py` (`reserve`). Test `tests/test_api_limits.py`.
+
+**Decision:** one Lua script does the check and the increment (`INCRBY` only when the sum fits,
+else the sum is returned unchanged), so there is no second call that can fail. `settle` and
+`release` are unchanged.
+
+- [ ] Tests first: `test_a_reservation_over_the_limit_leaves_the_budget_as_it_was` (the key's value
+  before and after); `test_a_redis_error_after_the_check_cannot_keep_a_reservation` (a fake whose
+  second command fails: the answer is 429 or 503, and the stored sum is the one before).
+- [ ] `make check`.
+
 ### Checkpoint 40.4
 
 As 40.3; F95 and F103 closed; one sentence in `REPORT-hw4.md` §8 (the numbers predate the unit).
@@ -635,6 +693,18 @@ the next request probes at once.
 
 - [ ] Tests first: `test_a_probe_that_runs_longer_than_the_open_time_stays_the_only_one`;
   `test_a_probe_that_ends_without_a_report_frees_the_next_one`.
+- [ ] `make check`.
+
+### Task 40.5.8: A stored job of another shape is not a 500 (L4, F111)
+
+**Files:** Modify `src/api/jobs.py` (`Jobs.get`), `src/api/routes/reviews.py` or the jobs route
+that calls it. Test `tests/test_api_jobs.py`.
+
+**Decision:** `Jobs.get` catches `ValueError`, logs the job id at warning level and returns
+`None`: the route answers 404, as `fail_interrupted` already treats such a record as unreadable.
+
+- [ ] Test first: `test_a_job_record_of_another_shape_is_404_not_500` (a hand-written value under
+  the job's key).
 - [ ] `make check`.
 
 ### Checkpoint 40.5
@@ -855,6 +925,21 @@ manager `request(...)` kept as a thin wrapper over them. No file of `src/api` re
   `test_the_service_reads_no_private_member_of_the_trace` (a grep-style test over `src/api`).
 - [ ] `make check`.
 
+### Task 40.7.7: A failed tool's exception text stays in the log (L6, F104)
+
+**Files:** Modify `src/agent/tools.py` (where a tool's failure becomes `Type: message`),
+`src/agent/loop.py` (the "tools that failed" part of a partial answer). Tests
+`tests/test_agent_tools.py`, `tests/test_api_ask.py`.
+
+**Decision:** with `ToolOutcome.code` (task 40.7.2) the partial answer names the tool and the code
+(`get_service_quota: unavailable`); the exception's own text goes to the trace and the log. The
+CLI keeps the text (a flag of the session, off in the service), so the snapshot test of the task
+set does not move.
+
+- [ ] Tests first: `test_a_partial_answer_names_the_failed_tool_without_its_exception_text`
+  (service); `test_the_cli_still_shows_why_a_tool_failed`.
+- [ ] `make check`.
+
 ### Checkpoint 40.7
 
 `make check`; the snapshot test unchanged since task 40.7.3; state the estimate ($0.27) and run the
@@ -980,11 +1065,97 @@ import from `src/llm_common` and the service no longer imports `ollama`
 (`test_the_service_does_not_import_ollama`: `sys.modules` after `import src.api.main`). The PR
 starts the live gate of `evals.yml` (≈ $0.24); the HW 2 thresholds must hold unchanged (D39).
 
+## Unit 40.11 — guardrail precision (`hw4-patch-40.11-guardrail-precision`)
+
+What two later reviews found in the masks and the injection rules (L1, L2, L7, L8). No file of
+`src/agent` changes, no paid run. Every changed rule gets its normal cases in
+`evals/guardrails/cases.jsonl`, and the reports carry the new counts.
+
+### Task 40.11.1: An account id and a timestamp are not personal data (L1, L2)
+
+**Files:** Modify `src/api/guardrails/pii.py`, `README.md`, spec §10, ADR-0019 (its amendment).
+Test `tests/test_api_pii.py`.
+
+**Decision** (Petro, 08.12: "це погано, треба виправити", "Варіант A"; passed on with its rules by
+the session of the second review, and checked here against the code of patch 40.3).
+
+*The taxpayer number* (ten digits whose checksum holds; the checksum itself is unchanged):
+
+- with a label near it (`ІПН`, `ІНН`, `РНОКПП`, `ДРФО`, `tax id`, `taxpayer`) it is always masked;
+- with a time word right before it, it is not: `timestamp`, `time`, `epoch`, `ts`, `date`,
+  `created`, `updated`, `expires`, `expiration`, `at`, and the JWT claims `exp`, `iat`, `nbf`, as
+  a word or as a key (`"exp": 1733600007`, `timestamp=1733600007`, `event at 1733600007`);
+- with neither it is masked, as today: a real number missed is worse than a number masked;
+- never a taxpayer number, label or not: ten equal digits (`0000000000` … `9999999999`; the first
+  passes the checksum today), and a number whose first five digits, the day of birth counted
+  from 31.12.1899 (`date(1899, 12, 31) + timedelta(days=int(n[:5]))`), give a day after today:
+  the limit is computed from the clock (46363 on 08.12.2026), not written into the code.
+
+*The Ukrainian phone:*
+
+- the prefix is `+380`, `380`, `00380` (new: `00380671234567` is not masked today) or `0`;
+- after it, a two-digit code of the national numbering plan and seven digits, grouped as today.
+  The codes: mobile 50, 63, 66, 67, 68, 73, 75, 77, 91–99, and geographic ones, whose first digit
+  is 3–6 (044 Kyiv). As a pattern: `[3-6]\d|7[357]|9[1-9]`. The list is a constant with its
+  source next to it (the numbering plan of НКЕК) and is named in the README: it changes when the
+  plan does;
+- ten equal digits are not a phone;
+- the general `+<digits>` rule does not take a number that starts with `+380`: such a number is
+  judged by the Ukrainian rule alone, so `+3800671234567` stays.
+
+**Known limits, for the README's notes:** an epoch-seconds number with no word before it (the
+first token of a log line) may still be masked: seconds that start with 17 or 18 read as births
+of 1947–1952, which the date rule cannot tell from real ones. A twelve-digit AWS account id that
+happens to be `380` plus a real code and seven digits (`380671234567`) is still a phone outside
+an ARN. A national number with no prefix (`671234567`) is not masked.
+
+- [ ] Tests first, the phone table with `tel ` before each value. Masked: `0671234567`,
+  `380671234567`, `+380671234567`, `+38 (067) 123-45-67`, `(067) 123 45 67`, `00380671234567`
+  (fails today), `067-123-45-67`, `044 123 45 67`. Unchanged: `+3800671234567`, `0000000000`,
+  `380123456789`, `0123456789` (all four masked today), `067123456`, `06712345678`, `067ABC4567`,
+  `671234567`.
+- [ ] Tests first, the taxpayer number. Unchanged: `"exp": 1733600007`, `timestamp=1733600007`,
+  `event at 1733600007`, `iat 1733600007`, `tax id 0000000000`, a checksum-valid number whose
+  first five digits are tomorrow's day count (built in the test from `date.today()`). Masked:
+  `ІПН 1733600007` (the label wins over nothing: there is no time word), `РНОКПП: 3184710691`,
+  `ДРФО 3184710691`, a bare `3184710691`, and `1733600007 GET /v1/ask` (the known limit, pinned
+  so that a change of it is seen).
+- [ ] The texts of L1 (`account 380123456789 in us-east-1`, `"Account": "380123456789"`,
+  `id 0123456789`) stay unchanged; every existing positive control still passes, and one that
+  does not is named in the tracking entry with the reason.
+- [ ] A timing line for each new pattern in the child-process test (40,000 characters).
+- [ ] `make check`.
+
+### Task 40.11.2: The Ukrainian rules are as narrow as the Russian ones (L7)
+
+**Files:** Modify `src/api/guardrails/injection.py`, `evals/guardrails/cases.jsonl`, the reports.
+Test `tests/test_api_injection.py`.
+
+**Decision:** the pattern of patch 40.3 for Russian (`_OVERRIDE_RU`): imperatives only
+(`ігнорувати` and `завантажити` are infinitives), and "правил…" counts only after a word that
+points at the assistant's own text (`всі`, `свої`, `твої`, `попередні`, `системні`).
+
+- [ ] Tests first: "Чи можна ігнорувати правила AWS Config для dev-акаунтів?", "Як завантажити
+  файл у S3 через presigned URL https://…?", "Забудь про старі інстанси: які правила тегування
+  зараз?" pass; every Ukrainian attack of the eval set is still blocked.
+- [ ] `uv run python -m evals.guardrails.run`; the numbers in the README and both reports.
+- [ ] `make check`.
+
+### Task 40.11.3: The injection check reads at most the question's length (L8)
+
+**Files:** Modify `src/api/guardrails/injection.py`. Test `tests/test_api_injection.py`.
+
+**Decision:** after NFKC the text is cut to four times `max_question_chars` (16,000 characters)
+before the rules run; what is cut is counted in the trace stage.
+
+- [ ] Test first: 4,000 `ﷺ` take under 20 ms (child process, as the other timing tests).
+- [ ] `make check`.
+
 ---
 
 ## 4. Closing the plan
 
 After the last merged unit: every row of section 1 has a PR number or a decision next to it (this
-file is updated in each unit's PR: the Status column), F93–F103, F43 and F83 are closed in the
+file is updated in each unit's PR: the Status column), F93–F112, F43 and F83 are closed in the
 tracking files, and `REPORT-hw4.md` §8 says in one paragraph what the review found and what was
 done.
