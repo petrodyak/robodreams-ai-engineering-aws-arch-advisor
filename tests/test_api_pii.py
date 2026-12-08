@@ -539,3 +539,103 @@ def test_a_label_is_a_word_not_letters_inside_one():
     # "вінницький" holds "інн": it is no label, so the time word decides
     text = f"вінницький timestamp {EPOCH}"
     assert Masker().mask(text) == text
+
+
+# review of patch 40.11 (a fresh agent over the unit, 08.12) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        # real ways to write a Ukrainian number that only the general rule read before the patch
+        "+380 (0)67 123 45 67",
+        "+380(067)1234567",
+        "+380  67  123 45 67",
+        "+380 (4595) 5-12-34",  # a four-digit area code
+        "+380 67 123 - 45 - 67",
+    ],
+)
+def test_a_loosely_written_ukrainian_phone_is_masked_whole(number):
+    assert Masker().mask(f"tel {number}") == "tel <PHONE_1>"
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        # the general rule took what the Ukrainian rule had refused
+        "+38 (071) 123-45-67",
+        "+38(012)3456789",
+        "+38 (000) 123-45-67",
+        "+38  0711234567",
+        "+380 (71) 123 45 67",
+        "+380 12 345 67 89",
+        "+380 (0)67 123 45 6",  # a digit short
+        "+380 (0)67 123 45 67 8",  # a digit long
+    ],
+)
+def test_a_plus_380_number_outside_the_plan_is_not_a_phone_in_any_writing(number):
+    text = f"tel {number}"
+    assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "number",
+    ["+44 20 7946 0958", "+1 (415) 555-2671", "+49 30 901820", "+48 22 123 45 67"],
+)
+def test_a_phone_of_another_country_is_still_masked(number):
+    assert Masker().mask(f"tel {number}") == "tel <PHONE_1>"
+
+
+TIME_WORDS = (
+    "timestamp", "datetime", "time", "epoch", "ts", "date", "created", "updated", "expires",
+    "expiration", "exp", "iat", "nbf", "at", "ttl", "mtime", "ctime", "atime", "unixtime",
+    "expiry", "modified", "since", "until",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("word", TIME_WORDS)
+def test_each_time_word_keeps_the_number_after_it(word):
+    for text in (f"{word} {EPOCH}", f'"{word}": {EPOCH}', f"{word.upper()}={EPOCH}"):
+        assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # the key names AWS itself prints
+        "LastModifiedTime", "CreationDate", "eventTime", "ExpirationTime", "StartTime",
+        "ApproximateArrivalTimestamp", "lastModified", "expiresAt",
+        "PasswordLastUsedDate", "tokenExpiry",
+    ],
+)  # fmt: skip
+def test_a_camel_case_key_that_ends_in_a_time_word_keeps_its_number(key):
+    for text in (f'"{key}": {EPOCH}', f"{key}={EPOCH}"):
+        assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["ІПН", "ІНН", "ИНН", "РНОКПП", "ДРФО", "tax id", "Tax ID", "tax_id", "taxpayer"],
+)
+def test_each_label_wins_over_a_time_word(label):
+    # without the label "date" would keep the number
+    assert Masker().mask(f"{label}, date {TAX_ID}") == f"{label}, date <TAX_ID_1>"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{EPOCH}.123456 INFO start",  # seconds with a fraction: time.time(), nginx $msec
+        f"took 0.{EPOCH} s",
+        f"version 12.{TAX_ID}",
+    ],
+)
+def test_a_part_of_a_decimal_number_is_not_a_taxpayer_number(text):
+    assert Masker().mask(text) == text
+
+
+def test_a_taxpayer_number_at_the_end_of_a_sentence_is_still_masked():
+    assert (
+        Masker().mask(f"Його номер {TAX_ID}. Далі текст.")
+        == "Його номер <TAX_ID_1>. Далі текст."
+    )

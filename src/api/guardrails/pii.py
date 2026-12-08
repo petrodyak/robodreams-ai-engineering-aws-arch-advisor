@@ -12,9 +12,10 @@ its own values back (`unmask`, and `Unmasker` for the stream).
   form; the `(415) 555-2671` form), the Ukrainian taxpayer number.
 - **A taxpayer number** (РНОКПП, ІПН) is ten digits whose checksum holds, not ten equal digits,
   whose first five digits (the day of birth) are not after today. After its label (`ІПН`, `ІНН`,
-  `РНОКПП`, `ДРФО`, `tax id`, `taxpayer`) it is always masked; right after a time word
-  (`timestamp`, `exp`, `created_at`, `at` …) it is seconds since 1970 and is left; with neither
-  it is masked: a real number missed is worse than a number masked (patch 40.11).
+  `ИНН`, `РНОКПП`, `ДРФО`, `tax id`, `taxpayer`) it is always masked; right after a time word
+  (`timestamp`, `exp`, `created_at`, `ttl`, `LastModifiedTime`, `at` …; the list is
+  `_TIME_WORD`) it is seconds since 1970 and is left, and so is one side of a decimal point;
+  with neither it is masked: a real number missed is worse than a number masked (patch 40.11).
 - **A password** is a literal that follows `password`, `passwd`, `pwd` or `пароль` (a word of its
   own or the end of a name: `MasterUserPassword`, `DB_PASSWORD`) and a `:` or `=`: anything in
   quotes; without quotes, a value with a digit or a sign in it, up to white space, `;` or `&`; one
@@ -82,9 +83,23 @@ def tax_id_possible(digits: str, *, today: date | None = None) -> bool:
 UA_CODE = r"(?:[3-6]\d|7[357]|9[1-9])"
 
 
-def _not_one_digit(text: str) -> bool:
-    """`+1111111111` is nobody's number."""
-    return len(set(_digits(text))) > 1
+def _plus_phone_ok(text: str) -> bool:
+    """A number written as `+<digits>` is a phone: any country's, but a Ukrainian one (`+380…`)
+    only with a code of the numbering plan and nine digits after 380, however it is grouped.
+
+    `+1111111111` is nobody's number. `+380 (0)67 123 45 67` and `+380(067)1234567` write the
+    trunk zero a second time, in brackets; `+3800671234567`, with no bracket, is a digit long
+    (review of patch 40.11: the strict Ukrainian rule alone left such real numbers unmasked).
+    """
+    digits = _digits(text)
+    if len(set(digits)) == 1:
+        return False
+    if not digits.startswith("380"):
+        return True
+    national = digits[3:]
+    if "(0" in text and national.startswith("0"):
+        national = national[1:]
+    return len(national) == 9 and re.fullmatch(UA_CODE, national[:2]) is not None
 
 
 def _digits(text: str) -> str:
@@ -246,13 +261,15 @@ RULES: tuple[_Rule, ...] = (
         0,
         None,
     ),
-    # any other country. A number that starts as a Ukrainian one is judged by the rule above
-    # alone, so "+380" and a code outside the plan ("+3800671234567") is not a phone.
+    # `+<digits>` in any grouping: another country's number, and a Ukrainian one written more
+    # loosely than the rule above reads ("+380 (0)67 …", two spaces, " - "). `_plus_phone_ok`
+    # holds a number that starts with 380 to the numbering plan, so "+3800671234567" and
+    # "+38 (071) 123-45-67" are not phones here either.
     (
         "PHONE",
-        re.compile(r"(?<![\w+])\+(?!38[ -]?0)\d(?:[ \-()]{0,2}\d){6,14}(?!\d)"),
+        re.compile(r"(?<![\w+])\+\d(?:[ \-()]{0,3}\d){6,14}(?!\d)"),
         0,
-        _not_one_digit,
+        _plus_phone_ok,
     ),
     # the North American way of writing one, with the area code in brackets (patch 40.3)
     (
@@ -297,11 +314,19 @@ _TAX_ID_LABEL = re.compile(
 )
 # a time word right before the number, as a word or as a key (`"exp": …`, `timestamp=…`,
 # `created_at: …`, `updatedAt`): such a number is seconds since 1970. The word starts where a
-# word starts ("update" and "format" are not time words); "At" may end a camel-case name.
+# word starts ("update" and "format" are not time words), or ends a camel-case name with its
+# capital: `LastModifiedTime`, `CreationDate`, `expiresAt` are the keys AWS itself prints
+# (review of patch 40.11).
 _TIME_WORD = re.compile(
-    r"(?:(?i:(?<![^\W\d_])(?:timestamp|datetime|time|epoch|ts|date|created|updated|expires|"
-    r"expiration|exp|iat|nbf|at))|(?<=[a-z])At)[\"']?\s*[:=]?\s*[\"']?$"
+    r"(?:(?i:(?<![^\W\d_])(?:timestamp|datetime|unixtime|mtime|ctime|atime|time|epoch|ts|ttl|"
+    r"date|created|updated|modified|expires|expiration|expiry|exp|iat|nbf|since|until|at))|"
+    r"(?<=[a-z])(?:At|Time|Timestamp|Date|Created|Updated|Modified|Expires|Expiration|Expiry))"
+    r"[\"']?\s*[:=]?\s*[\"']?$"
 )
+# the ten digits are one side of a decimal point: seconds with a fraction (`1733600007.123456`),
+# a fraction, a version. A full stop after a number in prose is followed by a space or the end.
+_DECIMAL_BEFORE = re.compile(r"\d\.$")
+_DECIMAL_AFTER = re.compile(r"\.\d")
 
 
 def _tax_id_here(m: re.Match[str]) -> bool:
@@ -311,6 +336,8 @@ def _tax_id_here(m: re.Match[str]) -> bool:
     if not tax_id_possible(m.group(0)):
         return False
     before = m.string[max(0, m.start() - _TAX_ID_WINDOW) : m.start()]
+    if _DECIMAL_BEFORE.search(before) or _DECIMAL_AFTER.match(m.string, m.end()):
+        return False
     if _TAX_ID_LABEL.search(before):
         return True
     return _TIME_WORD.search(before) is None

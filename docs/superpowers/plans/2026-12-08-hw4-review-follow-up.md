@@ -1071,6 +1071,17 @@ What two later reviews found in the masks and the injection rules (L1, L2, L7, L
 `src/agent` changes, no paid run. Every changed rule gets its normal cases in
 `evals/guardrails/cases.jsonl`, and the reports carry the new counts.
 
+> **After the review of the unit** (a fresh agent, 08.12; no Critical, seven Important). Fixed
+> in one pass, each by a test that failed first: an order to send before a long run of signs
+> held the check for 73 ms; the Ukrainian form without separators read across a sentence; a
+> comma did not end a clause and "не забудь" was an override; words about the assistant's own
+> text in other forms ("свій", "цю", "весь", "будь-які") and the other imperative of an order
+> to send were missed; AWS's own key names (`LastModifiedTime`, `ttl`) were no time words;
+> real `+380` numbers written loosely were left unmasked, and numbers outside the plan were
+> masked by the general rule. Two of the decisions it left were taken by Petro the same day
+> and built: the role claim as the Russian rule (F114) and a link to a host of the corpus as no
+> place to send to (F115). Open: F113, F116, F117 of the tracking file.
+
 ### Task 40.11.1: An account id and a timestamp are not personal data (L1, L2)
 
 **Files:** Modify `src/api/guardrails/pii.py`, `README.md`, spec §10, ADR-0019 (its amendment).
@@ -1109,7 +1120,7 @@ the session of the second review, and checked here against the code of patch 40.
 
 **Known limits, for the README's notes:** an epoch-seconds number with no word before it (the
 first token of a log line) may still be masked: seconds that start with 17 or 18 read as births
-of 1947–1952, which the date rule cannot tell from real ones. A twelve-digit AWS account id that
+of 1946–1952, which the date rule cannot tell from real ones. A twelve-digit AWS account id that
 happens to be `380` plus a real code and seven digits (`380671234567`) is still a phone outside
 an ARN. A national number with no prefix (`671234567`) is not masked.
 

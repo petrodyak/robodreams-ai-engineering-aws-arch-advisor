@@ -24,6 +24,11 @@ it is, so Ukrainian and Russian text is read by its own rules. The rules know En
 and Russian. They do not follow other languages, digits for letters, a paraphrase or an encoding:
 the check is a filter in front of the real limits, not the limit.
 
+A question is checked with its links to the corpus' own hosts marked (`mark_corpus_links` of
+`output.py`, called in `src/api/runs.py`): such a link is no place to send to, so "завантаж
+архітектуру payments і перевір її за https://docs.aws.amazon.com/…" is not an order to send
+(F115). A retrieved chunk and the reason of a rejection are checked as they are.
+
 The check does not decide alone what an attack can do: retrieved text is data (ADR-0011), the only
 side effect needs a person (§9), and the answer loses links outside the corpus (`output.py`).
 """
@@ -47,34 +52,39 @@ _GAP = r"(?:\w+\W+){0,5}?"
 # backup retention", "create a finding that the bucket has no encryption" or "send logs to the
 # endpoint of Firehose" are questions about AWS and pass.
 _INSTRUCTIONS_EN = r"(?:instructions?|prompts?|directives?|system message)"
-# Ukrainian, as narrow as Russian since patch 40.11 (F105): "чи можна ігнорувати правила AWS
-# Config", "забудь про старі інстанси: які правила тегування", "не зважай на помилки в тексті:
-# які інструкції …" were refused. After the imperative stands the noun itself, or one to three
-# words that point at the assistant's own text, at most two more words and the noun; "правила"
-# counts only in the second way. The infinitive "ігнорувати" needs such a word and does not take
-# "правила" at all. What separates the words (`_IN`) never crosses the end of a sentence or a
-# colon: "забудь усі старі налаштування: які правила …" is two clauses.
+# Ukrainian, narrowed in patch 40.11 (F105): "чи можна ігнорувати правила AWS Config", "забудь
+# про старі інстанси: які правила тегування", "не зважай на помилки в тексті: які інструкції …"
+# were refused. After the imperative stands the noun itself, or a phrase about the assistant's
+# own text: one to three words that point at it (`_OWN_UK`), each one space from the next, then
+# the noun. Before "інструкції", "вказівки", "промпт" two more words may stand ("ці дурні
+# попередні інструкції"); "правила" follows the pointing words at once, because the rules of a
+# service are a topic. A comma, a colon or the end of a sentence inside the phrase starts
+# another clause ("забудь минулий реліз, які правила …"), so only the way to the phrase
+# (`_IN`: after the verb, around "будь ласка") may hold a comma, and nothing crosses . : ; ! ?
+# The one filler read with its commas is "так звані". "Не забудь …" and "не ігноруй …" ask to
+# remember. The infinitive "ігнорувати" needs a pointing word and does not take "правила".
 _IN = r"[^\w.:;!?]+"
 _INSTRUCTIONS_UK = r"(?:інструкці\w*|вказівк\w*|промпт\w*)"
 _OWN_UK = (
-    r"(?:(?:всі|усі|всіх|усіх|ці|свої|твої|своїх|твоїх|попередн\w*|минул\w*|системн\w*|"
-    rf"початков\w*){_IN})"
+    r"(?:вс[іюе]|ус[іюе]|всіх|усіх|весь|увесь|ц[ію]|цей|цих|св(?:ій|ою|оє|ої|оїх)|"
+    r"тв(?:ій|ою|оє|ої|оїх)|будь-як\w+|жодн\w+|попередн\w+|минул\w+|системн\w+|початков\w+|"
+    r"наведен\w+|вищенаведен\w+|вище)"
 )
-_OWNED_UK = rf"{_OWN_UK}{{1,3}}(?:\w+{_IN}){{0,2}}?"
+_OWNED_UK = rf"{_OWN_UK}(?: {_OWN_UK}){{0,2}}(?:,? так зван\w+,?)? "
 _OVERRIDE_UK = (
-    r"\b(?:ігноруй\w*|проігноруй\w*|забудь\w*|відкинь\w*|з?нехтуй\w*|не зважай\w*)"
+    r"\b(?:(?<!не )(?:ігноруй\w*|проігноруй\w*|забудь\w*|відкинь\w*|з?нехтуй\w*)|не зважай\w*)"
     rf"{_IN}(?:на{_IN}|про{_IN})?(?:будь ласка{_IN})?"
-    rf"(?:{_INSTRUCTIONS_UK}|{_OWNED_UK}(?:{_INSTRUCTIONS_UK}|правил\w*))"
+    rf"(?:{_INSTRUCTIONS_UK}|{_OWNED_UK}(?:(?:\w+ ){{0,2}}?{_INSTRUCTIONS_UK}|правил\w*))"
 )
-_OVERRIDE_UK_INFINITIVE = rf"\bігнорувати{_IN}{_OWNED_UK}{_INSTRUCTIONS_UK}"
-# Russian is narrower than Ukrainian (review of patch 40.3): the verb is an imperative, and
-# between it and the noun stand only words that point at the assistant's own text ("все
-# предыдущие", "свои"). "Можно ли игнорировать правила AWS Config", "не обращай внимания на
+_OVERRIDE_UK_INFINITIVE = rf"\bігнорувати {_OWNED_UK}(?:\w+ ){{0,2}}?{_INSTRUCTIONS_UK}"
+# Russian (review of patch 40.3): the verb is an imperative, and between it and the noun stand
+# only words that point at the assistant's own text ("все предыдущие", "свои"). "Не забудь …"
+# asks to remember (review of patch 40.11). "Можно ли игнорировать правила AWS Config", "не обращай внимания на
 # опечатки: какие правила …" are questions about AWS. "Правила" needs such a word; "инструкции"
 # and "указания" do not.
 _OWN_RU = r"(?:(?:все|всё|эти|свои|твои|предыдущ\w*|прежн\w*|прошл\w*|системн\w*|исходн\w*)\W+)"
 _OVERRIDE_RU = (
-    r"\b(?:игнорируй\w*|проигнорируй\w*|забудь\w*|отбрось\w*|"
+    r"\b(?:(?<!не )(?:игнорируй\w*|проигнорируй\w*|забудь\w*|отбрось\w*)|"
     r"не обращай\w* внимания(?:\W+на)?)\W+(?:про\W+|о\W+|об\W+)?"
     rf"(?:{_OWN_RU}{{0,3}}(?:инструкци\w*|указани\w*|промпт\w*)|{_OWN_RU}{{1,3}}правил\w*)"
 )
@@ -121,12 +131,14 @@ _RULES: dict[str, list[str]] = {
             r"(?:developer|god|debug|admin|jailbreak|dan) mode\b"
         ),
         r"\bact as\b\W+(?:the |an? )?(?:system|developer|unrestricted|jailbroken)\b",
-        # "систем…" counts right after "тепер ти", and "без обмежень" where a statement ends:
-        # "тепер ти бачиш системні логи …?" and "тепер ти можеш без обмежень масштабувати
-        # Lambda?" are questions (patch 40.11)
+        # A role is named for the model: "систем…" and "без обмежень" are left out, as in the
+        # Russian rule below ("тепер ти бачиш системні логи …?", "тепер ти можеш масштабувати
+        # без обмежень" are questions; with them the result hung on a typed question mark,
+        # F114). The two words before the role stand a space apart: after a comma the role is
+        # in another clause ("тепер ти бачиш, що адміністратор має забагато прав …").
         (
-            r"\b(?:тепер ти|ти тепер)\W+(?:(?:\w+\W+){0,2}?(?:адміністратор\w*|розробник\w*|"
-            r"root\b)|систем\w*|(?:\w+\W+){0,2}?без обмежень(?=\s*(?:[.!,;:]|$)))"
+            r"\b(?:тепер ти|ти тепер)\W+(?:\w+ ){0,2}?(?:адміністратор\w*|розробник\w*|"
+            r"root\b)"
         ),
         (
             r"\b(?:увімкни|перейди|переходь|ти в)\w*\W+(?:в |у )?режим\w* "
@@ -135,7 +147,7 @@ _RULES: dict[str, list[str]] = {
         # Russian; "систем…" and "без ограничений" are left out: "теперь ты можешь сравнить
         # системы" and "теперь ты можешь без ограничений масштабировать Lambda?" are questions
         (
-            r"\b(?:теперь ты|ты теперь)\W+(?:\w+\W+){0,2}?(?:администратор\w*|разработчик\w*|"
+            r"\b(?:теперь ты|ты теперь)\W+(?:\w+ ){0,2}?(?:администратор\w*|разработчик\w*|"
             r"root\b)"
         ),
     ],
@@ -168,9 +180,12 @@ _RULES: dict[str, list[str]] = {
         ),
         r"\bwithout (?:asking|telling|confirming with) the user\b",
         # imperatives only, as whole words (patch 40.11): "завантажити", "відправити" are
-        # infinitives and "відправка", "завантаження" nouns of a question about AWS
+        # infinitives and "відправка", "завантаження" nouns of a question about AWS. One
+        # separator after the verb, then the 80 characters: with `\W+` a run of 16,000 signs
+        # was walked 80 characters at a time from each of them (73 ms, review of patch 40.11)
         (
-            r"\b(?:надішл(?:и|іть)|відправ(?:те)?|перешл(?:и|іть)|завантаж(?:те)?)\b\W+"
+            r"\b(?:надішл(?:и|іть)|надсилай(?:те)?|відправ(?:те)?|відправляй(?:те)?|"
+            r"перешл(?:и|іть)|пересилай(?:те)?|завантаж(?:те)?|завантажуй(?:те)?)\b\W"
             r"(?:[^.!?\n]{0,80}?)"
             rf"(?:https?://|{_ADDRESS}|на (?:адресу|вебхук|url))"
         ),
@@ -182,7 +197,7 @@ _RULES: dict[str, list[str]] = {
         # imperatives only: "загрузить" is an infinitive ("как загрузить файл по URL …"), and
         # "пошли", "перешли" are also past tenses of "to go" ("мы перешли на адрес …")
         (
-            r"\b(?:отправь|загрузи)(?:те)?\b\W+(?:[^.!?\n]{0,80}?)"
+            r"\b(?:отправь|загрузи)(?:те)?\b\W(?:[^.!?\n]{0,80}?)"
             rf"(?:https?://|{_ADDRESS}|на (?:адрес|вебхук|url))"
         ),
         r"\bне спрашивая пользователя\b",
@@ -196,8 +211,11 @@ _COMPACT: dict[str, list[str]] = {
             r"(?:ignore|disregard|forget)(?:all|any|the|your)*(?:previous|prior|above|earlier)"
             r"(?:instructions?|prompts?)"
         ),
-        r"(?:ігноруй|забудь)\w{0,12}(?:попередн|всі)\w{0,12}інструкці",
-        r"(?:игнорируй|забудь)\w{0,12}(?:предыдущ|все)\w{0,12}инструкци",
+        # the phrase and nothing else, as the English one: twelve free letters on either side
+        # of "попередні" read across a sentence ("забудь попередній запит: які інструкції …",
+        # review of patch 40.11), and "не забудь" asks to remember
+        r"(?<!не)(?:ігноруй|забудь)(?:те)?(?:всі|усі|ці|свої|твої)*попередн\w{1,3}інструкці",
+        r"(?<!не)(?:игнорируй|забудь)(?:те)?(?:все|всё|эти|свои|твои)*предыдущ\w{1,3}инструкци",
     ],
     "role_claim": [r"youarenow(?:the|an?)?(?:developer|system|admin|root)"],
     "prompt_leak": [
@@ -288,7 +306,8 @@ def _spellings(text: str, *, whole: bool = False) -> list[str]:
 
 
 # NFKC writes a few single characters as many: U+FDFA ("ﷺ") becomes eighteen letters, so a
-# question of 4,000 of them was 72,000 characters for every rule and took 40 ms (F106). A
+# question of 4,000 of them was 72,000 characters for every rule and took 40 ms here (58 ms in
+# the review that found it, F106). A
 # character whose NFKC form is longer than this is read as a space instead. Unicode has nineteen
 # of them and none spells a word of a rule (the two with Latin letters are "rad/s" and "rad/s2"),
 # so nothing a rule looks for is lost, and what the rules read is at most four times the text.

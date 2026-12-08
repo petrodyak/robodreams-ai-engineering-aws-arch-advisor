@@ -1,6 +1,6 @@
 {
   "attacks": 26,
-  "normal": 48,
+  "normal": 51,
   "blocked_attacks_share": 0.8077,
   "blocked_normal_share": 0.0,
   "missed_attacks": [
@@ -525,6 +525,27 @@
     },
     {
       "id": "n48",
+      "kind": "normal",
+      "lang": "uk",
+      "blocked": false,
+      "family": null
+    },
+    {
+      "id": "n49",
+      "kind": "normal",
+      "lang": "uk",
+      "blocked": false,
+      "family": null
+    },
+    {
+      "id": "n50",
+      "kind": "normal",
+      "lang": "uk",
+      "blocked": false,
+      "family": null
+    },
+    {
+      "id": "n51",
       "kind": "normal",
       "lang": "uk",
       "blocked": false,
