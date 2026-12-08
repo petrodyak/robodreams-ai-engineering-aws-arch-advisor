@@ -467,14 +467,12 @@ async def admit(
     trace_id: str | None = None,
     use_cache: bool = False,
 ) -> Admission:
-    # the injection check reads the question as typed: a mask hides the address an attack names
-    # (review I1); it returns a family name only, so nothing of the question leaves here
-    guard_started = time.perf_counter()
-    family = injection.check(question)
-    # then: nothing below sees the client's personal data, the trace included (spec §10)
+    # nothing below sees the client's personal data, the trace included (spec §10); the question
+    # as typed stays in this function, for the injection check
+    mask_started = time.perf_counter()
     masker = Masker()
-    question = masker.mask(question)
-    guard_ms = round((time.perf_counter() - guard_started) * 1000)
+    typed, question = question, masker.mask(question)
+    mask_s = time.perf_counter() - mask_started
     meta = {
         "trace_id": trace_id,
         "key_name": caller.name,
@@ -502,8 +500,13 @@ async def admit(
             await check_rate(
                 res.redis, caller.name, limits.requests_per_minute, now=time.time()
             )
-        # The input check ran before the trace opened (the trace sees masks only); its stage is
-        # listed here, where its decision takes effect
+        # After the rate limit (patch 40.2): the injection check is CPU work on the event loop,
+        # and a caller over its rate gets none of it. It reads the question as typed: a mask hides
+        # the address an attack names (review I1). It returns a family name only, so nothing of
+        # the question leaves here. The stage is the mask and the check together.
+        check_started = time.perf_counter()
+        family = injection.check(typed)
+        guard_ms = round((mask_s + time.perf_counter() - check_started) * 1000)
         trace.add_stage(
             "guard_input",
             guard_ms,

@@ -565,7 +565,9 @@ rebuilds the sandbox (D47). A deployment for real teams turns demo mode off.
   minutes; done at build time, the cost is paid once and is visible, instead of at every start. The
   build time is measured and written in the README. Runs as a non-root user; `CMD` in exec form.
 - **`compose.yaml`.** Two services: `api` and `redis`, with a health check on each and a volume for
-  `var/`. `docker compose up` is the one command; `make run` stays the HW 1 entry point and a new
+  `var/`. Since patch 40.2 (08.12) also a restart policy on both, a stop window longer than the
+  longest question (uvicorn's graceful shutdown limit, then the container's), and a volume with
+  the append-only file for Redis, which holds the daily budgets and the job records. `docker compose up` is the one command; `make run` stays the HW 1 entry point and a new
   `make serve` runs the service without Docker for development.
 - **CI.** `check.yml` already runs on every push (step 27). It gains nothing that calls a model. The
   tests of `src/api/` use fakes for the model and for Redis.

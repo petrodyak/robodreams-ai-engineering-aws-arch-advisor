@@ -94,3 +94,50 @@ def test_the_container_keeps_its_databases_on_the_volume_whatever_env_says():
         "api"
     ]
     assert api["environment"]["VAR_DIR"] == "/app/var/api"
+
+
+def _compose() -> dict:
+    return yaml.safe_load(Path("compose.yaml").read_text(encoding="utf-8"))
+
+
+def _seconds(duration: str) -> int:
+    assert re.fullmatch(r"\d+s", duration), duration
+    return int(duration[:-1])
+
+
+def test_both_services_come_back_after_a_crash_or_a_reboot():  # patch 40.2
+    for name, service in _compose()["services"].items():
+        assert service["restart"] == "unless-stopped", name
+
+
+def test_a_stop_gives_a_question_in_flight_time_to_end_and_the_service_time_to_shut_down():
+    # patch 40.2. Docker kills a container 10 s after SIGTERM unless told otherwise, and uvicorn
+    # waits for open connections with no limit before it runs the lifespan shutdown: with a
+    # question in flight the shutdown never ran, so the trace line was lost and the budget
+    # reservation stayed booked. The order that makes it run: the longest question < uvicorn's
+    # limit < Docker's. The longest question waits for a run slot, runs its time, and may end a
+    # tool call that began just before the time ran out.
+    api = yaml.safe_load(Path("config/api.yaml").read_text(encoding="utf-8"))
+    agent = yaml.safe_load(Path("config/agent.yaml").read_text(encoding="utf-8"))
+    longest = (
+        api["run_wait_s"] + api["ask_max_seconds"] + agent["limits"]["tool_timeout_s"]
+    )
+    flag = re.search(r'"--timeout-graceful-shutdown", "(\d+)"', DOCKERFILE)
+    assert flag, "the CMD sets no limit for uvicorn's graceful shutdown"
+    graceful = int(flag.group(1))
+    grace = _seconds(_compose()["services"]["api"]["stop_grace_period"])
+    assert longest < graceful
+    assert (
+        graceful + 10 <= grace
+    )  # the lifespan shutdown settles budgets (5 s each at most)
+
+
+def test_redis_keeps_the_budgets_and_the_job_records_on_a_volume():
+    # patch 40.2: without it `docker compose down && up` zeroed every key's spend of the day and
+    # dropped the job records that tell a client its job was interrupted
+    compose = _compose()
+    redis = compose["services"]["redis"]
+    assert "redis-data:/data" in redis["volumes"]
+    assert "redis-data" in compose["volumes"]
+    command = redis["command"]
+    assert command[command.index("--appendonly") + 1] == "yes"

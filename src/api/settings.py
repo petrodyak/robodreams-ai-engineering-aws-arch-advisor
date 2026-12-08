@@ -7,6 +7,10 @@
 - A `key_limits` name that names no key is only a warning: the shipped file names `demo` and
   `bench`, and a deployment may have neither.
 - Of `ANTHROPIC_API_KEY` only its presence is read: the SDK reads the key itself.
+- The example keys of `.env.example` next to a model key are a warning that names them (patch
+  40.2): they are in a public repository, and `cp .env.example .env` plus a model key is the
+  README's quick start. A warning and not a refusal, so that quick start keeps working; the port
+  is published on 127.0.0.1 only (`compose.yaml`).
 - `VAR_DIR` replaces `var_dir` of `config/api.yaml` (the team databases and approvals), `~` expanded.
   A checkout inside a folder a sync client watches (OneDrive) needs it: the client moved an open
   SQLite file away, and SQLite then refuses every write (F75). Empty = the value of the file.
@@ -29,6 +33,21 @@ from src.mcp_server.registry import REGISTRY
 log = logging.getLogger("src.api")
 
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
+# what every key of `.env.example` contains, and no key of one's own should
+EXAMPLE_KEY_MARK = "replace-me"
+
+
+def example_key_names(spec: str) -> list[str]:
+    """The names of the `API_KEYS` entries whose key is an example of `.env.example`.
+
+    Read from the text, after `KeyTable.parse` has accepted it: the table keeps only digests.
+    """
+    names = []
+    for item in filter(None, (p.strip() for p in spec.split(","))):
+        name, key, _team = (p.strip() for p in item.split(":"))
+        if EXAMPLE_KEY_MARK in key:
+            names.append(name)
+    return names
 
 
 class KeyLimits(BaseModel):
@@ -111,6 +130,15 @@ def load_settings(
             "config/api.yaml has limits for the key %r, which API_KEYS does not list",
             name,
         )
+    model_configured = bool(env.get("ANTHROPIC_API_KEY", ""))
+    examples = example_key_names(env.get("API_KEYS", ""))
+    if model_configured and examples:
+        log.warning(
+            "API_KEYS still holds the public example key of %s next to a model key: whoever "
+            "reaches the port can spend it. Before the port is published, replace them in .env "
+            "and empty DEMO_KEY_NAME (in demo mode a request needs no key at all)",
+            ", ".join(repr(name) for name in examples),
+        )
     return Settings(
         api=api,
         agent=load_agent_config(agent_path),
@@ -119,7 +147,7 @@ def load_settings(
         ui_enabled=env.get("UI_ENABLED", "") == "1",
         redis_url=env.get("REDIS_URL", "") or DEFAULT_REDIS_URL,
         alert_webhook_url=env.get("ALERT_WEBHOOK_URL", "") or None,
-        model_configured=bool(env.get("ANTHROPIC_API_KEY", "")),
+        model_configured=model_configured,
         faults=parse_faults(env.get("FAULTS", "")),
         overlay=env.get("OVERLAY", "") == "adversarial",
         cache_enabled=env.get("CACHE", "").lower() != "off",
