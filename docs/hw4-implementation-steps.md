@@ -1314,6 +1314,14 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     one alone would raise the share, and a missed one is the decision of F116.
   - **Tests:** 1860 before, 2009 after; no assertion of a test that was committed changed.
     No paid run.
+- **CI of PR #83:** the slow-input test of task 40.11.3 failed in CI at 20.1 ms against its
+  20 ms (an order to send, a mixed-script word and 16,000 primes after NFKC: 8.7 ms here,
+  before and after the F113 commit alike; no rule dominates, each of about thirty reads the
+  whole text in two spellings). The limit was not raised: a run of one sign that is no letter,
+  digit or white space is read as three of it now, before the rules (`_squeezed`). No rule
+  looks for four equal signs, and a shorter run only brings words closer: "надішли" before
+  3,000 "‴" and a link was a pass and is `exfiltrate` now. 3.1 ms here for the same input.
+  Tests: 2016; the guardrail eval unchanged.
 
 ## 5. Run matrix and budget
 

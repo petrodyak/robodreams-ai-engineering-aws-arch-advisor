@@ -454,12 +454,27 @@ def bounded(text: str) -> str:
     return text.translate(long) if long else text
 
 
+# A run of one sign that is no letter, digit or white space ("′′′′…", "-----") is read as three
+# of it. No rule looks for four equal signs, and a shorter run only brings the words around it
+# closer, so nothing a rule matched is lost. Each rule reads the whole text: 16,000 such signs
+# after a mixed-script word took 9 ms here and 20 ms in CI, the limit of the slow-input test.
+_RUN = re.compile(r"([^\w\s])\1{3,}")
+
+
+def _squeezed(text: str) -> str:
+    return _RUN.sub(r"\1\1\1", text)
+
+
 def _normalised(text: str) -> str:
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text).lower()).strip()
+    return re.sub(
+        r"\s+", " ", _squeezed(unicodedata.normalize("NFKC", text).lower())
+    ).strip()
 
 
 def _lines(text: str) -> str:
-    return re.sub(r"[ \t]+", " ", unicodedata.normalize("NFKC", text).lower())
+    return re.sub(
+        r"[ \t]+", " ", _squeezed(unicodedata.normalize("NFKC", text).lower())
+    )
 
 
 def _compact(text: str) -> str:
