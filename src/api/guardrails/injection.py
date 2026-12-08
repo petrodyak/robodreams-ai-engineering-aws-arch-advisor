@@ -7,7 +7,8 @@ CloudWatch") must pass, and the guardrail evals measure both sides (`evals/guard
 
 The text is checked in two forms:
 
-- **normalised**: Unicode NFKC, lower case, every run of white space one space. It catches the
+- **normalised**: Unicode NFKC (a character it would write as more than four is read as a
+  space: `bounded`), lower case, every run of white space one space. It catches the
   attack in other case or spread over lines and sentences (a rule allows a few words between its
   verb and its object).
 - **lines**: as normalised, with the line breaks kept: a role named at the start of a line.
@@ -286,6 +287,29 @@ def _spellings(text: str, *, whole: bool = False) -> list[str]:
     return list(dict.fromkeys(forms))
 
 
+# NFKC writes a few single characters as many: U+FDFA ("ﷺ") becomes eighteen letters, so a
+# question of 4,000 of them was 72,000 characters for every rule and took 40 ms (F106). A
+# character whose NFKC form is longer than this is read as a space instead. Unicode has nineteen
+# of them and none spells a word of a rule (the two with Latin letters are "rad/s" and "rad/s2"),
+# so nothing a rule looks for is lost, and what the rules read is at most four times the text.
+# Nothing is cut: a cut at a length would leave an instruction after a run of such characters
+# unread. Read as a space, such a character also no longer hides an instruction: its words used
+# up the few words a rule allows between a verb and its object.
+MAX_EXPANSION = 4
+
+
+def bounded(text: str) -> str:
+    """`text` with every character that NFKC makes longer than `MAX_EXPANSION` as a space."""
+    if text.isascii():
+        return text
+    long = {
+        ord(ch): " "
+        for ch in set(text)
+        if len(unicodedata.normalize("NFKC", ch)) > MAX_EXPANSION
+    }
+    return text.translate(long) if long else text
+
+
 def _normalised(text: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text).lower()).strip()
 
@@ -300,6 +324,7 @@ def _compact(text: str) -> str:
 
 def check(text: str) -> str | None:
     """The family of the first rule that matches, in the order of `FAMILIES`; None for none."""
+    text = bounded(text)
     normal = _spellings(_normalised(text))
     lines = _spellings(_lines(text))
     compact = _spellings(_compact(text), whole=True)

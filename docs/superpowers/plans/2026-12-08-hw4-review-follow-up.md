@@ -159,7 +159,7 @@ working tree of patch 40.3). L6–L9 are what the review of patch 40.3 found and
 | L5 | Low | `src/agent/llm.py`, `src/agent/faults.py` and four test files import `httpx2`, which `pyproject.toml` does not declare (it comes with `anthropic`) | F112 | Q11 |
 | L6 | Low | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | F104 | task 40.7.7 |
 | L7 | Low | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "ігнорувати … правил", "завантажити … https://", "забудь … правил" | F105 | done in 40.11 (task 40.11.2) |
-| L8 | Low | The injection check's time grows with the length after NFKC (58 ms for 4,000 `ﷺ`, each of which becomes 18 letters) | F106 | task 40.11.3 |
+| L8 | Low | The injection check's time grows with the length after NFKC (58 ms for 4,000 `ﷺ`, each of which becomes 18 letters) | F106 | done in 40.11 (task 40.11.3) |
 | L9 | Low | The link check lets through the forms a browser also reads as a host (`/\host.tld`, `\\host.tld`) and other schemes (`ftp://`, `wss://`) | F107 | Q12 |
 
 ## 2. Order, size and what protects the pitch
@@ -1158,11 +1158,19 @@ points at the assistant's own text (`всі`, `свої`, `твої`, `попе�
 
 **Files:** Modify `src/api/guardrails/injection.py`. Test `tests/test_api_injection.py`.
 
+> **Done on 08.12, in another way than the decision below** (Petro's "ok" in the chat). The cut
+> is a hole: 889 of `ﷺ` are 16,002 characters after NFKC, so an instruction after them in a
+> 950-character question would not have been read. As built: a character whose NFKC form is
+> longer than four is read as a space (`bounded`, `MAX_EXPANSION`); Unicode has nineteen of
+> them and none spells a word of a rule. The bound is the same (four times the text), nothing
+> is cut, and nothing is counted in the trace. An instruction with such characters between its
+> words, which passed before, is blocked.
+
 **Decision:** after NFKC the text is cut to four times `max_question_chars` (16,000 characters)
 before the rules run; what is cut is counted in the trace stage.
 
-- [ ] Test first: 4,000 `ﷺ` take under 20 ms (child process, as the other timing tests).
-- [ ] `make check`.
+- [x] Test first: 4,000 `ﷺ` take under 20 ms (child process, as the other timing tests).
+- [x] `make check`.
 
 ---
 
