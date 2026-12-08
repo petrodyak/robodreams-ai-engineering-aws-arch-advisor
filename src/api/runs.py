@@ -67,6 +67,8 @@ from src.rag.index import Index
 
 log = logging.getLogger("src.api")
 
+# in an answer, in place of the text of a model call's exception (patch 40.3)
+FAILED_CALL = "the trace id names it in the service log"
 SERVICE_AUTONOMY = "queue"  # spec D29, ADR-0016
 NOT_READY_RETRY_S = 5
 # After a failed MCP start the team's requests run with the local tools for this long before one
@@ -324,8 +326,18 @@ async def run_agent(
             on_event(kind, data)
 
     def propose(proposal: Proposal) -> ToolOutcome:
+        # the summary is the model's text that a person reads in the queue and the store keeps:
+        # it passes the output check as an answer does (patch 40.3)
+        summary, removed = strip_foreign_urls(proposal.summary, corpus_hosts(res))
+        if removed:
+            trace.add_stage("guard_output", 0, urls_removed=len(removed), of="summary")
+            log.warning(
+                "request %s: %d link(s) outside the corpus removed from a finding's summary",
+                trace.trace_id,
+                len(removed),
+            )
         approval = runtime.approvals.add(
-            proposal,
+            proposal.model_copy(update={"summary": summary}),
             key_name=caller.name,
             trace_id=trace.trace_id,
             now=datetime.now(UTC),
@@ -829,8 +841,18 @@ async def handle_ask(
                 return _unmasked(adm, degraded)  # never written back to the cache
         state = run.result.state
         adm.found_nothing = run.found_nothing
+        text = run.result.answer
+        if run.result.error:
+            # the agent's partial answer names the exception ("Type: message", for the CLI). A
+            # client gets the fact and the id of the log line, not the text of an internal error
+            log.warning(
+                "request %s: a model call failed for good: %s",
+                adm.trace.trace_id,
+                run.result.error,
+            )
+            text = text.replace(run.result.error, FAILED_CALL)
         with adm.trace.stage("guard_output") as stage:
-            answer, removed = strip_foreign_urls(run.result.answer, corpus_hosts(res))
+            answer, removed = strip_foreign_urls(text, corpus_hosts(res))
             stage["urls_removed"] = len(removed)
         if removed:
             log.warning(

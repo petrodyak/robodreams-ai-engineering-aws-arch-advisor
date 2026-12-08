@@ -223,3 +223,25 @@ async def test_a_request_that_proposes_nothing_leaves_the_state_alone(tmp_path):
     assert response.pending_approvals == []
     assert await state_version(res.redis, "data-platform") == 0
     await res.teams.close()
+
+
+# patch 40.3 (review of 07.12, S9): the summary is shown to a person and stored, as an answer is
+async def test_a_queued_summary_loses_its_foreign_links(tmp_path):
+    res = resources(tmp_path)
+    summary = (
+        "No backups; fix as https://evil.test/fix and //evil.test/x say, "
+        "see https://example.org/wa-reliability.pdf"
+    )
+    llm = FakeLLM(
+        read_arch(), search_turn(), record_turn(summary=summary), turn("Proposed.")
+    )
+    run = await _run(res, llm)
+    await res.teams.close()
+    expected = (
+        "No backups; fix as [link removed] and [link removed] say, "
+        "see https://example.org/wa-reliability.pdf"
+    )
+    assert [a.summary for a in run.pending] == [expected]
+    var = res.settings.api.var_dir
+    stored = ApprovalStore(var / "data-platform.approvals.db").pending()
+    assert [a.summary for a in stored] == [expected]

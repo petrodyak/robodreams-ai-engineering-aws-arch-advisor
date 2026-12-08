@@ -141,3 +141,10 @@ def test_redis_keeps_the_budgets_and_the_job_records_on_a_volume():
     assert "redis-data" in compose["volumes"]
     command = redis["command"]
     assert command[command.index("--appendonly") + 1] == "yes"
+
+
+def test_the_example_env_leaves_the_host_names_at_the_local_ones():
+    # patch 40.3: compose.yaml passes .env.example whole (env_file), and its port is published on
+    # 127.0.0.1 only, so the default (localhost, 127.0.0.1, [::1]) is what its health check needs
+    lines = Path(".env.example").read_text(encoding="utf-8").splitlines()
+    assert "ALLOWED_HOSTS=" in lines

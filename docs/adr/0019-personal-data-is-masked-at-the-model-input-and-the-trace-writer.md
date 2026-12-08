@@ -17,6 +17,10 @@ Decided in the spec (D37, 05.12).
   and a general international one), the Ukrainian taxpayer number (accepted only when its checksum
   holds), payment cards (Luhn), Ukrainian IBANs, AWS access key ids and secret-looking keys. A match
   becomes a numbered mask (`<PHONE_1>`); the mapping lives only in the memory of the request.
+  (Amended 08.12, patch 40.3: the list grew by API tokens with a known prefix, a literal
+  password after its label, IBANs of other countries in the digits-only forms by their check
+  digits and two more number forms; text stored for the model's later requests, the reason of a
+  rejection, carries masks with no number (`<EMAIL>`). The decision itself is unchanged.)
 - **Before the model.** The question is masked before the agent sees it. The cache key and the
   cached answer are built from the masked text.
 - **At the one trace writer.** The tracer takes a `redact` function from the service and applies it

@@ -55,6 +55,9 @@ def test_every_kind_has_a_positive_control():
         "IBAN",
         "AWS_KEY",
         "SECRET",
+        # patch 40.3: their controls are in `test_the_wider_forms_are_caught`
+        "TOKEN",
+        "PASSWORD",
     }
     assert set(KINDS) == caught
 
@@ -196,3 +199,181 @@ def test_no_trace_id_is_changed_by_the_redaction():
 def test_a_value_next_to_cyrillic_or_punctuation_is_still_masked():
     assert Masker().mask("тел.0671234567") == "тел.<PHONE_1>"
     assert Masker().mask("(4111 1111 1111 1111)") == "(<CARD_1>)"
+
+
+# patch 40.3 (review of 07.12, S5): what the documented list did not cover --------------------------
+
+ANTHROPIC_KEY = "sk-ant-api03-" + "aB3_dE6-hI9" * 4
+GITHUB_TOKEN = "ghp_" + "a1B2c3D4e5F6" * 3
+
+
+@pytest.mark.parametrize(
+    "text,kind",
+    [
+        (f"my key is {ANTHROPIC_KEY}", "TOKEN"),
+        (f"ANTHROPIC_API_KEY={ANTHROPIC_KEY}", "TOKEN"),
+        (f"use the token {GITHUB_TOKEN} for the clone", "TOKEN"),
+        ("github_pat_" + "a1B2c3D4_e5" * 3, "TOKEN"),
+        ("password: hunter2-Tr0ub4dor", "PASSWORD"),
+        ("Password = 'S3cure!pass'", "PASSWORD"),
+        ('"password": "S3cure!pass"', "PASSWORD"),
+        ("пароль: qwerty12345", "PASSWORD"),
+        ("call (415) 555-2671 after six", "PHONE"),
+        ("(415)555-2671", "PHONE"),
+        ("4111.1111.1111.1111", "CARD"),
+        ("DE89 3704 0044 0532 0130 00", "IBAN"),
+        ("GB82 WEST 1234 5698 7654 32", "IBAN"),
+        ("NL91ABNA0417164300", "IBAN"),
+        ("PL61109010140000071219812874", "IBAN"),
+    ],
+)
+def test_the_wider_forms_are_caught(text, kind):
+    masked = Masker().mask(text)
+    assert f"<{kind}_1>" in masked
+    assert text not in masked
+
+
+def test_a_password_keeps_its_label_and_loses_only_its_value():
+    # a trailing comma or full stop is prose, not a part of the value
+    assert Masker().mask("db password: hunter2, user: app") == (
+        "db password: <PASSWORD_1>, user: app"
+    )
+    assert Masker().mask("password=abc123 host=db1") == "password=<PASSWORD_1> host=db1"
+
+
+def test_an_iban_followed_by_more_groups_is_masked_up_to_its_end():
+    masked = Masker().mask("pay to DE89 3704 0044 0532 0130 00 2026 please")
+    assert masked == "pay to <IBAN_1> 2026 please"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sk-ant is the prefix of an Anthropic key",
+        "the prefix ghp_ marks a GitHub token",
+        # the label must be followed directly by ":" or "="
+        "password policy: at least 14 characters",
+        "the password must rotate every 90 days",
+        # a reference or a placeholder, which a review needs to read, is not a password
+        "MasterUserPassword: '{{resolve:secretsmanager:prod/db:SecretString:password}}'",
+        "password: !Ref DbPassword",
+        "password = ${DB_PASSWORD}",
+        "password: <your password>",
+        "password: ********",
+        "NL91ABNA0417164301 has a wrong check digit",
+        "the build AB12 3456 7890 1234 is not an IBAN",
+        "4111.1111.1111.1112",
+        "version 1234.5678.9012.3456",
+        "copy s3://my-bucket/2026/part-0.parquet",
+        "(415) 555 is half a number",
+    ],
+)
+def test_what_only_looks_like_a_secret_stays(text):
+    assert Masker().mask(text) == text
+
+
+def test_the_stream_restores_a_mask_of_the_longest_kind():
+    m = Masker()
+    masked = m.mask("password: hunter2-Tr0ub4dor")
+    assert masked == "password: <PASSWORD_1>"
+    u = Unmasker(m)
+    out = u.feed("it is <PASSW") + u.feed("ORD_1> now") + u.flush()
+    assert out == "it is hunter2-Tr0ub4dor now"
+
+
+def test_a_quoted_password_of_several_words_is_masked_whole():
+    assert Masker().mask("Password: 'two words here' for db1") == (
+        "Password: '<PASSWORD_1>' for db1"
+    )
+    assert Masker().mask('"password": "correct horse battery"') == (
+        '"password": "<PASSWORD_1>"'
+    )
+    quoted_reference = "password: '{{resolve:secretsmanager:prod/db}}'"
+    assert Masker().mask(quoted_reference) == quoted_reference
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # a setting whose value is a keyword is a fact about the architecture
+        "manage_master_user_password = true",
+        "password: null",
+        '"password": "false"',
+        # where the password comes from: a variable, a resource attribute, a call
+        "password = var.db_password",
+        "password = random_password.master.result",
+        "master_password = data.aws_ssm_parameter.db.value",
+        "password = db_password",
+        'password = os.environ["DB_PASSWORD"]',
+        "password: getenv('DB_PASSWORD')",
+        # a sentence about the password
+        "Password: minimum 14 characters",
+        "Пароль: зберігається у Secrets Manager, ротація 30 днів",
+    ],
+)
+def test_a_fact_about_a_password_is_not_a_password(text):
+    assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        # the label as the end of a longer name
+        ("MasterUserPassword: Sup3rSecret!", "MasterUserPassword: <PASSWORD_1>"),
+        (
+            '"MasterUserPassword": "Sup3rSecret!"',
+            '"MasterUserPassword": "<PASSWORD_1>"',
+        ),
+        ("DBPassword=Sup3rSecret!", "DBPassword=<PASSWORD_1>"),
+        ("DB_PASSWORD=Sup3rSecret!", "DB_PASSWORD=<PASSWORD_1>"),
+        # a connection string: the value ends at ";" or "&", what follows is not a part of it
+        (
+            "Server=db;Password=abc123;Encrypt=true",
+            "Server=db;Password=<PASSWORD_1>;Encrypt=true",
+        ),
+        (
+            "postgres://db/app?password=abc123&sslmode=require",
+            "postgres://db/app?password=<PASSWORD_1>&sslmode=require",
+        ),
+        # one word of letters is a password when the line ends with it
+        ("POSTGRES_PASSWORD: example", "POSTGRES_PASSWORD: <PASSWORD_1>"),
+        ("password: admin\nuser: app", "password: <PASSWORD_1>\nuser: app"),
+        ("пароль: секрет.", "пароль: <PASSWORD_1>."),
+    ],
+)
+def test_a_literal_password_is_masked_and_nothing_else(text, expected):
+    assert Masker().mask(text) == expected
+
+
+def test_the_password_rules_stay_fast_on_a_long_line():
+    import time
+
+    worst = 0.0
+    for text in (
+        "password:" + " " * 40_000 + "x",
+        "password: " + "a" * 40_000 + " x",
+        "password: abc" + " " * 40_000 + "x",
+        "password=" * 5_000,
+        "password: '" + "a" * 40_000,
+        "password: " + "a.b" * 13_000 + " x",
+        "password: " + "a_" * 20_000 + "!",
+    ):
+        started = time.perf_counter()
+        Masker().mask(text)
+        worst = max(worst, time.perf_counter() - started)
+    assert worst < 0.5
+
+
+def test_a_long_run_with_no_at_sign_does_not_slow_the_email_rule():
+    import time
+
+    # before patch 40.3 the rule tried a match from every character of the run: 0.65 s here
+    text = "a" * 40_000 + " x"
+    started = time.perf_counter()
+    assert Masker().mask(text) == text
+    assert time.perf_counter() - started < 0.1
+
+
+def test_an_address_after_another_at_sign_is_still_masked():
+    assert Masker().mask("a@b@c.example.com") == "a@<EMAIL_1>"
+    assert Masker().mask("to:ops@example.com") == "to:<EMAIL_1>"

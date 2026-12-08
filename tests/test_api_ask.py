@@ -179,3 +179,24 @@ def test_whatever_fails_after_the_admission_the_trace_line_is_written(
     lines = (tmp_path / "traces" / "api.jsonl").read_text().splitlines()
     [line] = [json.loads(x) for x in lines]
     assert line["trace_id"] == r.headers["X-Trace-Id"] and line["stop"] == stop
+
+
+# patch 40.3 (review of 07.12, S11c): the agent's partial answer ends with "Type: message" of the
+# exception (kept for the CLI); the service's client gets the fact and the trace id, not the text
+def test_a_failed_call_does_not_put_the_exception_text_in_the_answer(tmp_path, caplog):
+    failure = RuntimeError("boom at /srv/app/secret.py line 12")
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = answering(failure)
+        with caplog.at_level("WARNING", logger="src.api"):
+            r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    body = r.json()
+    assert r.status_code == 200 and body["stop"] == "error"
+    for piece in ("boom", "RuntimeError", "secret.py"):
+        assert piece not in body["answer"]
+    assert "the model call failed" in body["answer"]
+    assert "the trace id names it in the service log" in body["answer"]
+    logged = [x.getMessage() for x in caplog.records]
+    assert any(
+        r.headers["X-Trace-Id"] in x and "RuntimeError: boom at /srv/app/secret.py" in x
+        for x in logged
+    )

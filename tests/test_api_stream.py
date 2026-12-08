@@ -159,6 +159,8 @@ SCOPE = {
     "query_string": b"",
     "root_path": "",
     "headers": [
+        # every HTTP/1.1 request has a Host (patch 40.3: the host check)
+        (b"host", b"testserver"),
         (b"content-type", b"application/json"),
         (b"x-api-key", b"k-pay-0123456789"),
     ],

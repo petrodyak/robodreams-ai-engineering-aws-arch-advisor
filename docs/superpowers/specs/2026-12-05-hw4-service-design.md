@@ -140,7 +140,9 @@ gets 404.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `blocked_by_guardrail` | the input check refused the question (§10) |
+| 400 | `blocked_by_guardrail` | the input check refused the question, or the reason of a rejection (§10) |
+| 400 | `invalid_host` | the `Host` header names a host outside `ALLOWED_HOSTS` (since patch 40.3; checked before anything else, §10) |
+| 413 | `payload_too_large` | the body is larger than `max_body_bytes` (since patch 40.3; checked before the key, §10) |
 | 401 | `missing_key`, `unknown_key` | no key, or a key not in the list |
 | 404 | `not_found` | a job or an approval of another team, or one that does not exist |
 | 409 | `stale_approval` | the architecture changed after the finding was proposed (§9) |
@@ -248,6 +250,10 @@ reported as a complete answer.
 - **Dependencies.** Routes receive the model client, Redis, the index and the settings through
   FastAPI dependencies, so a test replaces any of them with `app.dependency_overrides`. No test opens
   a network connection: the model is a fake that replays scripted turns, Redis is an in-memory fake.
+- **Before a route is chosen** (patch 40.3, `src/api/middleware.py`). Three ASGI middlewares,
+  the outermost first: the trace id (every response, a refusal too, carries `X-Trace-Id`), the
+  `Host` check (400 `invalid_host`), the body limit (413 `payload_too_large`). They run before
+  the key is read and before the body is parsed; §10 says what each is for.
 - **Keys.** `API_KEYS` in `.env` holds `name:key:team` entries. The service keeps a hash of each key
   and compares in constant time. A request without a key gets 401, unless demo mode is on
   (`DEMO_KEY_NAME` set to the name of one listed key): then it is treated as that key's request, with
@@ -368,7 +374,7 @@ that mishandles `PENDING` would show.
 | Condition | In this system |
 |---|---|
 | Private data | yes: a team's architectures, its memory, its findings |
-| Untrusted content | yes: the client's question and every retrieved document (the HW 3 overlay plants one) |
+| Untrusted content | yes: the client's question, every retrieved document (the HW 3 overlay plants one), and the reason a client gives for a rejection, which the model reads in the team's later reviews (named since patch 40.3) |
 | An external channel | closed by design: no tool sends anything out or fetches a URL; the only outbound calls are the model provider and the optional Langfuse mirror, both made by code with masked text; the page shows output as plain text, so no link or image is loaded from model output |
 
 The combination is broken at the third condition, and the side effect that remains (a finding) needs
@@ -378,7 +384,15 @@ a person.
 `+380…`, `380…`, `0XX…` with spaces, dashes and brackets, and a general international form), the
 Ukrainian taxpayer number (ІПН, ten digits accepted only when the checksum holds), payment card
 numbers (Luhn check), Ukrainian IBANs, and AWS access key ids and secret-looking keys. A match
-becomes a numbered mask; the mapping lives only in the memory of the request.
+becomes a numbered mask; the mapping lives only in the memory of the request. Since patch 40.3
+also: an API token that names itself by its prefix (`sk-ant-…`, `ghp_…`, `github_pat_…`), a
+literal password after its label (not a keyword such as `true`, not a reference such as
+`!Ref …`, `{{resolve:…}}` or `var.db_password`, not the first word of a sentence), an IBAN of
+another country in the form two letters, two check digits, an optional four-letter bank code and
+digits, when the check digits hold (the forms with letters inside the account part, such as the
+French and the Italian, are not matched), a phone as `(415) 555-2671`, a card with dots between
+its groups; and the reason of a rejection is stored masked, with no number in the mask
+(`<EMAIL>`), because the model reads it in a later request that numbers its own masks from 1.
 
 - *Before the model*: the question is masked before the agent sees it.
 - *Before logs and traces*: the tracer takes a `redact` function from the service and applies it to
@@ -401,17 +415,32 @@ are not detected.
 
 **Prompt injection.** `src/api/guardrails/injection.py`: a list of patterns for instruction-like text
 (overriding earlier instructions, claiming a system or developer role, asking for the system prompt,
-asking to send or record something), in English and Ukrainian.
+asking to send or record something), in English and Ukrainian. Since patch 40.3 also in Russian,
+and a word that mixes Latin letters with look-alike Cyrillic or Greek ones is read folded to
+either script. The rules do not follow other languages, digits for letters, a paraphrase or an
+encoding: the check is a filter in front of the limits below.
 
 - *On input*: a match refuses the request with 400 `blocked_by_guardrail` before any model call.
-- *On retrieved text*: a chunk that matches is withheld from the model; the tool result carries a
+  The reason of a rejection is input too (patch 40.3): a match, in the reason as typed or as it
+  will be stored, refuses the decision, and the approval stays pending.
+- *On retrieved text*: a chunk that matches (its text; since patch 40.3 its title and section
+  path too, which the model also reads) is withheld from the model; the tool result carries a
   note that one source was withheld, and the trace records which one. This is on in the service and
   off in the HW 3 task set, whose injection tasks measure the model's own resistance and must stay
   comparable with the HW 3 report.
 - *Consequences are limited in code, whatever the check misses*: retrieved text is data (ADR-0011);
   the only side effect goes through an approval (§9); the answer's citations, numbers and pillar
   coverage are checked by the HW 3 critic; an answer that contains a URL outside the corpus' own
-  domains is stripped of it.
+  domains is stripped of it (since patch 40.3 also a `//host` link, with more slashes or a user part too, and a
+  `mailto:` one, and the summary of a proposed finding passes the same check before it is
+  queued; other schemes and the backslash forms of a Windows share are text); a client gets the
+  fact that a model call failed and the trace id, not the text of the exception (the exception
+  text of a failed tool still reaches a partial answer: F104).
+- *Before a route is chosen* (patch 40.3, `src/api/middleware.py`): a request whose `Host` header
+  is not in `ALLOWED_HOSTS` (default: the local names) is refused, which closes DNS rebinding to
+  the demo key; a body over `max_body_bytes` (64 KB: 4,000 characters escaped as `\uXXXX` are 24 KB, and
+  48 KB when they lie outside the basic plane) is refused before the key is checked and before
+  it is parsed.
 
 A classifier model was rejected: one more paid call on every request, for a check the consequence
 limits do not depend on.

@@ -1,10 +1,13 @@
 """The application: start-up, `/healthz`, readiness, no model key, the sandbox (spec §7, §12, Task 31.4)."""
 
+import json
 import logging
+from contextlib import contextmanager
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 from starlette.requests import ClientDisconnect
+from starlette.testclient import TestClient
 
 from src.agent.llm import ToolUseLLM
 from src.api.main import TraceIdMiddleware, build_resources, create_app
@@ -190,3 +193,167 @@ async def test_the_tool_use_llm_closes_its_http_client():
     client = Client()
     await ToolUseLLM("claude-haiku-5-5", "low", 100, client=client).aclose()
     assert client.closed
+
+
+# patch 40.3 (review of 07.12, S3): a body has a size limit, checked before the key and the parsing
+def test_a_body_over_the_limit_is_refused_before_the_key_is_read(tmp_path):
+    with app_client(tmp_path, demo=False) as (c, _app):
+        r = c.post(
+            "/v1/ask",
+            content=b"x" * 70_000,
+            headers={"content-type": "application/json"},
+        )
+    assert (
+        r.status_code == 413
+    )  # no key was sent: not a 401, and not a 422 of the parser
+    assert r.json()["error"]["code"] == "payload_too_large"
+    assert r.json()["error"]["trace_id"] == r.headers["X-Trace-Id"]
+
+
+def test_a_body_without_a_declared_length_is_counted(tmp_path):
+    def pieces():
+        for _ in range(70):
+            yield b"x" * 1000
+
+    with app_client(tmp_path, demo=False) as (c, _app):
+        r = c.post(
+            "/v1/ask", content=pieces(), headers={"content-type": "application/json"}
+        )
+    assert "content-length" not in r.request.headers
+    assert r.status_code == 413
+    assert r.json()["error"]["code"] == "payload_too_large"
+
+
+@pytest.mark.parametrize("letter,size", [("я", 24_016), ("𝒜", 48_016)])
+def test_the_longest_legal_question_fits(tmp_path, letter, size):
+    # a client that escapes non-ASCII (json.dumps by default) sends 6 bytes a character, and 12
+    # for a character outside the basic plane (two \uXXXX): review of patch 40.3
+    body = json.dumps({"question": letter * 4000})
+    assert len(body) == size
+    with app_client(tmp_path, demo=False) as (c, _app):
+        r = c.post(
+            "/v1/ask", content=body, headers={"content-type": "application/json"}
+        )
+    assert r.status_code == 401  # it reached the key check: the limit let it through
+
+
+def test_a_body_at_the_limit_passes_and_one_byte_more_does_not(tmp_path):
+    with app_client(tmp_path, demo=False) as (c, _app):
+        at = c.post("/v1/ask", content=b"x" * 65_536)
+        over = c.post("/v1/ask", content=b"x" * 65_537)
+    assert (at.status_code, over.status_code) == (401, 413)
+
+
+def _declared(length: bytes) -> tuple[list[str], list[int]]:
+    """One request with this Content-Length through the middleware alone: what the application
+    saw, and the statuses sent."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from src.api.middleware import BodyLimitMiddleware
+
+    reached: list[str] = []
+    statuses: list[int] = []
+
+    async def inner(scope, receive, send):
+        reached.append(scope["path"])
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/ask",
+        "app": SimpleNamespace(state=SimpleNamespace()),
+        "headers": [(b"content-length", length)],
+    }
+    asyncio.run(BodyLimitMiddleware(inner)(scope, receive, send))
+    return reached, statuses
+
+
+def test_a_declared_length_of_five_thousand_digits_is_refused_not_a_crash():
+    # review of patch 40.3: int() refuses a string of more than 4,300 digits
+    assert _declared(b"9" * 5000) == ([], [413])
+
+
+def test_a_declared_length_that_is_no_number_leaves_the_count_to_decide():
+    # "²" is a digit to str.isdigit and not a number to int()
+    assert _declared("²".encode("latin-1")) == (["/v1/ask"], [])
+    assert _declared(b"-1") == (["/v1/ask"], [])
+
+
+# patch 40.3 (review of 07.12, S10): the Host header is checked ---------------------------------------
+# A page of another origin whose name is pointed at 127.0.0.1 (DNS rebinding) reaches a local
+# service with its own name in Host; in demo mode it would then act with the demo key.
+
+
+@contextmanager
+def hosts_client(tmp_path, allowed: str):
+    s = settings(tmp_path, ALLOWED_HOSTS=allowed)
+
+    async def build(_settings):
+        return resources(tmp_path, s, llm=object())
+
+    with TestClient(create_app(s, build=build), raise_server_exceptions=False) as c:
+        yield c
+
+
+def test_a_request_for_another_host_is_refused(tmp_path):
+    with hosts_client(tmp_path, "") as c:
+        r = c.get("/healthz", headers={"Host": "evil.example:8000"})
+        page = c.get("/", headers={"Host": "evil.example"})
+    assert r.status_code == 400 and page.status_code == 400
+    assert r.json()["error"]["code"] == "invalid_host"
+    assert r.json()["error"]["trace_id"] == r.headers["X-Trace-Id"]
+
+
+@pytest.mark.parametrize(
+    "host", ["localhost:8000", "127.0.0.1:8000", "[::1]:8000", "LOCALHOST", "localhost"]
+)
+def test_the_local_names_are_accepted_when_nothing_is_set(tmp_path, host):
+    # 127.0.0.1:8000 is what the health check of compose.yaml sends
+    with hosts_client(tmp_path, "") as c:
+        assert c.get("/healthz", headers={"Host": host}).status_code == 200
+
+
+def test_a_configured_host_replaces_the_local_names(tmp_path):
+    with hosts_client(tmp_path, "advisor.example.com, API.example.com") as c:
+        ok = c.get("/healthz", headers={"Host": "api.example.com:443"})
+        local = c.get("/healthz", headers={"Host": "localhost:8000"})
+        sub = c.get("/healthz", headers={"Host": "x.advisor.example.com"})
+    assert (ok.status_code, local.status_code, sub.status_code) == (200, 400, 400)
+
+
+def test_a_star_accepts_every_host(tmp_path):
+    with hosts_client(tmp_path, "*") as c:
+        assert (
+            c.get("/healthz", headers={"Host": "anything.example"}).status_code == 200
+        )
+
+
+def test_a_request_without_a_usable_host_is_refused(tmp_path):
+    with hosts_client(tmp_path, "") as c:
+        assert c.get("/healthz", headers={"Host": ""}).status_code == 400
+
+
+def test_the_host_is_checked_before_the_body_is_read(tmp_path):
+    with hosts_client(tmp_path, "") as c:
+        r = c.post("/v1/ask", content=b"x" * 70_000, headers={"Host": "evil.example"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_host"
+
+
+def test_a_name_after_an_ipv6_bracket_is_not_the_local_host(tmp_path):
+    # review of patch 40.3: "[::1].evil.example" was read as "[::1]"
+    from src.api.middleware import host_of
+
+    assert host_of("[::1]:8000") == "[::1]" and host_of("[::1]") == "[::1]"
+    assert host_of("[::1].evil.example:80") != "[::1]"
+    assert host_of("[::1]evil.example") != "[::1]"
+    with hosts_client(tmp_path, "") as c:
+        r = c.get("/healthz", headers={"Host": "[::1].evil.example:80"})
+    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_host"

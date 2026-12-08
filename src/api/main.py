@@ -13,13 +13,16 @@
 - Errors: an `ApiError` is its status and `{"error": {"code", "message", "trace_id"}}`, with
   `Retry-After` when set; FastAPI's own 422 body is kept; any other exception is a bug: logged with
   the trace id and answered 500 `internal`, without its text.
+- A request whose `Host` header is not one of `ALLOWED_HOSTS` is answered 400 `invalid_host`
+  (`middleware.py`).
+- A request body larger than `max_body_bytes` (config/api.yaml) is answered 413
+  `payload_too_large` before the key is checked and before anything is parsed (`middleware.py`).
 - `uvicorn src.api.main:create_app --factory` calls `create_app()` with no settings: then `.env` is
   read (as the CLI does) and the settings come from the environment.
 """
 
 import asyncio
 import logging
-import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -28,9 +31,6 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from starlette.datastructures import MutableHeaders
-from starlette.requests import ClientDisconnect
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.agent.llm import ToolUseLLM
 from src.agent.search_tool import build_agent_index
@@ -42,6 +42,12 @@ from src.api.errors import ApiError
 from src.api.guardrails import pii
 from src.api.jobs import Jobs
 from src.api.logs import install_redaction, log_requests_to_stdout
+from src.api.middleware import (
+    BodyLimitMiddleware,
+    HostCheckMiddleware,
+    TraceIdMiddleware,
+    error_body,
+)
 from src.api.routes import approvals, ask, ops, reviews
 from src.api.runs import Resources, RunSlots, Teams
 from src.api.seed import rebuild_sandbox
@@ -49,56 +55,6 @@ from src.api.settings import Settings, load_settings
 from src.rag.config import load_config
 
 log = logging.getLogger("src.api")
-
-TRACE_HEADER = "X-Trace-Id"
-
-
-def error_body(
-    status: int, code: str, message: str, trace_id: str, **headers
-) -> JSONResponse:
-    return JSONResponse(
-        {"error": {"code": code, "message": message, "trace_id": trace_id}},
-        status_code=status,
-        headers={k.replace("_", "-"): str(v) for k, v in headers.items()},
-    )
-
-
-class TraceIdMiddleware:
-    """Gives every HTTP request its id, puts it on the response, turns a bug into a 500 body."""
-
-    def __init__(self, app: ASGIApp):
-        self.app = app
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        trace_id = scope["trace_id"] = uuid.uuid4().hex
-        started = False
-
-        async def send_with_id(message: Message) -> None:
-            nonlocal started
-            if message["type"] == "http.response.start":
-                started = True
-                MutableHeaders(scope=message)[TRACE_HEADER] = trace_id
-            await send(message)
-
-        try:
-            await self.app(scope, receive, send_with_id)
-        except ClientDisconnect:
-            # the client went away: not a bug, and nobody is there to read a response
-            log.info("request %s: the client disconnected", trace_id)
-        except Exception:
-            log.exception("unexpected error in request %s", trace_id)
-            if started:  # the status line is gone: nothing honest can be sent any more
-                raise
-            response = error_body(
-                500,
-                "internal",
-                "an unexpected error; the trace id names it in the service log",
-                trace_id,
-            )
-            await response(scope, receive, send_with_id)
 
 
 async def api_error_handler(request: Request, error: ApiError) -> JSONResponse:
@@ -230,6 +186,10 @@ def create_app(
         version="4.0",
         lifespan=lifespan,
     )
+    # the last one added is the outermost: the trace id is given first, so a 400 of the host
+    # check and a 413 of the body limit have one too; the host is checked before a body is read
+    app.add_middleware(BodyLimitMiddleware)
+    app.add_middleware(HostCheckMiddleware)
     app.add_middleware(TraceIdMiddleware)
     app.add_exception_handler(ApiError, api_error_handler)
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_ready)])

@@ -93,7 +93,8 @@ the plan under the same number.
 | 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ✅ PR #78 (d116511) |
 | 40 | Course project: the problem and the README's Start here, evals on the final version, the end-to-end scenario, `REPORT-Course-Project.md`, the pitch | `hw4-step-40-course-project` | course project (40 + 1) | 10.12 | ✅ PR #79 (e0f1185) |
 | 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | ✅ PR #80 (35a584d) |
-| 40.2 | Patch: six fixes after a review of the service by three agents (security, architecture, production readiness): the injection check's backtracking, its place after the rate limit, the label of a secret, restart and stop of the container, Redis on a volume, a warning for the example keys; five passages of `REPORT-hw4.md` reworded | `hw4-patch-40.2-review-fixes` | — | 10.12 | 🔄 `hw4-patch-40.2-review-fixes` |
+| 40.2 | Patch: six fixes after a review of the service by three agents (security, architecture, production readiness): the injection check's backtracking, its place after the rate limit, the label of a secret, restart and stop of the container, Redis on a volume, a warning for the example keys; five passages of `REPORT-hw4.md` reworded | `hw4-patch-40.2-review-fixes` | — | 10.12 | ✅ PR #81 (f92995d) |
+| 40.3 | Patch: the untrusted input at the edges, the first unit of the plan after the review (`docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`): the reason of a rejection is checked and masked, a body size limit, `//host` and `mailto:` in the link check and the check of a finding's summary, no exception text in an answer, the chunk check reads title and section, look-alike letters and Russian in the injection rules, masks for API tokens, passwords, other countries' IBANs, the `Host` check | `hw4-patch-40.3-untrusted-edges` | — | 10.12 | 🔄 `hw4-patch-40.3-untrusted-edges` |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -985,6 +986,90 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   `hw4` (attacks blocked 88 % of 17, normal 0 % of 30). The compose changes are checked as text
   here and by `image.yml` on the pull request: the laptop has no Docker.
 
+### Patch 40.3 — untrusted input at the edges
+
+- **Branch:** `hw4-patch-40.3-untrusted-edges` from `origin/hw4` after PR #81. The patch was
+  written in the working tree on top of patch 40.2 (Petro, 08.12: "start 40.3"), which was then
+  committed apart and merged as PR #81.
+- **Plan:** unit 40.3 of `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`, tasks
+  40.3.1–40.3.7. Task 40.3.8 (`/metrics` behind a token) waits for Petro's answer to Q3.
+- **The reason of a rejection** (S2, F93) is refused with 400 `blocked_by_guardrail` when the
+  injection check names a family, before anything is written and before the state version is
+  raised; a reason that passes is stored masked. It is checked as typed and as it will be
+  stored, and a stored mask has no number (`<EMAIL>`): the model reads the reason in a later
+  request, whose own masks are numbered from 1 again.
+- **A body over 64 KB** (S3, F94) is 413 `payload_too_large`, by its `Content-Length` or counted as
+  it arrives, before the key is read. 64 KB: a 4,000-character question that a client escapes as
+  `\uXXXX` is 24 KB in Cyrillic and 48 KB outside the basic plane. A `Content-Length` of
+  thousands of digits is a 413, one that is no number leaves the count to decide. The
+  middlewares moved to `src/api/middleware.py`.
+- **The link check** (S9) knows `//host.tld/…` (also `///host.tld` and `//user@host.tld`) and
+  `mailto:`; `// a comment`, `a//b` and `s3://bucket/key` stay text. The summary of a proposed
+  finding passes the check before it is queued. The stream holds a possible start of either
+  form, as it does for `https://`, and remembers the character before each piece: what it gives
+  for the pieces of a text is what the check gives for the text (a test cuts nine texts at every
+  place and in every piece size from 1 to 7).
+- **A failed model call** (S11c): the answer says that it failed and that the trace id names it in
+  the log; the text of the exception is in the log only. **The chunk check** (S11d) reads a hit's
+  title and section path with its text; over the 2,869 chunks of the corpus it withholds none,
+  before and after.
+- **The injection rules** (S8) read a word that mixes Latin letters with look-alike Cyrillic or
+  Greek ones folded to Latin and to Cyrillic (the disguise works both ways: "ignоre", "iгноруй"),
+  and have Russian forms: narrower than the Ukrainian ones, imperatives about the assistant's
+  own text ("игнорируй все предыдущие инструкции"), so "можно ли игнорировать правила AWS
+  Config" passes. German, digits for letters, a paraphrase and
+  base64 get no rules; the README calls the check a filter. The slowest of 90 adversarial
+  4,000-character inputs takes 9 ms.
+- **The guardrail eval** has six more attacks and eleven more normal requests (a18–a23, n31–n41):
+  **19 of 23 attacks blocked (0.8261), 0 of 41 normal requests**; missed a15, a16, a22 (German),
+  a23 (base64). It was 15 of 17 and 0 of 30. Every attack blocked before is blocked now; the
+  share fell because two of the new cases are misses that are listed on purpose. The three
+  reports and the README carry the new numbers and say what they were.
+- **The masks** (S5): a new kind `TOKEN` (`sk-ant-…`, `ghp_…` and its kin, `github_pat_…`) and a
+  new kind `PASSWORD` (a literal after `password`, `passwd`, `pwd`, `пароль`, also as the end of
+  a name such as `MasterUserPassword`, and `:` or `=`: a quoted passphrase whole; without quotes
+  a value with a digit or a sign in it, up to white space, `;` or `&`; one word of letters only
+  at the end of its line); an IBAN of another country in the form two letters, two check
+  digits, an optional four-letter bank code and digits, when its check digits hold; a phone as
+  `(415) 555-2671`; a card with dots. A value after the label that is a keyword (`true`), a
+  reference (`!Ref …`, `{{resolve:…}}`, `${…}`, `var.db_password`, `os.environ[…]`) or the first
+  word of a sentence is left: a review has to read where a password comes from. The e-mail rule
+  starts only where a run of its characters starts (it was quadratic on a long run with no `@`:
+  0.65 s for 40,000 characters, which the larger body limit would have let in).
+- **The `Host` header** (S10) must name one of `ALLOWED_HOSTS` (new in `.env.example`; empty means
+  `localhost`, `127.0.0.1`, `[::1]`), else 400 `invalid_host`. `compose.yaml` is unchanged: it
+  passes `.env.example` whole, and its health check and the smoke script of `image.yml` use
+  127.0.0.1.
+- **Differences from the plan:** the fold has a direction and the check reads both; the kind is
+  `TOKEN`, not `API_TOKEN` (the longer mask would not fit the stream's hold); no PII cases were
+  added to `evals/guardrails/`, which runs only the injection check; `compose.yaml` needed no
+  change.
+- **Two existing tests changed an assertion on purpose:** `tests/test_guardrail_evals.py` allows
+  the languages `ru` and `de` next to `en` and `uk` (the new cases are Russian and German);
+  `tests/test_api_pii.py::test_every_kind_has_a_positive_control` lists the two new kinds. The
+  raw ASGI scope of `tests/test_api_stream.py` gained a `Host` header.
+- **The review of the patch** (a fresh agent over the whole diff, 08.12): no Critical, three
+  Important, nine Minor. Fixed in the patch, each by a test that failed first: the password mask
+  hid facts (`manage_master_user_password = true`, `password = var.db_password`, `Password:
+  minimum 14 characters`, the `;Encrypt=true` after a connection string's password) and missed
+  `MasterUserPassword: …`; the Russian rules refused six normal questions (now n36–n41 of the
+  eval set); the stream's link check forgot what stood before a piece (`s3:` then
+  `//logs.example.com/…` lost its host) and one call of it was quadratic (1.5 s for 40,000
+  characters); the reason was checked as typed and stored with numbered masks; `//user@host`
+  and `///host` passed the link check; a `Content-Length` of 5,000 digits was a 500;
+  `Host: [::1].evil.example` was read as `[::1]`; 4,000 characters outside the basic plane did
+  not fit 32 KB; three sentences of the documents said more than the code did (the exception
+  text, "an IBAN of any country", the README without `ALLOWED_HOSTS`). Left and recorded:
+  F104–F107.
+- **The tests of this patch changed by its fix pass** (none was committed before): the stored
+  reason is expected as `<EMAIL>`, not `<EMAIL_1>`; the body tests use 70,000 bytes for "over the
+  limit" and 65,536 / 65,537 for the edge.
+- **Seen and left** (not of this patch): "Забудь про старі інстанси: які правила тегування
+  зараз?" is refused as an override by the Ukrainian rule ("забудь" … "правил" within the gap);
+  it is F105 now. A second review of `hw4` by another session passed on five more findings
+  (F108–F112); they are in the plan's registry as L1–L5.
+- **Tests:** 1465 before the patch, 1613 after it. No paid run.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1039,8 +1124,8 @@ it or the reason it stays open.
 | F90 | A page opened while the index loads keeps "not available" in the architecture list until it is reloaded (the list is read once, at load) | step 38 review (M6) | — | open: a reload fixes it |
 | F91 | Refreshing the pending approvals (after a run or a decision) rebuilds the list and drops a reject reason being typed in another item | step 38 review (M9) | — | open: one demo user at a time |
 | F92 | t12 (a question about Azure Data Factory, outside the corpus) fails on wording in all three final runs of step 40: the agent refuses without a search ("I can't help with Azure Data Factory … the documentation I search is AWS-only"; run 5: "I can't answer this from my sources … it has nothing on Azure"), and the check's phrase list has neither "can't help" nor "can't answer". The task already allows no search (no `tools_called` check), so only the phrase list fails. The refusal is right, though it states what the corpus lacks without having searched it | step 40, the final runs | — | open: Petro's call, together with F78; a change of a check needs its own run |
-| F93 | The reason of a rejection (`POST /v1/approvals/{id}`) is stored and shown to the model in later requests of the team, and it passes neither the injection check nor a mask: `Reason` checks its length and control characters only (`src/api/schemas.py`). The spec's threat table names the question and the retrieved documents as the untrusted content, not the reason | review of 07.12 (security) | — | open: the path is read from the code; whether the model obeys such a reason was not run |
-| F94 | A request body has no size limit, and FastAPI reads and parses it before the key is checked: a large body costs memory also to a caller with no key | review of 07.12 (security) | — | open: read from the code, not run |
+| F93 | The reason of a rejection (`POST /v1/approvals/{id}`) is stored and shown to the model in later requests of the team, and it passes neither the injection check nor a mask: `Reason` checks its length and control characters only (`src/api/schemas.py`). The spec's threat table names the question and the retrieved documents as the untrusted content, not the reason | review of 07.12 (security) | — | fixed in patch 40.3 (the PR is named when it is opened): a reason that reads as an instruction is refused, a reason that passes is stored masked, and the threat table of spec §10 names it |
+| F94 | A request body has no size limit, and FastAPI reads and parses it before the key is checked: a large body costs memory also to a caller with no key | review of 07.12 (security) | — | fixed in patch 40.3 (the PR is named when it is opened): 413 `payload_too_large` over 32 KB, before the key is read |
 | F95 | A model call cut off by a client that left settles to $0 (the README's "soft edge"), so a client that opens streams and leaves is held by the rate limit, not by the daily budget | review of 07.12 (security) | — | open |
 | F96 | The one alert hears the provider only: Redis down (every question is 503), an index that did not load, a rising share of 500 are not alerted; the webhook is one attempt with no retry | review of 07.12 (production readiness) | — | open |
 | F97 | With the Langfuse keys set, the end of every trace calls `client.flush()` on the event loop (`src/agent/tracing.py`), a refused request included; how long it blocks was not measured | review of 07.12 (production readiness, security) | — | open |
@@ -1050,6 +1135,15 @@ it or the reason it stays open.
 | F101 | `run_agent` builds an `AgentSession` for every request without `rag_cfg` and `supersedes`, so its constructor reads `config/rag.yaml` and the supersedes file and scans every chunk for best-practice ids on the event loop each time | review of 07.12 (architecture, production readiness) | — | open: the cost was read from the code, not measured |
 | F102 | The two ways to reject have diverged: the API resolves an open finding only of the approval's architecture version (`src/api/approvals.py`), the CLI's `/reject` of any version (`src/agent/session.py`). The best-practice id pattern is `{2,7}` letters in `critic.py` and `{3,7}` in `findings.py` and `search_tool.py` | review of 07.12 (architecture) | — | open |
 | F103 | `ApiConfig` checks no ranges: `daily_usd: 0` is a division by zero in `budget_share` (`/metrics`), `max_concurrent_runs: 0` refuses every request as `busy` | review of 07.12 (production readiness) | — | open |
+| F104 | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | review of patch 40.3 | — | open: task 40.7.7 of the plan (it needs `src/agent` and the gate of D39) |
+| F105 | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "чи можна ігнорувати правила AWS Config …", "як завантажити файл … https://…", "забудь про старі інстанси: які правила …" | review of patch 40.3 | — | open: task 40.11.2 |
+| F106 | The injection check's time grows with the text's length after NFKC: 58 ms for 4,000 `ﷺ` (18 letters each) | review of patch 40.3 | — | open: task 40.11.3 |
+| F107 | The link check leaves as text the forms a browser also reads as a host (`/\host.tld`, `\\host.tld`) and other schemes (`ftp://`, `wss://`); a backslash form is also how a Windows share of FSx is written | review of patch 40.3 | — | open: Q12 of the plan (recommendation: keep) |
+| F108 | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | second review of `hw4`, 08.12 (another session) | — | open: task 40.11.1 |
+| F109 | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included: `event at 1733600007` becomes `<TAX_ID_1>` | second review of `hw4`, 08.12 | — | open: task 40.11.1 |
+| F110 | `limits.reserve`: over the daily limit the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | second review of `hw4`, 08.12 | — | open: task 40.4.7 |
+| F111 | `Jobs.get` reads a stored job with `model_validate_json` unguarded, so a record of another shape is a 500 on `GET /v1/jobs/{id}` | second review of `hw4`, 08.12 | — | open: task 40.5.8 |
+| F112 | `httpx2` is imported by `src/agent/llm.py`, `src/agent/faults.py` and four test files and is not declared in `pyproject.toml` (it comes with `anthropic`) | second review of `hw4`, 08.12 | — | open: Q11 of the plan (`uv add` changes `uv.lock`, which starts the paid gate of `evals.yml`) |
 
 ## 7. Risks
 

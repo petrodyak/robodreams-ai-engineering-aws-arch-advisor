@@ -77,7 +77,7 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 ├── CLAUDE.md
 ├── GLOSSARY.md                  # project terms (Service Document, Quota Row, Neighbour Tail …)
 ├── .env.example                 # ANTHROPIC_API_KEY, OLLAMA_HOST, OPENROUTER_API_KEY, LANGFUSE_*;
-│                                # HW 4: API_KEYS, DEMO_KEY_NAME, UI_ENABLED, REDIS_URL, ALERT_WEBHOOK_URL
+│                                # HW 4: API_KEYS, DEMO_KEY_NAME, UI_ENABLED, ALLOWED_HOSTS, REDIS_URL, ALERT_WEBHOOK_URL
 ├── .gitignore                   # .env, .venv, data/source/, data/pool/*.pdf, data/raw/*.pdf, var/
 ├── README.md                    # problem, user, 4 stages, how to run, how to reproduce the data
 ├── REPORT.md                    # HW 1 comparison report
