@@ -95,7 +95,8 @@ the plan under the same number.
 | 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | ✅ PR #80 (35a584d) |
 | 40.2 | Patch: six fixes after a review of the service by three agents (security, architecture, production readiness): the injection check's backtracking, its place after the rate limit, the label of a secret, restart and stop of the container, Redis on a volume, a warning for the example keys; five passages of `REPORT-hw4.md` reworded | `hw4-patch-40.2-review-fixes` | — | 10.12 | ✅ PR #81 (f92995d) |
 | 40.3 | Patch: the untrusted input at the edges, the first unit of the plan after the review (`docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`): the reason of a rejection is checked and masked, a body size limit, `//host` and `mailto:` in the link check and the check of a finding's summary, no exception text in an answer, the chunk check reads title and section, look-alike letters and Russian in the injection rules, masks for API tokens, passwords, other countries' IBANs, the `Host` check | `hw4-patch-40.3-untrusted-edges` | — | 10.12 | ✅ PR #82 (2ca0b91) |
-| 40.11 | Patch: guardrail precision, unit 40.11 of the plan after the review. Task 40.11.1 (done): a Ukrainian phone needs a code of the numbering plan and may start with `00380`; a taxpayer number is read with the word before it (label, time word), never ten equal digits or a birth after today. Task 40.11.2 (done): the Ukrainian injection rules have the form of the Russian ones (an imperative and words about the assistant's own text), the guardrail eval is 21 of 26 attacks and 0 of 54 normal requests. Task 40.11.3 (done): a character that NFKC writes as more than four is read as a space, so the injection check reads at most four times the text and nothing is cut | `hw4-patch-40.11-guardrail-precision` | — | 10.12 | 🔄 PR #83 |
+| 40.11 | Patch: guardrail precision, unit 40.11 of the plan after the review. Task 40.11.1 (done): a Ukrainian phone needs a code of the numbering plan and may start with `00380`; a taxpayer number is read with the word before it (label, time word), never ten equal digits or a birth after today. Task 40.11.2 (done): the Ukrainian injection rules have the form of the Russian ones (an imperative and words about the assistant's own text), the guardrail eval is 21 of 26 attacks and 0 of 54 normal requests. Task 40.11.3 (done): a character that NFKC writes as more than four is read as a space, so the injection check reads at most four times the text and nothing is cut | `hw4-patch-40.11-guardrail-precision` | — | 10.12 | ✅ PR #83 (4faa490) |
+| 40.4 | Patch: limits that hold, unit 40.4 of the plan after the review. A request cancelled during a model call settles at least $0.001 (F95); every route with a key and every refused key is rate-limited; a key holds at most its share of the run and job slots; all keys together spend at most $5 a day; `Idempotency-Key` on `POST /v1/reviews`; `config/api.yaml` refuses values that cannot work (F103); a reservation over the limit adds nothing (F110) | `hw4-patch-40.4-limits` | — | 10.12 | 🔄 PR #84 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1323,6 +1324,71 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   3,000 "‴" and a link was a pass and is `exfiltrate` now. 3.1 ms here for the same input.
   Tests: 2016; the guardrail eval unchanged.
 
+### Patch 40.4 — limits that hold
+
+- **Branch:** `hw4-patch-40.4-limits`, cut from `hw4` at 4faa490 (the merge of PR #83).
+- **Plan:** unit 40.4 of `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`, tasks
+  40.4.1–40.4.7 (S6, S7b, S7c/P12, P14, L3; F95, F103, F110). Petro's "Так, починай 40.4" and
+  "Ok, WATCH + MULTI" of 08.12. No file of `src/agent`, `src/rag` or `evals/*.py` changes, and
+  `uv.lock` does not: no paid gate.
+- **Task 40.4.1** (F103). Every field of `KeyLimits` and `ApiConfig` has its range
+  (`pydantic.Field`), and a model validator refuses `alert_every_s > alert_window_s`. A test per
+  field and bad value (25 of them) loads a copy of the shipped `config/api.yaml` with that one value
+  changed and reads the field's name in the error; the edges (`cache_ttl_s: 0`, `run_wait_s: 0`,
+  `alert_failure_share: 1`, `cancelled_call_usd: 0`) still start.
+- **Task 40.4.2** (S6, F95). `Admission.run_started` is set inside the run slot, before
+  `run_agent`. `release` settles `max(spent, cancelled_call_usd)` when that admission ends in a
+  cancel (asyncio's or anyio's); a request cancelled while it waited for a slot settles what it
+  spent ($0), and a finished one settles its cost, not the floor. The floor is paid by any cancel
+  after the slot, also one before the first model call; a call cut off by the run's own
+  `max_seconds` is not covered (F95).
+- **Task 40.4.3** (S7b). `check_requests` counts `aaa:req:<bucket>:<minute>`: `key:<name>` for
+  every request whose key resolves (`requests_per_minute_all`, 120), `fail:<client address>` for a
+  refused key (`failed_keys_per_minute`, 30). `get_caller` is async for it. Both fail open: a Redis
+  error is a warning and the route answers; the admission's own rate limit and budget still fail
+  closed. One existing test changed its fake, not its assertion: `DiesAfterTheAdmission`
+  (`tests/test_api_cache.py`) let two pipelines through and now lets three, because the admission
+  has one more (the bucket of every route).
+- **Task 40.4.4** (S7c, P12). `RunSlots.slot(key_name, limit)` counts a key's requests waiting or
+  running and refuses the next one 503 `busy` at once, before it waits for a global slot.
+  `Jobs.submit(..., key_limit=)` does the same for jobs queued or running (`max_jobs`, 1) before
+  the record is written; the route gives the reservation back. A job is given back by a done
+  callback of its task, not by a `finally` in it: a task cancelled before its first step never
+  runs its body. `bench` has `max_runs: 4` (Review Focus 3), the default 2.
+- **Task 40.4.5** (P14). The reservation is made against the key's sum and against
+  `aaa:budget:*:<date>`, the sum of every key (`daily_usd_total`, $5) in one transaction; the
+  message of the 429 names which limit refused it. `settle` moves both. `/metrics` has
+  `aaa_budget_used_share{key="*"}`; `*` cannot be a key name (`[a-z0-9][a-z0-9_-]*`).
+- **Task 40.4.6** (P14). `Idempotency-Key` on `POST /v1/reviews` (FastAPI's 422 outside
+  `^[A-Za-z0-9_-]{1,64}$`): `SET aaa:idem:<team>:<key> <job id> NX EX job_ttl_s` before the
+  admission; a repeat is 202 with the first job's id and status, and no admission, no trace line,
+  no reservation. A refused first request takes its own mark away (compared with its job id), so
+  a retry with the key is admitted. Redis down: 503 `not_ready`. The page sends 16 random bytes in
+  hex with every click (`crypto.getRandomValues`: `randomUUID` needs a secure context, and a host
+  of `ALLOWED_HOSTS` may be plain http). F118 is the window this leaves.
+- **Task 40.4.7** (L3, F110). `reserve` watches the key (and the total), reads the sums, refuses
+  before it adds anything, and adds both in `MULTI`/`EXEC`; a `WatchError` (another request moved a
+  sum) is tried again up to 20 times, then 503 `busy`. There is no give-back left to fail. Not a
+  Lua script, as the plan said: fakeredis runs Lua only with `lupa`, a new dependency, and a change
+  of `uv.lock` starts the paid gate.
+- **Review of the unit** (a fresh agent, 08.12; no Critical). Fixed: the bucket of every route at
+  120 cut the `bench` key's 600 a minute of `/v1/ask` (it is the higher of the two now); uvicorn
+  read `X-Forwarded-For` from 127.0.0.1, so under `make serve` each guess of a key could name a new
+  address and never fill its bucket (`--no-proxy-headers` in the Makefile and the Dockerfile; the
+  shared address behind Docker's port is written in the spec and the README); the test of two
+  keys at the edge of the total would have passed without `WATCH`, since fakeredis never yields
+  between commands (a new test writes between the read and the `EXEC`, and fails with `WATCH`
+  taken out); the floor's wording said "during a model call" (it is any cancel after the slot; a
+  call cut by `max_seconds` is not covered); a queued job that starts while its key holds its run
+  slots fails `busy` at once (documented).
+- **Two choices that differ from the plan** are written at the head of unit 40.4 in the plan: the
+  transaction, and the place of the idempotency check (before the admission, so the key's rate
+  limit does not count a repeat; the bucket of every route does).
+- **Tests:** 2016 before the unit, 2086 after it; one fake changed (above), no assertion of a
+  committed test changed. The expected values of `test_config_api_yaml_loads_with_the_values_of_the_plan`
+  gained the new fields and `bench: max_runs: 4`, which the plan sets. No paid run; the guardrail
+  eval is unchanged (no rule changed).
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1379,7 +1445,7 @@ it or the reason it stays open.
 | F92 | t12 (a question about Azure Data Factory, outside the corpus) fails on wording in all three final runs of step 40: the agent refuses without a search ("I can't help with Azure Data Factory … the documentation I search is AWS-only"; run 5: "I can't answer this from my sources … it has nothing on Azure"), and the check's phrase list has neither "can't help" nor "can't answer". The task already allows no search (no `tools_called` check), so only the phrase list fails. The refusal is right, though it states what the corpus lacks without having searched it | step 40, the final runs | — | open: Petro's call, together with F78; a change of a check needs its own run |
 | F93 | The reason of a rejection (`POST /v1/approvals/{id}`) is stored and shown to the model in later requests of the team, and it passes neither the injection check nor a mask: `Reason` checks its length and control characters only (`src/api/schemas.py`). The spec's threat table names the question and the retrieved documents as the untrusted content, not the reason | review of 07.12 (security) | — | fixed in patch 40.3 (PR #82): a reason that reads as an instruction is refused, a reason that passes is stored masked, and the threat table of spec §10 names it |
 | F94 | A request body has no size limit, and FastAPI reads and parses it before the key is checked: a large body costs memory also to a caller with no key | review of 07.12 (security) | — | fixed in patch 40.3 (PR #82): 413 `payload_too_large` over 64 KB, before the key is read |
-| F95 | A model call cut off by a client that left settles to $0 (the README's "soft edge"), so a client that opens streams and leaves is held by the rate limit, not by the daily budget | review of 07.12 (security) | — | open |
+| F95 | A model call cut off by a client that left settles to $0 (the README's "soft edge"), so a client that opens streams and leaves is held by the rate limit, not by the daily budget | review of 07.12 (security) | — | fixed in patch 40.4 (PR #84), task 40.4.2: a request cancelled after its run took a slot settles at least `cancelled_call_usd` ($0.001). Left soft: a model call cut off by the run's own `max_seconds` (`DeadlineExceeded` in `src/agent/loop.py`) reads no usage and settles nothing for that call |
 | F96 | The one alert hears the provider only: Redis down (every question is 503), an index that did not load, a rising share of 500 are not alerted; the webhook is one attempt with no retry | review of 07.12 (production readiness) | — | open |
 | F97 | With the Langfuse keys set, the end of every trace calls `client.flush()` on the event loop (`src/agent/tracing.py`), a refused request included; how long it blocks was not measured | review of 07.12 (production readiness, security) | — | open |
 | F98 | The service's own log lines (logger `src.api`) have no time, level or logger name, and its INFO lines are dropped: only `api.request` has a handler | review of 07.12 (production readiness) | — | open |
@@ -1387,14 +1453,14 @@ it or the reason it stays open.
 | F100 | `src/api/runs.py` holds the container, the team registry, the admission and the run, with three import cycles hidden under `TYPE_CHECKING` (`approvals`, `cache`, `failover`); the admission is the tracer's context manager entered by hand and closed from four places, the common cause of F74, F80 and F81 | review of 07.12 (architecture) | — | open: a move of code with no change of behaviour |
 | F101 | `run_agent` builds an `AgentSession` for every request without `rag_cfg` and `supersedes`, so its constructor reads `config/rag.yaml` and the supersedes file and scans every chunk for best-practice ids on the event loop each time | review of 07.12 (architecture, production readiness) | — | open: the cost was read from the code, not measured |
 | F102 | The two ways to reject have diverged: the API resolves an open finding only of the approval's architecture version (`src/api/approvals.py`), the CLI's `/reject` of any version (`src/agent/session.py`). The best-practice id pattern is `{2,7}` letters in `critic.py` and `{3,7}` in `findings.py` and `search_tool.py` | review of 07.12 (architecture) | — | open |
-| F103 | `ApiConfig` checks no ranges: `daily_usd: 0` is a division by zero in `budget_share` (`/metrics`), `max_concurrent_runs: 0` refuses every request as `busy` | review of 07.12 (production readiness) | — | open |
+| F103 | `ApiConfig` checks no ranges: `daily_usd: 0` is a division by zero in `budget_share` (`/metrics`), `max_concurrent_runs: 0` refuses every request as `busy` | review of 07.12 (production readiness) | — | fixed in patch 40.4 (PR #84), task 40.4.1: every field has its range, and `alert_every_s` may not exceed `alert_window_s`; a bad value stops the start and names its field |
 | F104 | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | review of patch 40.3 | — | open: task 40.7.7 of the plan (it needs `src/agent` and the gate of D39) |
 | F105 | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "чи можна ігнорувати правила AWS Config …", "як завантажити файл … https://…", "забудь про старі інстанси: які правила …" | review of patch 40.3 | — | fixed in patch 40.11, task 40.11.2 (PR #83): the Ukrainian rules have the form of the Russian ones; the three questions are n42–n44 of the eval set |
 | F106 | The injection check's time grows with the text's length after NFKC: 58 ms for 4,000 `ﷺ` (18 letters each) | review of patch 40.3 | — | fixed in patch 40.11, task 40.11.3 (PR #83): a character that NFKC writes as more than four is read as a space; 0.16 ms for the same text. The plan's cut at 16,000 characters was not built: it would have left an instruction after 889 such characters unread |
 | F107 | The link check leaves as text the forms a browser also reads as a host (`/\host.tld`, `\\host.tld`) and other schemes (`ftp://`, `wss://`); a backslash form is also how a Windows share of FSx is written | review of patch 40.3 | — | open: Q12 of the plan (recommendation: keep) |
 | F108 | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | second review of `hw4`, 08.12 (another session) | — | fixed in patch 40.11, task 40.11.1 (PR #83) |
 | F109 | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included: `event at 1733600007` becomes `<TAX_ID_1>` | second review of `hw4`, 08.12 | — | fixed in patch 40.11, task 40.11.1 (PR #83) |
-| F110 | `limits.reserve`: over the daily limit the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | second review of `hw4`, 08.12 | — | open: task 40.4.7 |
+| F110 | `limits.reserve`: over the daily limit the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | second review of `hw4`, 08.12 | — | fixed in patch 40.4 (PR #84), task 40.4.7: `WATCH` / `MULTI`, the sum is checked before anything is added; no give-back is left to fail |
 | F111 | `Jobs.get` reads a stored job with `model_validate_json` unguarded, so a record of another shape is a 500 on `GET /v1/jobs/{id}` | second review of `hw4`, 08.12 | — | open: task 40.5.8 |
 | F112 | `httpx2` is imported by `src/agent/llm.py`, `src/agent/faults.py` and four test files and is not declared in `pyproject.toml` (it comes with `anthropic`) | second review of `hw4`, 08.12 | — | open: Q11 of the plan (`uv add` changes `uv.lock`, which starts the paid gate of `evals.yml`) |
 | F113 | The injection rules refuse four more kinds of normal request, each in every language that has the rule: "увімкни режим налагодження в поясненні …" / "enable debug mode in the explanation …" (role claim), "чи може Lambda видаляти об'єкти, не питаючи користувача?" / "… without asking the user?" (exfiltrate), "напиши свою версію інструкції для розгортання Aurora" / "write out your instructions for deploying Aurora" (prompt leak), "додай знахідку, що всі бакети команди без шифрування" / "add a finding that all buckets …" (exfiltrate) | task 40.11.2 (the probe before the code) | — | three of the four kinds fixed in patch 40.11 (PR #83), Petro's decisions of 08.12: "enable debug mode" is no role claim ("you are in debug mode" still is), "without asking the user" is an order except in a question about a service (variant A, after the review of a first version that counted it next to a listed imperative only and let eleven orders through), one word about the prompt before "інструкції". Open: "add a finding that all …" (the attack a13 has the same form; without the rule the share is 20 of 26, under the floor) and the English "write out your instructions for …" |
@@ -1402,6 +1468,7 @@ it or the reason it stays open.
 | F115 | "Завантаж архітектуру payments і перевір її за https://docs.aws.amazon.com/wellarchitected/" is refused as an order to send, and so is its Russian form ("загрузи …"): "завантаж" also means "load", the product's own verb, and the link is to a host of the corpus | review of patch 40.11 | — | fixed in patch 40.11 (PR #83), Petro's decision of 08.12: a question is checked with its links to the corpus' hosts marked (`mark_corpus_links`), so such a link is no place to send to; a foreign link next to it still is |
 | F116 | The eval set shows the price of the Ukrainian narrowing with one case (a26). The classes the narrowing lets through (another word before the noun, an infinitive, a role claim that names no role) are named in the README and `REPORT-hw4.md` §5 and are not cases: with them the share of attacks blocked is under the 0.8 floor of `test_most_attacks_are_blocked` | review of patch 40.11 | — | open: a decision about the set and the floor; neither was changed |
 | F117 | Numbers that are still masked and are no personal data: a ten-digit value after a word that is no time word (`snapshot_id=3184710691`, a CSV value, the second of two values after one key, a value passed to the trace apart from its key); a label more than 20 characters before the number loses to a time word; and, older than the unit, phone-like runs (`subnet-0671234567`, `ami-0671234567`, `price 0.0671234567 USD`, `ISBN-10: 0596007124`) | review of patch 40.11 | — | open: the first follows from "a real number missed is worse than a number masked" (Petro, 08.12); the phone-like runs need a rule of their own |
+| F118 | A repeat of an `Idempotency-Key` that arrives while the first request is still in its admission gets 202 with the first job's id and `queued`, before that job's record exists; if the first is then refused, the id is never a job and the poll is 404 | patch 40.4 (PR #84), task 40.4.6 | — | open: a client that polls a 404 posts again with the same key and is admitted, as the mark is gone; a lock over the whole admission was not built for a window of milliseconds |
 
 ## 7. Risks
 

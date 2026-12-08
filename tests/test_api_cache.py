@@ -315,13 +315,16 @@ def test_cache_off_in_the_environment_neither_reads_nor_writes(tmp_path):
 
 
 class DiesAfterTheAdmission(FakeAsyncRedis):
-    """The rate limit and the reservation (the first two pipelines) work; every later command fails."""
+    """The admission's three pipelines work; every later command fails.
+
+    The three: the bucket of every route (patch 40.4), the rate limit, the reservation.
+    """
 
     pipelines = 0
 
     def pipeline(self, *args, **kwargs):
         self.pipelines += 1
-        if self.pipelines > 2:  # the settlement's INCRBY + EXPIRE
+        if self.pipelines > 3:  # the settlement's INCRBY + EXPIRE
             raise RedisConnectionError("Redis went away")
         return super().pipeline(*args, **kwargs)
 

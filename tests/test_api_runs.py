@@ -223,10 +223,10 @@ async def test_no_model_is_503_not_configured_without_retry_after(res):
 
 async def test_no_slot_in_time_is_503_busy(tmp_path):
     slots = RunSlots(1, 0.05)
-    async with slots.slot():
+    async with slots.slot("a", 9):
         assert slots.running == 1
         with pytest.raises(ApiError) as caught:
-            async with slots.slot():
+            async with slots.slot("a", 9):
                 pass
     assert (caught.value.status, caught.value.code) == (503, "busy")
     assert caught.value.retry_after == 1
@@ -238,13 +238,13 @@ async def test_a_waiting_request_gets_the_slot_that_frees(tmp_path):
     order = []
 
     async def first():
-        async with slots.slot():
+        async with slots.slot("a", 9):
             await asyncio.sleep(0.05)
             order.append("first")
 
     async def second():
         await asyncio.sleep(0.01)
-        async with slots.slot():
+        async with slots.slot("a", 9):
             order.append("second")
 
     await asyncio.gather(first(), second())
@@ -256,7 +256,7 @@ async def test_a_cancelled_run_frees_its_slot(tmp_path):
     entered = asyncio.Event()
 
     async def hold():
-        async with slots.slot():
+        async with slots.slot("a", 9):
             entered.set()
             await asyncio.sleep(10)
 
@@ -265,5 +265,88 @@ async def test_a_cancelled_run_frees_its_slot(tmp_path):
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert slots.running == 0
-    async with slots.slot():
+    async with slots.slot("a", 9):
         assert slots.running == 1
+
+
+# Task 40.4.4 (S7c, P12): a key holds at most its share of the run slots ---------------------------
+
+
+async def test_a_key_cannot_hold_every_run_slot():
+    slots = RunSlots(4, 0.05)
+    async with slots.slot("a", 2), slots.slot("a", 2):
+        with pytest.raises(ApiError) as caught:
+            async with slots.slot("a", 2):
+                pass
+        assert (caught.value.status, caught.value.code) == (503, "busy")
+        assert "this key" in caught.value.message and caught.value.retry_after == 1
+        assert slots.waiting == 0  # refused at once, it never waited for a global slot
+        async with slots.slot("b", 2):  # another key is admitted beside it
+            assert slots.running == 3 and slots.held == {"a": 2, "b": 1}
+    assert slots.held == {} and (slots.running, slots.waiting) == (0, 0)
+
+
+async def test_a_key_waiting_for_a_slot_holds_it():
+    # a key's waiting requests count as well: it cannot queue more than its share either
+    slots = RunSlots(1, 1.0)
+    async with slots.slot("b", 2):
+        waiter = asyncio.create_task(slots.slot("a", 1).__aenter__())
+        await asyncio.sleep(0.01)
+        assert slots.waiting == 1 and slots.held["a"] == 1
+        with pytest.raises(ApiError, match="this key"):
+            async with slots.slot("a", 1):
+                pass
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+    assert slots.held == {}
+
+
+async def test_the_bench_key_holds_four():
+    from src.api.settings import load_settings
+
+    s = load_settings({})  # the shipped config/api.yaml
+    assert s.limits_for("bench").max_runs == 4
+    assert s.limits_for("anyone").max_runs == 2  # the default
+    slots = RunSlots(s.api.max_concurrent_runs, 0.05)
+    limit = s.limits_for("bench").max_runs
+    async with (
+        slots.slot("bench", limit),
+        slots.slot("bench", limit),
+        slots.slot("bench", limit),
+        slots.slot("bench", limit),
+    ):
+        assert slots.running == 4
+        with pytest.raises(ApiError, match="this key"):
+            async with slots.slot("bench", limit):
+                pass
+
+
+async def test_a_slot_is_given_back_after_an_error_and_a_cancel():
+    slots = RunSlots(1, 0.05)
+    with pytest.raises(RuntimeError):
+        async with slots.slot("a", 1):
+            raise RuntimeError("a run failed")
+    assert slots.held == {} and slots.running == 0
+
+    entered = asyncio.Event()
+
+    async def hold():
+        async with slots.slot("a", 1):
+            entered.set()
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(hold())
+    await entered.wait()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert slots.held == {} and slots.running == 0
+
+    async with slots.slot(
+        "b", 1
+    ):  # a refusal after the wait gives the key's count back too
+        with pytest.raises(ApiError, match="requests are running"):
+            async with slots.slot("a", 1):
+                pass
+    assert slots.held == {}
+    async with slots.slot("a", 1):
+        assert slots.held == {"a": 1}

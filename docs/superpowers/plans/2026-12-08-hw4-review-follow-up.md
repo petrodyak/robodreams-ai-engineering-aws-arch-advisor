@@ -96,8 +96,8 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | S3 | Medium | No limit on the size of a request body; the body is parsed before the key is checked | F94 | done in 40.3 (task 40.3.2) |
 | S4 | Medium | The public example keys of `.env.example` work next to a real model key | — | 40.2 (a warning); Q5 |
 | S5 | Medium | The secret mask needed a label form it did not know; outside the documented list nothing is masked: `sk-ant-…`, `ghp_…`, `password: …`, phones as `(415) 555-2671`, cards with dots, IBANs of other countries | — | 40.2 (the label); done in 40.3 (task 40.3.6) |
-| S6 | Low–Med. | A request cancelled while a model call is in flight settles $0: a client that disconnects in a loop outruns its daily budget | F95 | task 40.4.2 |
-| S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) task 40.6.3, Q6; (b) task 40.4.3; (c) task 40.4.4 |
+| S6 | Low–Med. | A request cancelled while a model call is in flight settles $0: a client that disconnects in a loop outruns its daily budget | F95 | done in 40.4 (task 40.4.2) |
+| S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) task 40.6.3, Q6; (b) done in 40.4 (task 40.4.3); (c) done in 40.4 (task 40.4.4) |
 | S8 | Low | The injection rules are passed by Cyrillic look-alike letters, Russian, German, leetspeak, paraphrase, base64 | — | done in 40.3 (task 40.3.5) |
 | S9 | Low | The link check knows `http(s)://` only: `//host` and `mailto:` pass; the summary of a queued approval never passes the check | — | done in 40.3 (task 40.3.3) |
 | S10 | Low | No check of the `Host` header: a page of another origin can reach a local service through DNS rebinding and use the demo key | — | done in 40.3 (task 40.3.7) |
@@ -138,9 +138,9 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | P9 | Medium | A provider that hangs costs a request its 90 s and ends as a 200 partial answer; the circuit does not hear it | — | task 40.5.5 |
 | P10 | Medium | (suspected) `/v1/ask` without a stream keeps running after its client is gone | — | task 40.5.4 |
 | P11 | Medium | A team's stores are opened by its first request: a broken file is found by a client, not at the start | — | task 40.5.2 |
-| P12 | Medium | Run slots are global (the same as S7c) | — | task 40.4.4 |
+| P12 | Medium | Run slots are global (the same as S7c) | — | done in 40.4 (task 40.4.4) |
 | P13 | Med.–Low | The trace file grows without a bound; nothing backs up the SQLite files | — | task 40.6.6 |
-| P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; tasks 40.4.1, 40.4.5, 40.4.6, 40.5.7, 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
+| P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; ranges, total cap, idempotency: done in 40.4 (tasks 40.4.1, 40.4.5, 40.4.6); tasks 40.5.7, 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
 
 Count: 40 findings. Fixed by 40.2: S1, P1, P4 and parts of S4, S5, P14. By decision only: A9, and
 parts of S4, S7, S11, P7, P14. Everything else has a task.
@@ -154,7 +154,7 @@ working tree of patch 40.3). L6–L9 are what the review of patch 40.3 found and
 |---|---|---|---|---|
 | L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | done in 40.11 (task 40.11.1) |
 | L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | done in 40.11 (task 40.11.1) |
-| L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | task 40.4.7 |
+| L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | done in 40.4 (task 40.4.7) |
 | L4 | Low | `Jobs.get` reads a stored job with `model_validate_json` unguarded: a record of another shape (after a deploy that changes the answer's schema, within `job_ttl_s`) is a 500 on `GET /v1/jobs/{id}` | F111 | task 40.5.8 |
 | L5 | Low | `src/agent/llm.py`, `src/agent/faults.py` and four test files import `httpx2`, which `pyproject.toml` does not declare (it comes with `anthropic`) | F112 | Q11 |
 | L6 | Low | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | F104 | task 40.7.7 |
@@ -451,6 +451,15 @@ file (F93, F94 closed); tell Petro.
 
 ## Unit 40.4 — limits that hold (`hw4-patch-40.4-limits`)
 
+> **As built** (08.12). Two choices differ from the tasks below. Task 40.4.7 (and with it the total
+> cap of 40.4.5) is a `WATCH` / `MULTI` transaction with retries, not a Lua script: the tests run on
+> fakeredis, which has no Lua without `lupa`, and a new dependency changes `uv.lock`, which starts
+> the paid gate (Petro's "Ok, WATCH + MULTI", 08.12). Task 40.4.6 checks the key before the
+> admission, not between the rate limit and the budget: the rate limit and the budget are one call
+> (`admit`), and a repeat must not write a trace line; the bucket of every route (task 40.4.3)
+> still counts a repeat, the key's own rate limit does not. A refused first request takes its mark
+> away, which the task did not say: else its retry would get the id of a job that was never made.
+
 ### Task 40.4.1: The configuration refuses values that cannot work (F103)
 
 **Files:** Modify `src/api/settings.py`. Test `tests/test_api_settings.py`.
@@ -462,9 +471,9 @@ file (F93, F94 closed); tell Petro.
 `0 < alert_failure_share ≤ 1`, `alert_every_s ≥ 1`, and a model validator
 `alert_every_s ≤ alert_window_s`.
 
-- [ ] Test first, parametrised over each field with its bad value: `load_settings` raises
+- [x] Test first, parametrised over each field with its bad value: `load_settings` raises
   `ValidationError` whose text names the field. `test_the_shipped_config_loads`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.2: A cancelled request that reached the model pays a floor (S6, F95)
 
@@ -476,11 +485,11 @@ than the floor spent, `release` settles the floor. $0.001 is about the mean cost
 (`REPORT-hw4.md` §2). A request cancelled before the run started (waiting for a slot, a cache hit)
 settles what it spent, as today.
 
-- [ ] Tests first: `test_a_request_cancelled_inside_a_model_call_settles_the_floor` (a fake model
+- [x] Tests first: `test_a_request_cancelled_inside_a_model_call_settles_the_floor` (a fake model
   that blocks; cancel; the key's spend for the day is 0.001);
   `test_a_request_cancelled_while_waiting_for_a_slot_settles_nothing`;
   `test_a_finished_request_settles_what_it_spent` (not the floor on top).
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.3: Every route with a key has a rate limit; failed keys are throttled (S7b)
 
@@ -497,11 +506,11 @@ request goes on (only the limits that guard spend fail closed; task 40.8.5 write
 `fail:<client host>` when a key is refused (the 401 becomes a 429 past 30 a minute). The stricter
 limit of `/v1/ask` and `/v1/reviews` is unchanged and still applies on top.
 
-- [ ] Tests first: `test_the_job_poll_is_limited` (121 `GET /v1/jobs/x` in one minute: the last is
+- [x] Tests first: `test_the_job_poll_is_limited` (121 `GET /v1/jobs/x` in one minute: the last is
   429); `test_the_page_fits_its_bucket` (Review Focus 2: 60 polls and 20 other calls, none 429);
   `test_failed_keys_are_throttled` (31 wrong keys from one host: the last is 429, not 401);
   `test_the_bucket_for_all_routes_fails_open` (Redis raising: `GET /v1/approvals` is still 200).
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.4: A key holds at most its share of the slots (S7c, P12)
 
@@ -514,10 +523,10 @@ limit of `/v1/ask` and `/v1/reviews` is unchanged and still applies on top.
 refuses `busy` at once when the key already holds `limit` runs, before it waits for a global slot.
 The counters are in the process (one process: task 40.5.3).
 
-- [ ] Tests first: `test_a_key_cannot_hold_every_run_slot` (key A holds 2, its third is `busy` while
+- [x] Tests first: `test_a_key_cannot_hold_every_run_slot` (key A holds 2, its third is `busy` while
   key B is admitted); `test_a_key_cannot_hold_every_job_slot`; `test_the_bench_key_holds_four`
   (loads the shipped `config/api.yaml`); `test_a_slot_is_given_back_after_an_error_and_a_cancel`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.5: The service has one daily cap over all keys (P14)
 
@@ -529,10 +538,10 @@ The counters are in the process (one process: task 40.5.3).
 one Lua script or one pipeline, as the key's is today; either one exhausted is 429
 `budget_exhausted`, and the message names which. $5 is half of the stage's budget (D40).
 
-- [ ] Tests first: `test_the_total_cap_refuses_a_key_that_has_budget_left` (two keys, each within
+- [x] Tests first: `test_the_total_cap_refuses_a_key_that_has_budget_left` (two keys, each within
   its own budget, their sum over the total); `test_a_refused_reservation_takes_nothing_from_either`;
   `test_metrics_show_the_share_of_the_total`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.6: A review can be asked for twice without two jobs (P14)
 
@@ -544,10 +553,10 @@ After the key and the rate limit, before the budget: `SET aaa:idem:<team>:<key> 
 A repeat answers 202 with the first job's id, starts nothing and reserves nothing. Redis down: 503,
 as the jobs already are.
 
-- [ ] Tests first: `test_a_repeated_review_returns_the_first_job` (two POSTs, one job id, the model
+- [x] Tests first: `test_a_repeated_review_returns_the_first_job` (two POSTs, one job id, the model
   called once); `test_the_same_key_of_another_team_is_another_job`;
   `test_a_review_without_the_header_works_as_before`; `test_a_malformed_key_is_422`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.7: A refused reservation is given back or never taken (L3, F110)
 
@@ -557,10 +566,10 @@ as the jobs already are.
 else the sum is returned unchanged), so there is no second call that can fail. `settle` and
 `release` are unchanged.
 
-- [ ] Tests first: `test_a_reservation_over_the_limit_leaves_the_budget_as_it_was` (the key's value
+- [x] Tests first: `test_a_reservation_over_the_limit_leaves_the_budget_as_it_was` (the key's value
   before and after); `test_a_redis_error_after_the_check_cannot_keep_a_reservation` (a fake whose
   second command fails: the answer is 429 or 503, and the stored sum is the one before).
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Checkpoint 40.4
 

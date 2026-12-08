@@ -31,7 +31,7 @@ from redis.exceptions import RedisError
 from src.api.deps import ResourcesDep, require_ready
 from src.api.errors import ApiError
 from src.api.failover import circuit_of
-from src.api.limits import budget_share
+from src.api.limits import TOTAL, budget_share
 from src.api.runs import Resources
 
 log = logging.getLogger("src.api")
@@ -107,6 +107,10 @@ async def _budget_shares(res: Resources) -> dict[str, float]:
             shares[name] = await asyncio.wait_for(
                 budget_share(res.redis, name, daily, now=now), 2
             )
+        # the service's daily cap over all keys (patch 40.4), under the name of its sum: "*"
+        shares[TOTAL] = await asyncio.wait_for(
+            budget_share(res.redis, TOTAL, res.settings.api.daily_usd_total, now=now), 2
+        )
     except (RedisError, TimeoutError, AttributeError) as error:
         log.warning("the budget gauges were not read: %s", error)
     return shares

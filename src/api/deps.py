@@ -4,6 +4,7 @@ Routes receive the resources, the model client and the caller through these func
 replaces any of them with `app.dependency_overrides` (the brief names the model: `get_llm`).
 """
 
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
@@ -12,6 +13,7 @@ from fastapi import Depends, Request
 
 from src.api.auth import Caller, resolve
 from src.api.errors import ApiError
+from src.api.limits import check_requests
 from src.api.runs import NOT_READY_RETRY_S, Admission, Resources, abandon, admit
 from src.api.schemas import AskRequest
 
@@ -46,10 +48,36 @@ def require_ready(res: ResourcesDep) -> None:
         raise ApiError(503, "not_ready", message, retry_after=NOT_READY_RETRY_S)
 
 
-def get_caller(request: Request, res: ResourcesDep) -> Caller:
-    return resolve(
-        res.settings.keys, res.settings.demo_key_name, request.headers.get("X-API-Key")
+async def get_caller(request: Request, res: ResourcesDep) -> Caller:
+    """The caller of the request, counted in its key's bucket for every route (patch 40.4).
+
+    A refused key is counted in the bucket of the client's host: past `failed_keys_per_minute` the
+    401 becomes a 429, so keys cannot be guessed at the speed of the network. `/v1/ask` and
+    `/v1/reviews` keep their own, stricter limit on top (`check_rate` in the admission).
+    """
+    api = res.settings.api
+    now = time.time()
+    try:
+        caller = resolve(
+            res.settings.keys,
+            res.settings.demo_key_name,
+            request.headers.get("X-API-Key"),
+        )
+    except ApiError as refused:
+        if refused.status == 401:
+            host = request.client.host if request.client else "unknown"
+            await check_requests(
+                res.redis, f"fail:{host}", api.failed_keys_per_minute, now=now
+            )
+        raise
+    # never below the key's own rate: the bucket of every route must not cut the `bench` key's 600
+    # a minute of `/v1/ask` down to 120 (review of patch 40.4)
+    every_route = max(
+        api.requests_per_minute_all,
+        res.settings.limits_for(caller.name).requests_per_minute,
     )
+    await check_requests(res.redis, f"key:{caller.name}", every_route, now=now)
+    return caller
 
 
 CallerDep = Annotated[Caller, Depends(get_caller)]

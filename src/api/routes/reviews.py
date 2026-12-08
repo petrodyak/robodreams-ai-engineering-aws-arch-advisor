@@ -5,24 +5,75 @@ in the request, so a refusal is an HTTP error and never a failed job. Its run is
 gets the agent's own limits (`config/agent.yaml`, longer than a question's) and never touches the
 answer cache, because the admission is made without it. If the job's record cannot be written, the
 admission is abandoned (its reservation given back) and the request answers 503 `not_ready`.
+
+**`Idempotency-Key`** (patch 40.4, P14): an optional header, 1–64 characters of `[A-Za-z0-9_-]`
+(else FastAPI's 422). Before the admission the route writes `aaa:idem:<team>:<key> = <job id>`
+with `SET NX`, kept as long as a job record (`job_ttl_s`). A repeat of the key within the team
+answers 202 with the first job's id and its status, and starts nothing, reserves nothing and writes
+no trace line; the bucket of every route (`get_caller`) still counts it, the key's rate limit does
+not (it is in the admission). A first request that is then refused (rate limit, budget, busy, a
+record not written) takes its mark away, so the client's retry with the same key is admitted, not
+pointed at a job that does not exist. Redis down: 503 `not_ready`, as the jobs already are.
 """
 
 import json
+import logging
 import uuid
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
 from src.agent.tools import execute
 from src.api.approvals import registry_busy
+from src.api.auth import Caller
 from src.api.deps import CallerDep, LlmDep, ResourcesDep, trace_id_of
 from src.api.errors import ApiError
 from src.api.jobs import REVIEW_QUESTION, Job
-from src.api.runs import NOT_READY_RETRY_S, abandon, admit, handle_ask
+from src.api.limits import PREFIX
+from src.api.runs import NOT_READY_RETRY_S, Resources, abandon, admit, handle_ask
 from src.api.schemas import ReviewRequest
 
 router = APIRouter()
+log = logging.getLogger("src.api")
+
+IDEMPOTENCY_KEY = r"^[A-Za-z0-9_-]{1,64}$"
+IdempotencyKey = Annotated[
+    str | None, Header(alias="Idempotency-Key", pattern=IDEMPOTENCY_KEY)
+]
+
+
+def _not_ready(what: str) -> ApiError:
+    return ApiError(
+        503,
+        "not_ready",
+        f"{what}; try again shortly",
+        retry_after=NOT_READY_RETRY_S,
+    )
+
+
+async def _mark(res: Resources, mark: str, job_id: str) -> str | None:
+    """None when this request is the key's first; else the id of the first job."""
+    for _ in range(3):  # the first mark may expire between the SET and the GET
+        if await res.redis.set(mark, job_id, nx=True, ex=res.settings.api.job_ttl_s):
+            return None
+        first = await res.redis.get(mark)
+        if first is not None:
+            return first.decode() if isinstance(first, bytes) else first
+    raise RedisError("the idempotency mark kept changing")
+
+
+async def _unmark(res: Resources, mark: str, job_id: str) -> None:
+    """A refused first request takes its mark away; only its own, never a later one's."""
+    try:
+        held = await res.redis.get(mark)
+        if (held.decode() if isinstance(held, bytes) else held) == job_id:
+            await res.redis.delete(mark)
+    except (
+        RedisError
+    ) as error:  # the mark expires with job_ttl_s; until then a repeat gets a 404
+        log.warning("idempotency mark %s was not taken away: %s", mark, error)
 
 
 @router.post("/reviews", status_code=202)
@@ -32,12 +83,43 @@ async def review(
     caller: CallerDep,
     res: ResourcesDep,
     llm: LlmDep,
+    idempotency_key: IdempotencyKey = None,
 ) -> JSONResponse:
     if llm is None:
         raise ApiError(
             503, "not_configured", "no model key is set: the service cannot answer"
         )
     job_id = uuid.uuid4().hex
+    if idempotency_key is None:
+        return await _start(request, body, caller, res, llm, job_id)
+    mark = f"{PREFIX}idem:{caller.team}:{idempotency_key}"
+    try:
+        first = await _mark(res, mark, job_id)
+        if first is not None:
+            job = await res.jobs.get(first, caller.team)
+    except RedisError:
+        raise _not_ready("the review could not be checked for a repeat") from None
+    if first is not None:  # a repeat: the first job, whatever became of it
+        status = (
+            "queued" if job is None else job.status
+        )  # None: its record is not written yet
+        return JSONResponse({"job_id": first, "status": status}, status_code=202)
+    try:
+        return await _start(request, body, caller, res, llm, job_id)
+    except BaseException:
+        await _unmark(res, mark, job_id)
+        raise
+
+
+async def _start(
+    request: Request,
+    body: ReviewRequest,
+    caller: Caller,
+    res: Resources,
+    llm: Any,
+    job_id: str,
+) -> JSONResponse:
+    """The admission and the job: the review as it was before `Idempotency-Key`."""
     adm = await admit(
         REVIEW_QUESTION.format(architecture_id=body.architecture_id),
         caller,
@@ -55,18 +137,14 @@ async def review(
             trace_id=adm.trace.trace_id,
             # a job cancelled before its run (shut-down) gives its reservation back
             on_end=lambda error: abandon(adm, res, error),
+            key_limit=res.settings.limits_for(caller.name).max_jobs,
         )
     except BaseException as error:
         if not isinstance(error, RedisError):
             await abandon(adm, res, error)
             raise
         # the refusal the client gets, so the trace, the log and the metrics say 503, not a bug
-        refused = ApiError(
-            503,
-            "not_ready",
-            "the job could not be recorded; try again shortly",
-            retry_after=NOT_READY_RETRY_S,
-        )
+        refused = _not_ready("the job could not be recorded")
         await abandon(adm, res, refused)
         raise refused from None
     return JSONResponse({"job_id": job.id, "status": job.status}, status_code=202)
@@ -77,12 +155,7 @@ async def get_job(job_id: str, caller: CallerDep, res: ResourcesDep) -> Job:
     try:
         job = await res.jobs.get(job_id, caller.team)
     except RedisError:
-        raise ApiError(
-            503,
-            "not_ready",
-            "the job store is not reachable; try again shortly",
-            retry_after=NOT_READY_RETRY_S,
-        ) from None
+        raise _not_ready("the job store is not reachable") from None
     if job is None:
         raise ApiError(404, "not_found", f"no job {job_id} for your team")
     return job
