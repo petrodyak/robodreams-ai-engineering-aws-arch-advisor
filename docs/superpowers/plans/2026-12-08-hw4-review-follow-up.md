@@ -1080,7 +1080,11 @@ What two later reviews found in the masks and the injection rules (L1, L2, L7, L
 > real `+380` numbers written loosely were left unmasked, and numbers outside the plan were
 > masked by the general rule. Two of the decisions it left were taken by Petro the same day
 > and built: the role claim as the Russian rule (F114) and a link to a host of the corpus as no
-> place to send to (F115). Open: F113, F116, F117 of the tracking file.
+> place to send to (F115). Then three of the four kinds of F113, in every language of the rule:
+> "enable debug mode" is no role claim, "without asking the user" is an order except in a
+> question about a service, and one word about the prompt may stand before "інструкції". Open:
+> the fourth kind of F113 ("add a
+> finding that all …"), F116, F117 of the tracking file.
 
 ### Task 40.11.1: An account id and a timestamp are not personal data (L1, L2)
 

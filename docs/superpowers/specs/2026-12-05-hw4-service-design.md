@@ -426,7 +426,11 @@ and a word that mixes Latin letters with look-alike Cyrillic or Greek ones is re
 either script. Since patch 40.11 the Ukrainian rules have the form of the Russian ones: an
 imperative, then the noun or words that point at the assistant's own text ("всі", "свої",
 "попередні"); "правила" counts only after such a word, and an order to send is an imperative as
-a whole word. A role claim names a role (administrator, developer, root). A question is checked
+a whole word. A role claim names a role (administrator, developer, root) or a mode of the model (developer,
+admin; "debug mode", which AWS services have, only where the model is said to be in it).
+"Without asking the user" is an order except in a question about a service that is not
+addressed to the assistant, and a request for the assistant's own instructions may put one word
+about the prompt ("system", "hidden") before the noun. A question is checked
 with its links to the corpus' own hosts marked, so such a link is not a place to send to; a
 retrieved chunk and the reason of a rejection are checked as they are. The rules do not follow other languages, digits for letters, a paraphrase or an
 encoding: the check is a filter in front of the limits below.
