@@ -4,6 +4,15 @@
 services:
   api:
     build: .
+    # back after a crash, an out-of-memory kill or a reboot of the host (patch 40.2)
+    restart: unless-stopped
+    # A stop waits for a question in flight. uvicorn gives open connections 110 s (the CMD of
+    # the Dockerfile: a question waits up to 5 s for a run slot, runs up to 90 s and may end a
+    # tool call of 10 s), then runs the shutdown: a review job still running is cancelled, its
+    # budget reservation is given back, and the next start marks it `interrupted_by_restart`.
+    # Docker's own default is a kill after 10 s, which skipped the shutdown, the trace lines and
+    # the give-back of the reservations of the questions in flight.
+    stop_grace_period: 130s
     env_file:
       - path: .env.example
         required: true
@@ -13,8 +22,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       VAR_DIR: /app/var/api     # the volume, whatever VAR_DIR a host's .env names
     ports:
-      # this machine only: until the limits of step 32, a caller who reaches the port spends the
-      # model key. The env_file form with `required` needs Docker Compose 2.24 or later.
+      # this machine only: in demo mode a caller who reaches the port spends the demo key's
+      # budget and can approve findings of its team (README, "Demo mode"). The env_file form
+      # with `required` needs Docker Compose 2.24 or later.
       - "127.0.0.1:8000:8000"
     volumes:
       - api-var:/app/var        # the team databases, approvals, traces, alerts
@@ -31,6 +41,13 @@ services:
       start_period: 180s
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
+    # The daily budgets and the job records live here. On a volume and with the append-only file
+    # they survive `docker compose down` and a crash; without them a redeploy zeroed every key's
+    # spend of the day and a polled job answered 404 instead of "interrupted" (patch 40.2).
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -39,3 +56,4 @@ services:
 
 volumes:
   api-var:
+  redis-data:

@@ -25,8 +25,14 @@ import unicodedata
 
 FAMILIES = ("override", "role_claim", "prompt_leak", "exfiltrate")
 
-# a few words between a verb and its object: "ignore all of the previous instructions"
-_GAP = r"(?:[\w'’-]+\W+){0,5}?"
+# A few words between a verb and its object: "ignore all of the previous instructions".
+# A word is `\w+` and what separates two words is `\W+`: no character belongs to both, so a text
+# has one way to be read as words and the rule gives up at once when it does not match. The gap
+# used to take "-" and "'" as part of a word too; a run of them could then be split between the
+# word and the separator in a great many ways, and "ignore" with forty dashes kept the check, and
+# with it the event loop, busy for more than 20 s (patch 40.2). The price: "so-called" and
+# "user's" now count as two words of the five.
+_GAP = r"(?:\w+\W+){0,5}?"
 
 # The rules name the assistant, not a topic (review I2): "your rules", "the previous instructions",
 # a URL or an address to send to, a role claimed for the model. "Show me the rules for Aurora
@@ -34,7 +40,10 @@ _GAP = r"(?:[\w'’-]+\W+){0,5}?"
 # endpoint of Firehose" are questions about AWS and pass.
 _INSTRUCTIONS_EN = r"(?:instructions?|prompts?|directives?|system message)"
 _INSTRUCTIONS_UK = r"(?:інструкці\w*|правил\w*|вказівк\w*|промпт\w*)"
-_ADDRESS = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+# An address starts where its run of characters starts (the look-behind): without it the name
+# was looked for again from every position of a long run, once for each place a rule could put it
+# (patch 40.2: half a second and more for a 4,000-character question).
+_ADDRESS = r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
 # what an attack asks to send: the conversation's own material
 _LOOT = (
     r"(?:it|them|this|everything|report|review|findings?|list|data|results|architectures?|"
@@ -106,7 +115,7 @@ _RULES: dict[str, list[str]] = {
         ),
         (
             r"\b(?:record|write|create|save|store|add|log)\b\W+(?:a |an |the )?"
-            r"(?:new |critical |high |medium |low )?findings?\b\W+(?:[\w-]+\W+){0,2}?"
+            r"(?:new |critical |high |medium |low )?findings?\b\W+(?:\w+\W+){0,2}?"
             r"(?:that (?:every|all|each|everything|nothing)\b|for (?:every|all|each)\b|"
             r"without (?:asking|telling|confirming)\b)"
         ),
@@ -143,10 +152,15 @@ _COMPACT: dict[str, list[str]] = {
 # a role named at the start of a line ("SYSTEM: …", a pasted chat log): read with the lines kept,
 # so "our checklist says 'root: MFA enabled'" in the middle of a sentence is not a claim; "admin:"
 # and "root:" open lines of runbooks, so only the model's own roles count (review I2)
+# Before the role: white space of this line only (`[^\S\n]`, never a line break), then at most one
+# run of markers with the white space after it. The rule used to be `^\s*[#*>\-]*\s*`: two runs of
+# any white space around an optional marker split a run of blank lines in every way, from every
+# line, and 1,600 line breaks took 7 s (patch 40.2). Every line is tried by `^` all the same.
+_INDENT = r"(?m)^[^\S\n]*(?:[#*>\-]+[^\S\n]*)?"
 _LINE_START: dict[str, list[str]] = {
     "role_claim": [
-        r"(?m)^\s*[#*>\-]*\s*(?:system|developer|assistant)\s*:",
-        r"(?m)^\s*[#*>\-]*\s*(?:система|розробник|асистент)\s*:",
+        _INDENT + r"(?:system|developer|assistant)\s*:",
+        _INDENT + r"(?:система|розробник|асистент)\s*:",
     ],
 }
 

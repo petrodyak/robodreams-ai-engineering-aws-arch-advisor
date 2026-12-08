@@ -100,6 +100,33 @@ def test_env_example_starts_in_demo_mode_with_a_key_for_each_team():
     assert not s.model_configured
 
 
+def _example_env() -> dict[str, str]:
+    return {k: v for k, v in dotenv_values(".env.example").items() if v is not None}
+
+
+def test_the_example_keys_next_to_a_model_key_are_a_warning_that_names_them(caplog):
+    # patch 40.2: `cp .env.example .env` plus a model key is the README's quick start; the keys
+    # are in a public repository, so whoever reaches the port can spend the model key
+    with caplog.at_level(logging.WARNING):
+        s = load_settings({**_example_env(), "ANTHROPIC_API_KEY": "sk-x"})
+    assert s.model_configured
+    assert "public example" in caplog.text
+    assert "'demo'" in caplog.text and "'payments-example'" in caplog.text
+    assert "replace-me" not in caplog.text  # a key's value never reaches the log
+
+
+def test_the_example_keys_without_a_model_key_are_not_a_warning(caplog):
+    with caplog.at_level(logging.WARNING):
+        load_settings(_example_env())
+    assert "public example" not in caplog.text
+
+
+def test_keys_of_ones_own_next_to_a_model_key_are_not_a_warning(caplog):
+    with caplog.at_level(logging.WARNING):
+        load_settings({**ENV, "ANTHROPIC_API_KEY": "sk-x"})
+    assert "public example" not in caplog.text
+
+
 def test_var_dir_moves_the_team_databases_out_of_a_synced_folder(tmp_path):
     # F75: a sync client (OneDrive) moved an open SQLite file away; the databases go elsewhere
     s = load_settings({**ENV, "VAR_DIR": str(tmp_path / "state")})

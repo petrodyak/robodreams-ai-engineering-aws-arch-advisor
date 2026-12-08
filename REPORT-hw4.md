@@ -28,7 +28,8 @@ make serve FAULTS=503:model                  # every model call fails before the
   millisecond. With the cache on, a repeated question is answered in under a second.
 - **Cost:** **$0.83 per 1,000 requests** (was $0.93). Input tokens are half of it, though output
   costs five times more per token: a request sends about 4,000 fresh input tokens and reads
-  8,500 more from the provider's cache. Embedding and rerank are local, 0.34 s of CPU a request.
+  8,500 more from the provider's cache. Embedding and rerank are local, 0.34 s a request (wall-clock
+  time around the two calls, §2.2).
 - **Optimisation:** the plan aimed at −30 %; one step, `effort` medium → low, gave **−10.4 %**
   and faster answers, with the HW 3 task set at **0.932** (gate ≥ 0.85) and no action without
   permission. `k` 5 → 3 was tried and rejected: −12.5 %, but the architecture reviews lost their
@@ -60,15 +61,19 @@ stable estimate.
 | baseline, four in flight | 29 | 2891 | 5583 | 4669 | 8950 | 2384 | 4653 | `evals/bench/results/2026-12-06-baseline-concurrency-4-summary.json` |
 | baseline, cache on (30 hits of 60) | 59 | 3158 | 6077 | 795 | 8563 | 2543 | 4736 | `evals/bench/results/2026-12-06-baseline-cache-on-summary.json` |
 
-Four requests in flight are no slower than one (end to end p50 4.7 s against 5.0 s): the local
-embedding and rerank run in a thread, so they do not hold the event loop (ADR-0015). With the
+Four requests in flight were no slower than one (end to end p50 4.7 s against 5.0 s) in one pass of
+30 requests: the local embedding and rerank run in a thread, so they do not hold the event loop
+(ADR-0015). Four is `max_concurrent_runs`, so no request waited for a run slot and none got 503
+`busy`: the pass says nothing about a load above four. With the
 cache on, TTFT counts only the misses (a hit has no `token` event), and end to end p50 over both
 passes falls to 0.8 s.
 
 ### 2.2 Where the time goes: trace stages, milliseconds per request
 
 The mean of each stage over every traced request; a `model` and a `tool` stage sum the calls of
-one request. Local CPU in seconds per request.
+one request. The last two rows are the local embedding and rerank in seconds per request: wall-clock
+time around the two calls (`time.perf_counter`), not CPU time, which is higher when the reranker
+uses more than one thread.
 
 | Stage | baseline | `effort: low` | From |
 |---|---|---|---|
@@ -79,8 +84,8 @@ one request. Local CPU in seconds per request.
 | critic | 1 | 1 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
 | output guardrail | 0 | 0 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
 | **total** | 4999 | 4157 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
-| local embedding, CPU s | 0.007 | 0.007 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
-| local rerank, CPU s | 0.34 | 0.334 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
+| local embedding, s (wall clock) | 0.007 | 0.007 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
+| local rerank, s (wall clock) | 0.34 | 0.334 | `evals/bench/results/2026-12-06-baseline-summary.json` `evals/bench/results/2026-12-07-effort-low-summary.json` |
 
 The model is 91 % of a request before the change and 90 % after it; nothing on the service's side
 is worth optimising before the model's own time.
@@ -207,8 +212,11 @@ documents only, and no approval was proposed.
 
 ## 6. Observability: the trace, the metrics, the alert
 
-Every request writes one trace line (`var/traces/api.jsonl`, mirrored to Langfuse when its keys
-are set) with its stages, as in §2.2; one JSON log line without the question or the answer;
+Every question, stream and review job writes one trace line (`var/traces/api.jsonl`, mirrored to
+Langfuse when its keys are set) with its stages, as in §2.2, and one JSON log line without the
+question or the answer. The other routes (a job's status, the approvals and a decision on one, the
+list of architectures) and a request refused before its admission (401, 422, 503 `not_ready`
+while the index loads) write neither and are not in the request counters; uvicorn's access log has them.
 `/metrics` gives latency, traffic, errors and saturation in the Prometheus format. The one alert,
 `provider_failure_rate`, fires when more than 20 % of the model calls of the last five minutes
 failed, with at least five calls, and says what to do. It fired in the recorded outage of §7:
@@ -217,7 +225,11 @@ failed, with at least five calls, and says what to do. It fired in the recorded 
 |---|---|---|---|---|---|
 | `var/alerts.jsonl` of the run | firing | 2026-12-06T20:31:14.031973+00:00 | 5 | 1.0 | `evals/failover/2026-12-06-alerts.jsonl` |
 
-It fired once, at the fifth failed model call, and was not repeated while the outage lasted. The
+It fired once, at the fifth failed model call, and was not repeated while the outage lasted. A
+`resolved` line means the window no longer meets the condition, not that the provider is back:
+while the circuit is open only the probes are model calls, and with no request there is no probe,
+so on a quiet service the window can fall under five calls during the outage. The next question
+is the probe: its answer, or a new `firing` line, says whether it is over. The
 `resolved` line is not in the recording: the failure window lives in the process, and a restart
 without the fault starts empty. Resolving is shown by the fake-clock test
 `test_it_resolves_once_when_the_window_moves_on` (`tests/test_api_alerts.py`).
@@ -244,7 +256,8 @@ seconds (`evals/failover/README.md` has the steps).
 - The new questions got **503 `provider_unavailable` with `Retry-After: 30`**, never a 500. After
   the third failed call in a row the circuit opened: requests were refused in 2 ms with no model
   call, and every ≈ 30 s one probe was let through (3 s) and failed.
-- At the end `/metrics` showed `aaa_circuit_open 1` and six provider 5xx errors.
+- At the end `/metrics` showed `aaa_circuit_open 1` and six provider 5xx errors. That was read from
+  the terminal: the committed log has the `GET /metrics` request line, not the body.
 
 ## 8. What failed, and what is open
 
@@ -254,6 +267,17 @@ seconds (`evals/failover/README.md` has the steps).
   task does not expect. t12 and t32 fail in most runs (every run of 07.12; t12 passed in one run
   of 05.12, t32 in one run of HW 3; t32 is in `REPORT-hw3.md`, §4.1).
 - **No `resolved` alert line in the recording** (§6); a test shows it.
+- **A review of the service on 07.12** by three agents (security, architecture, production
+  readiness) found one serious defect and several gaps around the process; patch 40.2 fixed
+  these. A question of "ignore" and forty dashes kept the injection check, and with it the
+  event loop, busy for more than 20 s; the review of the patch itself found the same defect
+  in two more rules (1,600 line breaks took 7 s). The slowest 4,000-character input of the test
+  now takes under 10 ms, and the check runs after the rate limit; a secret key under the label AWS itself prints was not masked; a stop killed a
+  question in flight after 10 s, and nothing restarted the service after a crash; Redis kept the
+  budgets on no named volume, so `down` and `up` reset them; the public example keys next to a model key gave no warning; five
+  passages of this report said more than the evidence did (§1, §2.1, §2.2, §6, §7). What the review
+  found and the patch left is F93–F103 of the findings table; the registry of all 40 findings and
+  the plan for the rest is `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`.
 - **Recorded, not fixed** (the findings table of `docs/hw4-implementation-steps.md`): the
   benchmark counts a failed row as $0 (F87); a cached "not found" answer is not counted as one
   (F82); a slow probe can let a second one through the circuit (F83); a page opened during the

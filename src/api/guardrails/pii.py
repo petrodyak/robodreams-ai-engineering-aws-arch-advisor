@@ -55,8 +55,14 @@ _Rule = tuple[str, re.Pattern[str], int, Callable[[str], bool] | None]
 RULES: tuple[_Rule, ...] = (
     (
         "SECRET",
+        # The label, then what joins it to the value, then 40 characters of the base64 alphabet.
+        # The label is "secret" with the words AWS puts around it, in any of its spellings
+        # (patch 40.2: "AWS Secret Access Key: …" of the console, "secret_key = …",
+        # `"SecretAccessKey": "…"` of an STS answer); before the patch only `secret` directly
+        # before the value was a label. "_" may come before it, a letter or a digit may not.
         re.compile(
-            r"(?i)\b(?:aws_secret_access_key|secret)(?:\s*[:=]\s*[\"']?|\s+)"
+            r"(?i)(?<![A-Za-z0-9])(?:aws[ _-]?)?secret(?:[ _-]?access)?(?:[ _-]?key)?"
+            r"(?:[\"']?\s*[:=]\s*[\"']?|\s+(?:is\s+)?[\"']?)"
             r"([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])"
         ),
         1,

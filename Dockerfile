@@ -41,4 +41,8 @@ RUN .venv/bin/python -m src.api.warm
 
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
-CMD ["uvicorn", "src.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+# After SIGTERM uvicorn waits for open connections before it runs the application's shutdown, by
+# default with no limit. 110 s is over the longest question: run_wait_s (5) for a slot,
+# ask_max_seconds (90), and a tool call that began just before the time ran out (tool_timeout_s,
+# 10). compose.yaml gives the container 130 s before the kill, so the shutdown runs (patch 40.2).
+CMD ["uvicorn", "src.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "110"]

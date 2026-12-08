@@ -644,7 +644,14 @@ FastAPI's own 422 (`{"detail": [...]}`).
   (`.github/workflows/image.yml`): `docker compose up --build --wait` on a clean checkout with
   `.env.example` only, then `scripts/smoke_service.py` and a check that the service runs as a
   non-root user. No paid question is asked in CI. The port is published on `127.0.0.1` only: the demo key needs no key at all,
-  and its limits below bound what a caller who reaches it can spend, not who can.
+  and its limits below bound what a caller who reaches it can spend, not who can. Both services
+  restart after a crash or a reboot (`restart: unless-stopped`). A stop waits for a question in
+  flight: uvicorn gives open connections 110 s, so the question ends, writes its trace line and
+  settles its budget reservation; then the shutdown cancels a review job still running and gives
+  its reservation back (the next start marks it `interrupted_by_restart`); the container has
+  130 s before the kill. Redis keeps the budgets and the job records on the volume `redis-data`
+  with its append-only file, so `docker compose down` and `up` do not reset a key's spend of the
+  day (`down -v` does).
 - **Limits per key** (`config/api.yaml`, in Redis). A key may send `requests_per_minute` requests
   a minute (a fixed one-minute window) and spend `daily_usd` a UTC day; above either the request is
   429 `rate_limited` or `budget_exhausted` with a `Retry-After`. Before a run the request reserves
@@ -677,7 +684,10 @@ FastAPI's own 422 (`{"detail": [...]}`).
   The traces stay in `var/traces/` of the checkout: they are only appended to, which a sync client
   disturbs less, but a line written to a file it has just moved would be lost.
 - **Keys.** `API_KEYS` in `.env` holds `name:key:team` entries, each key at least 16 characters;
-  the service keeps only a hash of each key, and only the key's name reaches logs and traces. With `DEMO_KEY_NAME` set, a request
+  the service keeps only a hash of each key, and only the key's name reaches logs and traces. The
+  keys of `.env.example` are public: with one of them still in `API_KEYS` next to a model key the
+  service starts and logs a warning that names it; before the port is published anywhere but
+  `127.0.0.1`, replace them and empty `DEMO_KEY_NAME`. With `DEMO_KEY_NAME` set, a request
   without a key is the demo key's request; its team is the *sandbox*, rebuilt from
   `data/api/memory/<team>.json` at every start (its old files are kept as `.prev`).
 - **A clean clone** starts from `.env.example`: demo mode on, example keys for both teams, no
@@ -802,15 +812,17 @@ FastAPI's own 422 (`{"detail": [...]}`).
   included: a person reads it before anything is written. What the input check misses is limited in code all the same: retrieved
   text is data (ADR-0011), and the critic checks the answer's citations and numbers.
 - **Observability** (spec §11).
-  - *Trace.* Every request writes one line to `var/traces/api.jsonl` (mirrored to Langfuse when its
+  - *Trace.* Every question, stream and review job writes one line to `var/traces/api.jsonl` (mirrored to Langfuse when its
     keys are set) under the id of its `X-Trace-Id` header, refusals included. Its `stages` list
     says where the time went, each with its start and duration in milliseconds and its decision:
     `rate_limit`, `guard_input` (masks made, blocked), `cache` (hit), one `model` per call (tokens,
     cost, time to first token, attempts, backoff), one `tool` per call (a search split into
     `embed_ms`, `retrieve_ms`, `rerank_ms`), `critic`, `guard_output` (links removed), `total`.
     Lines written before step 35 have no `stages`; the readers do not need it.
-  - *Log.* One JSON line per request on standard output (logger `api.request`): trace id, key
-    name, endpoint, status, duration, cost, stop reason. No question and no answer.
+  - *Log.* One JSON line per question, stream and review job on standard output (logger
+    `api.request`): trace id, key name, endpoint, status, duration, cost, stop reason. No question
+    and no answer. A job's status, the approvals, a decision on one and the list of architectures
+    write no trace line and no log line of this kind; uvicorn's access log has them.
   - *Metrics.* `GET /metrics` (no key) in the Prometheus text format, by the four signals:
     latency (`aaa_request_seconds`, `aaa_ttft_seconds`, `aaa_stage_seconds`), traffic
     (`aaa_requests_total`, `aaa_tokens_total`, `aaa_cost_usd_total`), errors
@@ -828,7 +840,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
     | Condition | more than 20 % of the model calls of the last five minutes failed, with at least five calls in them (`config/api.yaml`); evaluated every 30 s; it fires once when this becomes true and writes one `resolved` line when it clears |
     | What counts | each model call once, after its retries; a failure is the provider's (429, 5xx, a timeout, a broken connection, or its timeouts using up the request's time); a refused model key or a bug is not |
     | Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set |
-    | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker, below); if it lasts, raise `cache_ttl_s` and tell the clients; the `resolved` line says when it is over |
+    | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker, below); if it lasts, raise `cache_ttl_s` and tell the clients. The `resolved` line says the window no longer meets the condition: on a quiet service that can happen while the provider is still down (while the circuit is open only its probes are model calls, and with no request there is no probe). The next question is the probe: its answer, or a new `firing` line, says whether it is over |
 - **Fallback** (spec §12, `src/api/failover.py`). A model call that fails with a 429, a 5xx, a
   timeout or a broken connection is retried with backoff as in HW 3. When the retries are spent the
   request does not fail with a 500; in this order:

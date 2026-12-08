@@ -31,6 +31,12 @@ SECRET_40 = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
         ("UA213223130000026007233566001", "IBAN"),
         ("AKIAIOSFODNN7EXAMPLE", "AWS_KEY"),
         (f"aws_secret_access_key = {SECRET_40}", "SECRET"),
+        # patch 40.2: the label as the AWS console, the CLI and the STS answer write it
+        (f"AWS Secret Access Key: {SECRET_40}", "SECRET"),
+        (f"my secret access key is {SECRET_40}", "SECRET"),
+        (f"secret_key = {SECRET_40}", "SECRET"),
+        (f"export AWS_SECRET_ACCESS_KEY={SECRET_40}", "SECRET"),
+        (f'"SecretAccessKey": "{SECRET_40}"', "SECRET"),
     ],
 )
 def test_each_kind_is_caught(text, kind):
@@ -71,6 +77,9 @@ def test_a_secret_keeps_its_label():
         "arn:aws:iam::380671234567:role/x",  # review M7: an account id in an ARN, not a phone
         "arn:aws:iam::067123456789:role/x",
         "a key AKIAIOSFODNN7 is too short",
+        # patch 40.2: a Secrets Manager ARN and a 40-character name with no label are not secrets
+        "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/orders-db-AbCdEf",
+        f"the object key {SECRET_40} in the bucket",
         "see https://docs.aws.amazon.com/wellarchitected/latest/framework/rel_backing_up_data.html",
     ],
 )

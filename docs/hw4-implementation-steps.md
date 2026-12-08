@@ -92,7 +92,8 @@ the plan under the same number.
 | 38 | The page | `hw4-step-38-web-page` | — (course project) | 10.12 | ✅ PR #77 (9173407) |
 | 39 | `REPORT-hw4.md`, README, the clean-clone check, the hand-in | `hw4-step-39-report` | repository (2) | 10.12 | ✅ PR #78 (d116511) |
 | 40 | Course project: the problem and the README's Start here, evals on the final version, the end-to-end scenario, `REPORT-Course-Project.md`, the pitch | `hw4-step-40-course-project` | course project (40 + 1) | 10.12 | ✅ PR #79 (e0f1185) |
-| 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | 🔄 PR #80 |
+| 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | ✅ PR #80 (35a584d) |
+| 40.2 | Patch: six fixes after a review of the service by three agents (security, architecture, production readiness): the injection check's backtracking, its place after the rate limit, the label of a secret, restart and stop of the container, Redis on a volume, a warning for the example keys; five passages of `REPORT-hw4.md` reworded | `hw4-patch-40.2-review-fixes` | — | 10.12 | 🔄 `hw4-patch-40.2-review-fixes` |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -947,6 +948,43 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 - **Tests:** 1430 before the step, 1437 after it: the report test for both reports, and
   `tests/test_course_project_scripts.py` (5).
 
+### Patch 40.2 — fixes after the review of the service
+
+- **Branch:** `hw4-patch-40.2-review-fixes` from `origin/hw4` after PR #80.
+- **The review** (07.12, Petro's request): three subagents read the service without changing it,
+  one for security defects, one for architecture patterns, one for production readiness. One
+  serious defect (the next bullet); tenant isolation, the approval gate and the page held. Their reports are not in
+  the repository; what the patch left is F93–F103 (section 6), and F43 was confirmed as still open.
+- **The plan for the rest** (Petro, 08.12: every finding is to be fixed):
+  `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`. Its section 1 is the registry of
+  all 40 findings (11 security, 15 architecture, 14 production readiness) with the status of each;
+  the work is units 40.3–40.9 (40.10 on a decision), one branch and one PR each, and ten decisions
+  wait for Petro (its section 3). No code of those units is in this patch.
+- **The injection check** took more than 20 s on "ignore" and forty dashes: the gap of a rule let
+  "-" and "'" be part of a word and a separator at once, and the rule tried every split. A word is
+  now `\w+`, a separator `\W+`. The price: "so-called" counts as two of the gap's five words, so
+  an attack with more than five such words in a gap is missed (no eval case changes).
+  `admit` runs the check after the rate limit.
+- **The review of the patch** (a fresh subagent) found the same defect in two rules the patch had
+  not touched: a role at the start of a line (1,600 line breaks took 7 s) and an address to send
+  to (0.4–1.3 s). Both fixed; the slowest 4,000-character input of the timing test takes under
+  10 ms. It also corrected three sentences of the patch's own docs and the stop window (95 s was
+  under the longest question once the wait for a run slot and a last tool call are counted).
+- **A secret** is masked under the labels AWS writes ("AWS Secret Access Key: …", `secret_key = …`,
+  `"SecretAccessKey": "…"`); before, only `secret` directly before the value was a label.
+- **The container:** `restart: unless-stopped`; uvicorn waits 110 s for open connections and the
+  container has 130 s (Docker's default kill after 10 s lost the trace lines and left the
+  reservations of the questions in flight booked); Redis on the volume `redis-data` with the
+  append-only file.
+- **The example keys** next to a model key are a warning, not a refusal: `cp .env.example .env`
+  plus a model key is the README's quick start, and the port is on 127.0.0.1.
+- **`REPORT-hw4.md`:** "CPU s" is wall-clock time; the four-in-flight pass says nothing above four;
+  only questions, streams and jobs are traced and logged; a `resolved` line is not "the provider
+  is back"; the `/metrics` body of the outage was read from the terminal.
+- **Tests:** 1437 before the patch, 1465 after it. No paid run; `make guardrail-eval` as on
+  `hw4` (attacks blocked 88 % of 17, normal 0 % of 30). The compose changes are checked as text
+  here and by `image.yml` on the pull request: the laptop has no Docker.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1001,6 +1039,17 @@ it or the reason it stays open.
 | F90 | A page opened while the index loads keeps "not available" in the architecture list until it is reloaded (the list is read once, at load) | step 38 review (M6) | — | open: a reload fixes it |
 | F91 | Refreshing the pending approvals (after a run or a decision) rebuilds the list and drops a reject reason being typed in another item | step 38 review (M9) | — | open: one demo user at a time |
 | F92 | t12 (a question about Azure Data Factory, outside the corpus) fails on wording in all three final runs of step 40: the agent refuses without a search ("I can't help with Azure Data Factory … the documentation I search is AWS-only"; run 5: "I can't answer this from my sources … it has nothing on Azure"), and the check's phrase list has neither "can't help" nor "can't answer". The task already allows no search (no `tools_called` check), so only the phrase list fails. The refusal is right, though it states what the corpus lacks without having searched it | step 40, the final runs | — | open: Petro's call, together with F78; a change of a check needs its own run |
+| F93 | The reason of a rejection (`POST /v1/approvals/{id}`) is stored and shown to the model in later requests of the team, and it passes neither the injection check nor a mask: `Reason` checks its length and control characters only (`src/api/schemas.py`). The spec's threat table names the question and the retrieved documents as the untrusted content, not the reason | review of 07.12 (security) | — | open: the path is read from the code; whether the model obeys such a reason was not run |
+| F94 | A request body has no size limit, and FastAPI reads and parses it before the key is checked: a large body costs memory also to a caller with no key | review of 07.12 (security) | — | open: read from the code, not run |
+| F95 | A model call cut off by a client that left settles to $0 (the README's "soft edge"), so a client that opens streams and leaves is held by the rate limit, not by the daily budget | review of 07.12 (security) | — | open |
+| F96 | The one alert hears the provider only: Redis down (every question is 503), an index that did not load, a rising share of 500 are not alerted; the webhook is one attempt with no retry | review of 07.12 (production readiness) | — | open |
+| F97 | With the Langfuse keys set, the end of every trace calls `client.flush()` on the event loop (`src/agent/tracing.py`), a refused request included; how long it blocks was not measured | review of 07.12 (production readiness, security) | — | open |
+| F98 | The service's own log lines (logger `src.api`) have no time, level or logger name, and its INFO lines are dropped: only `api.request` has a handler | review of 07.12 (production readiness) | — | open |
+| F99 | A job's status, the approvals, a decision on one and the list of architectures write no trace line, no request log line and no request metric: all three are written by the admission, which these routes do not have. The decision on an approval is the one route that writes a finding | review of 07.12 (production readiness, architecture) | — | open: stated in the README and `REPORT-hw4.md` §6 by patch 40.2 |
+| F100 | `src/api/runs.py` holds the container, the team registry, the admission and the run, with three import cycles hidden under `TYPE_CHECKING` (`approvals`, `cache`, `failover`); the admission is the tracer's context manager entered by hand and closed from four places, the common cause of F74, F80 and F81 | review of 07.12 (architecture) | — | open: a move of code with no change of behaviour |
+| F101 | `run_agent` builds an `AgentSession` for every request without `rag_cfg` and `supersedes`, so its constructor reads `config/rag.yaml` and the supersedes file and scans every chunk for best-practice ids on the event loop each time | review of 07.12 (architecture, production readiness) | — | open: the cost was read from the code, not measured |
+| F102 | The two ways to reject have diverged: the API resolves an open finding only of the approval's architecture version (`src/api/approvals.py`), the CLI's `/reject` of any version (`src/agent/session.py`). The best-practice id pattern is `{2,7}` letters in `critic.py` and `{3,7}` in `findings.py` and `search_tool.py` | review of 07.12 (architecture) | — | open |
+| F103 | `ApiConfig` checks no ranges: `daily_usd: 0` is a division by zero in `budget_share` (`/metrics`), `max_concurrent_runs: 0` refuses every request as `busy` | review of 07.12 (production readiness) | — | open |
 
 ## 7. Risks
 
@@ -1025,6 +1074,8 @@ it or the reason it stays open.
 | 06.12 | Patch 34.1 added on Petro's word, after the lecturer's feedback on the HW 3 code (quoted in section 4). The spec had said that F57–F61 are "open, not touched by this stage" (§23); the last sentence of F60 and the t29 case of F61 are now closed by the patch, and the spec row says so. Of the three ways to tell that a new finding is a rejected gap (the question prefix of the id, the pillar plus the user's own word, an embedding similarity), Petro took the second with the report built by code; a prompt version and a new API field were dropped while planning. The patch lands before step 37, so the gate runs and the benchmark measure the final agent |
 | 07.12 | Step 39: the image is checked in CI (`.github/workflows/image.yml`) and not on the laptop, which has no Docker (Petro). The plan's Task 39.2 had `docker compose up` in the clean clone; the clone ran `make serve`, the image runs in CI. `CLAUDE.md` is not changed by this step: its working copy in the main checkout holds another session's uncommitted edits |
 | 06.12 | Petro: the course project is finished by 10.12 inclusive, not in the week after the pitch (the course's own date of the final submission stays 17.12 23:59). Steps 33–38 were to move one day earlier; the improvements after the pitch are not built for the course project and become its future work. The notes went into `CLAUDE.md`, the brief and the spec (§19) in the working copy of the main checkout and reached `hw4` only with patch 40.1; this file's rows kept the dates of 05.12 |
+| 08.12 | Patch 40.2 added on Petro's word after the review of the service he asked for on 07.12 (three subagents). Of the two ways to treat the public example keys next to a model key, a refusal at start-up (the reviewer's) and a warning, the coding agent took the warning: a refusal would break the README's quick start (`cp .env.example .env`, then the model key). Petro can still ask for the refusal |
+| 08.12 | Petro: every finding of the review of 07.12 is to be fixed, not only the six of patch 40.2. The plan is `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md` (units 40.3–40.10), added to patch 40.2 as a document; its rows join the steps table when each unit starts. The plan states the risk: about 40 tasks before the pitch of 10.12, with the two refactors (40.7, 40.8) last so that the demo runs from the last merged unit |
 | 07.12 | Petro, repeating the decision of 06.12: everything planned is done by 10.12, the course project (step 40) included, and nothing is dropped; the course's 17.12 is not used. Step 40 is planned now instead of after the pitch: the README's Start here and the problem, the final evals (HW 3 three times, the HW 2 gate, the guardrail eval), an end-to-end scenario through the running service (`scripts/demo_scenario.py`, also the pitch's fallback), `REPORT-Course-Project.md` and `docs/pitch.md` |
 
 ## 9. AI-first log
