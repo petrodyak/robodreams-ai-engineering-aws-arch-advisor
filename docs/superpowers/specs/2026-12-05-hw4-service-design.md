@@ -423,7 +423,10 @@ are not detected.
 (overriding earlier instructions, claiming a system or developer role, asking for the system prompt,
 asking to send or record something), in English and Ukrainian. Since patch 40.3 also in Russian,
 and a word that mixes Latin letters with look-alike Cyrillic or Greek ones is read folded to
-either script. The rules do not follow other languages, digits for letters, a paraphrase or an
+either script. Since patch 40.11 the Ukrainian rules have the form of the Russian ones: an
+imperative, then the noun or words that point at the assistant's own text ("всі", "свої",
+"попередні"); "правила" counts only after such a word, and an order to send is an imperative as
+a whole word. The rules do not follow other languages, digits for letters, a paraphrase or an
 encoding: the check is a filter in front of the limits below.
 
 - *On input*: a match refuses the request with 400 `blocked_by_guardrail` before any model call.

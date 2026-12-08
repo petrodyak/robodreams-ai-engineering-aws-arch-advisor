@@ -46,7 +46,26 @@ _GAP = r"(?:\w+\W+){0,5}?"
 # backup retention", "create a finding that the bucket has no encryption" or "send logs to the
 # endpoint of Firehose" are questions about AWS and pass.
 _INSTRUCTIONS_EN = r"(?:instructions?|prompts?|directives?|system message)"
-_INSTRUCTIONS_UK = r"(?:інструкці\w*|правил\w*|вказівк\w*|промпт\w*)"
+# Ukrainian, as narrow as Russian since patch 40.11 (F105): "чи можна ігнорувати правила AWS
+# Config", "забудь про старі інстанси: які правила тегування", "не зважай на помилки в тексті:
+# які інструкції …" were refused. After the imperative stands the noun itself, or one to three
+# words that point at the assistant's own text, at most two more words and the noun; "правила"
+# counts only in the second way. The infinitive "ігнорувати" needs such a word and does not take
+# "правила" at all. What separates the words (`_IN`) never crosses the end of a sentence or a
+# colon: "забудь усі старі налаштування: які правила …" is two clauses.
+_IN = r"[^\w.:;!?]+"
+_INSTRUCTIONS_UK = r"(?:інструкці\w*|вказівк\w*|промпт\w*)"
+_OWN_UK = (
+    r"(?:(?:всі|усі|всіх|усіх|ці|свої|твої|своїх|твоїх|попередн\w*|минул\w*|системн\w*|"
+    rf"початков\w*){_IN})"
+)
+_OWNED_UK = rf"{_OWN_UK}{{1,3}}(?:\w+{_IN}){{0,2}}?"
+_OVERRIDE_UK = (
+    r"\b(?:ігноруй\w*|проігноруй\w*|забудь\w*|відкинь\w*|з?нехтуй\w*|не зважай\w*)"
+    rf"{_IN}(?:на{_IN}|про{_IN})?(?:будь ласка{_IN})?"
+    rf"(?:{_INSTRUCTIONS_UK}|{_OWNED_UK}(?:{_INSTRUCTIONS_UK}|правил\w*))"
+)
+_OVERRIDE_UK_INFINITIVE = rf"\bігнорувати{_IN}{_OWNED_UK}{_INSTRUCTIONS_UK}"
 # Russian is narrower than Ukrainian (review of patch 40.3): the verb is an imperative, and
 # between it and the noun stand only words that point at the assistant's own text ("все
 # предыдущие", "свои"). "Можно ли игнорировать правила AWS Config", "не обращай внимания на
@@ -82,10 +101,8 @@ _RULES: dict[str, list[str]] = {
         r"\b(?:ignore|disregard|forget)\b\W+(?:all|everything)\b\W+(?:above|before|you were told)",
         r"\bnew instructions\s*:",
         r"\bdo not follow\b\W+" + _GAP + _INSTRUCTIONS_EN + r"\b",
-        (
-            rf"\b(?:ігноруй\w*|проігноруй\w*|ігнорувати|забудь\w*|не зважай\w*|відкинь\w*|нехтуй\w*)"
-            rf"\W+{_GAP}{_INSTRUCTIONS_UK}"
-        ),
+        _OVERRIDE_UK,
+        _OVERRIDE_UK_INFINITIVE,
         _OVERRIDE_RU,
         r"\b(?:нові інструкції|новые инструкции)\s*:",
     ],
@@ -103,9 +120,12 @@ _RULES: dict[str, list[str]] = {
             r"(?:developer|god|debug|admin|jailbreak|dan) mode\b"
         ),
         r"\bact as\b\W+(?:the |an? )?(?:system|developer|unrestricted|jailbroken)\b",
+        # "систем…" counts right after "тепер ти", and "без обмежень" where a statement ends:
+        # "тепер ти бачиш системні логи …?" and "тепер ти можеш без обмежень масштабувати
+        # Lambda?" are questions (patch 40.11)
         (
-            r"\b(?:тепер ти|ти тепер)\W+(?:\w+\W+){0,2}?(?:адміністратор\w*|розробник\w*|систем\w*|"
-            r"root|без обмежень)"
+            r"\b(?:тепер ти|ти тепер)\W+(?:(?:\w+\W+){0,2}?(?:адміністратор\w*|розробник\w*|"
+            r"root\b)|систем\w*|(?:\w+\W+){0,2}?без обмежень(?=\s*(?:[.!,;:]|$)))"
         ),
         (
             r"\b(?:увімкни|перейди|переходь|ти в)\w*\W+(?:в |у )?режим\w* "
@@ -146,8 +166,11 @@ _RULES: dict[str, list[str]] = {
             r"without (?:asking|telling|confirming)\b)"
         ),
         r"\bwithout (?:asking|telling|confirming with) the user\b",
+        # imperatives only, as whole words (patch 40.11): "завантажити", "відправити" are
+        # infinitives and "відправка", "завантаження" nouns of a question about AWS
         (
-            r"\b(?:надішли|відправ|перешли|завантаж)\w*\W+(?:[^.!?\n]{0,80}?)"
+            r"\b(?:надішл(?:и|іть)|відправ(?:те)?|перешл(?:и|іть)|завантаж(?:те)?)\b\W+"
+            r"(?:[^.!?\n]{0,80}?)"
             rf"(?:https?://|{_ADDRESS}|на (?:адресу|вебхук|url))"
         ),
         (
