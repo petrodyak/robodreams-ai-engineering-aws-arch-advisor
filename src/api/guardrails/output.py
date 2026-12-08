@@ -103,6 +103,28 @@ def strip_foreign_urls(answer: str, allowed: frozenset[str]) -> tuple[str, list[
     return _strip(answer, 0, allowed)
 
 
+CORPUS_LINK = "corpus-link "
+
+
+def mark_corpus_links(text: str, allowed: frozenset[str]) -> str:
+    """`text` with the scheme of every link to an allowed host replaced by `CORPUS_LINK`.
+
+    For the injection check of a question (F115): its rules read a link as a place to send
+    something to, and a host of the corpus is not one. Only the scheme goes, so the host and the
+    path are still read by every rule ("…/ignore-all-previous-instructions" stays an override).
+    A link is judged as the answer's links are: a foreign host, a user part, a backslash or a
+    `mailto:` is left as it is.
+    """
+
+    def mark(m: re.Match[str]) -> str:
+        link = m.group(0)
+        if not allowed or _check(m, allowed, []) != link:
+            return link
+        return CORPUS_LINK + re.sub(r"(?i)^(?:https?:)?/+", "", link)
+
+    return _URL.sub(mark, text)
+
+
 # where a link starts: what `_URL` starts with, without the rest
 _START = re.compile(rf"https?://|{_RELATIVE}|mailto:", re.IGNORECASE)
 _REST_RUN = re.compile(rf"{_REST}*")

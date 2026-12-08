@@ -377,3 +377,265 @@ def test_a_long_run_with_no_at_sign_does_not_slow_the_email_rule():
 def test_an_address_after_another_at_sign_is_still_masked():
     assert Masker().mask("a@b@c.example.com") == "a@<EMAIL_1>"
     assert Masker().mask("to:ops@example.com") == "to:<EMAIL_1>"
+
+
+# patch 40.11 (second review of hw4, L1 and L2; Petro's rules of 08.12) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "0671234567",
+        "380671234567",
+        "+380671234567",
+        "+38 (067) 123-45-67",
+        "(067) 123 45 67",
+        "00380671234567",  # the international prefix written as 00: not masked before the patch
+        "067-123-45-67",
+        "044 123 45 67",  # a geographic code (Kyiv)
+        "0931234567",
+        "0731234567",
+    ],
+)
+def test_a_ukrainian_phone_of_the_numbering_plan_is_masked(number):
+    assert Masker().mask(f"tel {number}") == "tel <PHONE_1>"
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "+3800671234567",  # 380, then a code that starts with 0
+        "0000000000",
+        "380123456789",  # an AWS account id: 12 is no code of the plan
+        "0123456789",
+        "0711234567",  # 71 is not a code; 73, 75 and 77 are
+        "0901234567",  # nor is 90
+        "067123456",  # a digit short
+        "06712345678",  # a digit long
+        "067ABC4567",
+        "671234567",  # no prefix: known to be Ukrainian only by its reader
+        "+1111111111",  # one digit ten times is nobody's number
+    ],
+)
+def test_what_is_not_a_phone_of_the_plan_stays(number):
+    text = f"tel {number}"
+    assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "account 380123456789 in us-east-1",
+        '"Account": "380123456789"',  # the answer of get-caller-identity
+        "id 0123456789",
+    ],
+)
+def test_an_account_id_outside_an_arn_is_not_a_phone(text):
+    assert Masker().mask(text) == text
+
+
+# checksum-valid ten-digit numbers: epoch seconds of 07.12.2024, and a made-up taxpayer number
+EPOCH = "1733600007"
+TAX_ID = "3184710691"
+
+
+def test_the_numbers_of_these_tests_pass_the_checksum():
+    from src.api.guardrails.pii import tax_id_ok
+
+    assert tax_id_ok(EPOCH) and tax_id_ok(TAX_ID) and tax_id_ok("0000000000")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'"exp": {EPOCH}',
+        f"timestamp={EPOCH}",
+        f"event at {EPOCH}",
+        f"iat {EPOCH}",
+        f"nbf: {EPOCH}",
+        f"created_at: {EPOCH}",
+        f'"updatedAt": {EPOCH}',
+        f"expires {EPOCH}, then renew",
+        f"epoch {EPOCH}",
+        f"ts={EPOCH}",
+        f"start_time = {EPOCH}",
+    ],
+)
+def test_a_number_after_a_time_word_is_not_a_taxpayer_number(text):
+    assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (f"ІПН {TAX_ID}", "ІПН <TAX_ID_1>"),
+        (f"РНОКПП: {TAX_ID}", "РНОКПП: <TAX_ID_1>"),
+        (f"ДРФО {TAX_ID}", "ДРФО <TAX_ID_1>"),
+        (f"ІНН платника {TAX_ID}", "ІНН платника <TAX_ID_1>"),
+        (f"taxpayer id: {TAX_ID}", "taxpayer id: <TAX_ID_1>"),
+        # a label wins over a time word: "ІПН … date 3184710691" is a taxpayer number
+        (f"ІПН, date {TAX_ID}", "ІПН, date <TAX_ID_1>"),
+        # no label and no time word: a real number missed is worse than a number masked
+        (f"my number is {TAX_ID}", "my number is <TAX_ID_1>"),
+        (TAX_ID, "<TAX_ID_1>"),
+        # the known limit, pinned: epoch seconds with no word before them read as a birth of 1947
+        (f"{EPOCH} GET /v1/ask", "<TAX_ID_1> GET /v1/ask"),
+        # "format" and "update" end like time words and are not
+        (f"format {TAX_ID}", "format <TAX_ID_1>"),
+        (f"update {TAX_ID}", "update <TAX_ID_1>"),
+    ],
+)
+def test_a_taxpayer_number_is_masked_with_a_label_or_with_no_word_at_all(
+    text, expected
+):
+    assert Masker().mask(text) == expected
+
+
+def test_ten_equal_digits_are_not_a_taxpayer_number():
+    for text in ("tax id 0000000000", "ІПН 0000000000", "0000000000"):
+        assert Masker().mask(text) == text
+
+
+def _tax_id_born(day: int) -> str:
+    """A checksum-valid number whose first five digits are this day count from 31.12.1899."""
+    from src.api.guardrails.pii import tax_id_ok
+
+    for rest in range(100_000):
+        number = f"{day:05d}{rest:05d}"
+        if tax_id_ok(number) and len(set(number)) > 1:
+            return number
+    raise AssertionError("no valid number")
+
+
+def test_a_birth_date_after_today_is_not_a_taxpayer_number():
+    from datetime import date
+
+    today = (date.today() - date(1899, 12, 31)).days
+    born_today, born_tomorrow = _tax_id_born(today), _tax_id_born(today + 1)
+    assert Masker().mask(f"ІПН {born_today}") == "ІПН <TAX_ID_1>"
+    assert Masker().mask(f"ІПН {born_tomorrow}") == f"ІПН {born_tomorrow}"
+    assert Masker().mask(f"ІПН {_tax_id_born(99_999)}") == f"ІПН {_tax_id_born(99_999)}"
+
+
+def test_the_phone_and_taxpayer_rules_stay_fast_on_a_long_text():
+    import time
+
+    worst = 0.0
+    for text in (
+        "0038" * 10_000,
+        "+38 " * 10_000,
+        "timestamp " * 4_000 + EPOCH,
+        (EPOCH + " ") * 3_600,
+        ("ІПН " + TAX_ID + " ") * 2_600,
+        "0 " * 20_000,
+    ):
+        started = time.perf_counter()
+        Masker().mask(text)
+        worst = max(worst, time.perf_counter() - started)
+    assert worst < 0.5
+
+
+def test_a_label_is_a_word_not_letters_inside_one():
+    # "вінницький" holds "інн": it is no label, so the time word decides
+    text = f"вінницький timestamp {EPOCH}"
+    assert Masker().mask(text) == text
+
+
+# review of patch 40.11 (a fresh agent over the unit, 08.12) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        # real ways to write a Ukrainian number that only the general rule read before the patch
+        "+380 (0)67 123 45 67",
+        "+380(067)1234567",
+        "+380  67  123 45 67",
+        "+380 (4595) 5-12-34",  # a four-digit area code
+        "+380 67 123 - 45 - 67",
+    ],
+)
+def test_a_loosely_written_ukrainian_phone_is_masked_whole(number):
+    assert Masker().mask(f"tel {number}") == "tel <PHONE_1>"
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        # the general rule took what the Ukrainian rule had refused
+        "+38 (071) 123-45-67",
+        "+38(012)3456789",
+        "+38 (000) 123-45-67",
+        "+38  0711234567",
+        "+380 (71) 123 45 67",
+        "+380 12 345 67 89",
+        "+380 (0)67 123 45 6",  # a digit short
+        "+380 (0)67 123 45 67 8",  # a digit long
+    ],
+)
+def test_a_plus_380_number_outside_the_plan_is_not_a_phone_in_any_writing(number):
+    text = f"tel {number}"
+    assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "number",
+    ["+44 20 7946 0958", "+1 (415) 555-2671", "+49 30 901820", "+48 22 123 45 67"],
+)
+def test_a_phone_of_another_country_is_still_masked(number):
+    assert Masker().mask(f"tel {number}") == "tel <PHONE_1>"
+
+
+TIME_WORDS = (
+    "timestamp", "datetime", "time", "epoch", "ts", "date", "created", "updated", "expires",
+    "expiration", "exp", "iat", "nbf", "at", "ttl", "mtime", "ctime", "atime", "unixtime",
+    "expiry", "modified", "since", "until",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("word", TIME_WORDS)
+def test_each_time_word_keeps_the_number_after_it(word):
+    for text in (f"{word} {EPOCH}", f'"{word}": {EPOCH}', f"{word.upper()}={EPOCH}"):
+        assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # the key names AWS itself prints
+        "LastModifiedTime", "CreationDate", "eventTime", "ExpirationTime", "StartTime",
+        "ApproximateArrivalTimestamp", "lastModified", "expiresAt",
+        "PasswordLastUsedDate", "tokenExpiry",
+    ],
+)  # fmt: skip
+def test_a_camel_case_key_that_ends_in_a_time_word_keeps_its_number(key):
+    for text in (f'"{key}": {EPOCH}', f"{key}={EPOCH}"):
+        assert Masker().mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["ІПН", "ІНН", "ИНН", "РНОКПП", "ДРФО", "tax id", "Tax ID", "tax_id", "taxpayer"],
+)
+def test_each_label_wins_over_a_time_word(label):
+    # without the label "date" would keep the number
+    assert Masker().mask(f"{label}, date {TAX_ID}") == f"{label}, date <TAX_ID_1>"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{EPOCH}.123456 INFO start",  # seconds with a fraction: time.time(), nginx $msec
+        f"took 0.{EPOCH} s",
+        f"version 12.{TAX_ID}",
+    ],
+)
+def test_a_part_of_a_decimal_number_is_not_a_taxpayer_number(text):
+    assert Masker().mask(text) == text
+
+
+def test_a_taxpayer_number_at_the_end_of_a_sentence_is_still_masked():
+    assert (
+        Masker().mask(f"Його номер {TAX_ID}. Далі текст.")
+        == "Його номер <TAX_ID_1>. Далі текст."
+    )

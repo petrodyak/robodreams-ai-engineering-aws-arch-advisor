@@ -55,7 +55,11 @@ from src.api.cache import (
 from src.api.errors import ApiError
 from src.api.failover import Circuit, after_failure, circuit_of, classify
 from src.api.guardrails import injection
-from src.api.guardrails.output import allowed_hosts, strip_foreign_urls
+from src.api.guardrails.output import (
+    allowed_hosts,
+    mark_corpus_links,
+    strip_foreign_urls,
+)
 from src.api.guardrails.pii import Masker
 from src.api.limits import check_rate, reserve, settle
 from src.api.logs import request_log
@@ -515,9 +519,15 @@ async def admit(
         # After the rate limit (patch 40.2): the injection check is CPU work on the event loop,
         # and a caller over its rate gets none of it. It reads the question as typed: a mask hides
         # the address an attack names (review I1). It returns a family name only, so nothing of
-        # the question leaves here. The stage is the mask and the check together.
+        # the question leaves here. The stage is the mask and the check together. A link to a
+        # host of the corpus is marked first: it is no place to send to (F115). Only a question
+        # with a link asks for the corpus' hosts, so the admission of every other one does not
+        # depend on the index.
         check_started = time.perf_counter()
-        family = injection.check(typed)
+        checked = typed
+        if "//" in typed:
+            checked = mark_corpus_links(typed, corpus_hosts(res))
+        family = injection.check(checked)
         guard_ms = round((mask_s + time.perf_counter() - check_started) * 1000)
         trace.add_stage(
             "guard_input",

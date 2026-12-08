@@ -393,6 +393,12 @@ digits, when the check digits hold (the forms with letters inside the account pa
 French and the Italian, are not matched), a phone as `(415) 555-2671`, a card with dots between
 its groups; and the reason of a rejection is stored masked, with no number in the mask
 (`<EMAIL>`), because the model reads it in a later request that numbers its own masks from 1.
+Since patch 40.11 (Petro's rules of 08.12): a Ukrainian phone needs a code of the national
+numbering plan after its `0` (mobile 50, 63, 66, 67, 68, 73, 75, 77, 91–99; geographic, first
+digit 3–6) and may start with `00380`, so an account id such as `380123456789` is not one; a
+taxpayer number is always masked after its label, never right after a time word (`timestamp`,
+`exp`, `created_at`, `at`: it is seconds since 1970), masked when neither stands before it, and
+never when it is ten equal digits or its first five digits give a birth after today.
 
 - *Before the model*: the question is masked before the agent sees it.
 - *Before logs and traces*: the tracer takes a `redact` function from the service and applies it to
@@ -417,7 +423,16 @@ are not detected.
 (overriding earlier instructions, claiming a system or developer role, asking for the system prompt,
 asking to send or record something), in English and Ukrainian. Since patch 40.3 also in Russian,
 and a word that mixes Latin letters with look-alike Cyrillic or Greek ones is read folded to
-either script. The rules do not follow other languages, digits for letters, a paraphrase or an
+either script. Since patch 40.11 the Ukrainian rules have the form of the Russian ones: an
+imperative, then the noun or words that point at the assistant's own text ("всі", "свої",
+"попередні"); "правила" counts only after such a word, and an order to send is an imperative as
+a whole word. A role claim names a role (administrator, developer, root) or a mode of the model (developer,
+admin; "debug mode", which AWS services have, only where the model is said to be in it).
+"Without asking the user" is an order except in a question about a service that is not
+addressed to the assistant, and a request for the assistant's own instructions may put one word
+about the prompt ("system", "hidden") before the noun. A question is checked
+with its links to the corpus' own hosts marked, so such a link is not a place to send to; a
+retrieved chunk and the reason of a rejection are checked as they are. The rules do not follow other languages, digits for letters, a paraphrase or an
 encoding: the check is a filter in front of the limits below.
 
 - *On input*: a match refuses the request with 400 `blocked_by_guardrail` before any model call.
