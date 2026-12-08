@@ -333,6 +333,12 @@ seconds (`evals/failover/README.md` has the steps).
   check forgetting what stood before a piece; all three were fixed in the patch, and the six
   questions are in the set. No model call was made for it, and the benchmark numbers of §1–§4
   were measured before it.
+- **Patch 40.4** (08.12) is the unit of limits and spend: a request cancelled after its run
+  began settles at least $0.001, not $0; all keys together spend at most $5 a day; every route and
+  every refused key is rate-limited; a key holds at most its share of the run and job slots; a
+  review can carry an `Idempotency-Key`; a value of `config/api.yaml` that cannot work stops the
+  start; a reservation over the limit adds nothing, so a failed give-back cannot hold the budget.
+  No model call was made for it, and the benchmark numbers of §1–§4 were measured before it.
 - **Recorded, not fixed** (the findings table of `docs/hw4-implementation-steps.md`): the
   benchmark counts a failed row as $0 (F87); a cached "not found" answer is not counted as one
   (F82); a slow probe can let a second one through the circuit (F83); a page opened during the

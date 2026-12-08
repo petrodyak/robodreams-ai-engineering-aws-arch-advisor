@@ -4,6 +4,9 @@
   that are `queued` or `running` are in the set `aaa:jobs:active`.
 - **At most `max_running` run at once**; the rest wait as `queued`. A job's run also takes a run
   slot of the service (`RunSlots`), as a question does.
+- **A key holds at most `key_limit` jobs**, queued or running (its `max_jobs`, patch 40.4, S7c):
+  the next one is refused 503 `busy` before its record is written, so one key cannot fill the
+  queue. A job is given back when its task ends, however it ends (a done callback).
 - **A restart** ends every task. At the next start `fail_interrupted` sets each record still
   `queued` or `running` to `failed` with the code `interrupted_by_restart`; the client sees it on
   its next poll and posts the review again. There is no worker process (D30): one process, no
@@ -46,6 +49,9 @@ INTERNAL = {
     "message": "an unexpected error; the trace id names it in the service log",
 }
 
+# a review runs for a minute or more; a client asks again after this
+BUSY_RETRY_S = 30
+
 Status = Literal["queued", "running", "done", "failed"]
 
 
@@ -79,6 +85,14 @@ class Jobs:
         self._tasks: set[asyncio.Task] = set()
         self.queued = 0
         self.running = 0
+        self.held: dict[str, int] = {}  # key name -> its jobs queued or running
+
+    def _give_back(self, key_name: str) -> None:
+        left = self.held[key_name] - 1
+        if left:
+            self.held[key_name] = left
+        else:
+            del self.held[key_name]
 
     async def _save(self, job: Job) -> None:
         async with self.redis.pipeline(transaction=True) as pipe:
@@ -106,8 +120,24 @@ class Jobs:
         job_id: str,
         trace_id: str | None = None,
         on_end: Callable[[BaseException | None], Awaitable[None]] | None = None,
+        key_limit: int | None = None,
     ) -> Job:
-        """Writes the record (`queued`) and starts the task; a Redis error here is raised."""
+        """Writes the record (`queued`) and starts the task; a Redis error here is raised.
+
+        `key_limit`: the jobs the caller's key may hold (None: no bound, for tests of the queue).
+        """
+        held = self.held.get(caller.name, 0)
+        if key_limit is not None and held >= key_limit:
+            raise ApiError(
+                503,
+                "busy",
+                f"this key already has {key_limit} reviews queued or running; "
+                "try again when one ends",
+                retry_after=BUSY_RETRY_S,
+            )
+        self.held[caller.name] = (
+            held + 1
+        )  # counted before the first await: no race in one loop
         job = Job(
             id=job_id,
             key_name=caller.name,
@@ -117,13 +147,20 @@ class Jobs:
             created_at=_now(),
             trace_id=trace_id,
         )
-        await self._save(job)
+        try:
+            await self._save(job)
+        except BaseException:
+            self._give_back(caller.name)
+            raise
         self.queued += (
             1  # counted now: the task may not have started when the caller looks
         )
         task = asyncio.create_task(self._ended(job, run, on_end))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        # a callback, not a `finally` in the task: a task cancelled before its first step never
+        # enters its body, and its key would hold the job for the life of the process
+        task.add_done_callback(lambda _task: self._give_back(caller.name))
         return job
 
     async def _ended(

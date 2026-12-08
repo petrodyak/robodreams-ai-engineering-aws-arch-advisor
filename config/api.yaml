@@ -2,11 +2,18 @@
 # required. The numbers start from the spec and are tuned after the first runs (spec §24).
 # The model, its effort and the per-request limits of the agent stay in config/agent.yaml.
 
-# limits per key name (spec §8): requests a minute, dollars a day
+# limits per key name (spec §8): questions and reviews a minute, dollars a day; max_runs and
+# max_jobs (default 2 and 1) are what one key may hold of the slots below at once (patch 40.4)
 default_limits: {requests_per_minute: 20, daily_usd: 1.00}
 key_limits:
   demo: {requests_per_minute: 20, daily_usd: 0.50}     # the page: anyone who reaches it
-  bench: {requests_per_minute: 600, daily_usd: 2.00}   # the benchmark of step 37
+  bench: {requests_per_minute: 600, daily_usd: 2.00, max_runs: 4}   # the benchmark of step 37: four in flight
+
+# every route with a key (patch 40.4): the page polls a job every 2 s, so two tabs are 60 a minute
+requests_per_minute_all: 120
+failed_keys_per_minute: 30  # refused keys from one client host, then 429 in place of 401
+daily_usd_total: 5.00       # all keys together in a UTC day: half of the HW 4 budget (D40)
+cancelled_call_usd: 0.001   # what a request cancelled after its run started settles at least
 
 # answer cache (spec §8)
 cache_ttl_s: 3600           # a cached answer is served for an hour

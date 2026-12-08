@@ -628,7 +628,8 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
      -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE: step, token, retry, done | error
 curl localhost:8000/v1/architectures                              # the team's architectures
 curl -X POST localhost:8000/v1/reviews -H 'Content-Type: application/json' \
-     -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id
+     -H 'Idempotency-Key: my-review-1' \
+     -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id; the same key again: the same job
 curl localhost:8000/v1/jobs/<job_id>                              # queued | running | done | failed
 curl localhost:8000/v1/approvals                                  # the team's pending approvals
 curl -X POST localhost:8000/v1/approvals/1 -H 'Content-Type: application/json' \
@@ -658,8 +659,22 @@ FastAPI's own 422 (`{"detail": [...]}`).
   the agent's `max_usd` ($0.05) of the day's budget, so two requests at the edge cannot both pass;
   after it the reservation is replaced by what the run cost, also when the client left mid-stream.
   The edge is soft: the agent checks `max_usd` before each model call, so a run can end one model
-  call above it, and the day's spend by one such call above `daily_usd`; a model call cut off by a
-  client that left is not counted, though the provider bills what it produced.
+  call above it, and the day's spend by one such call above `daily_usd`. A request cancelled after
+  its run began (its client left, or a shut-down) settles at least `cancelled_call_usd` ($0.001): a
+  cut-off call's usage is never read, though the provider bills what it produced. A call cut off
+  by the run's own time limit still settles nothing. The reservation is made with
+  `WATCH` / `MULTI`: a request over the limit adds nothing, so a failed give-back cannot hold the
+  budget. **All keys together** spend at most `daily_usd_total` ($5) a UTC day; over it every key is
+  429 `budget_exhausted`, and the message says it is the service's cap, not the key's.
+  **Every route** that takes a key counts `requests_per_minute_all` (120, or the key's own rate if
+  higher) a minute per key, and a refused key counts `failed_keys_per_minute` (30) a minute per
+  client address: past either the answer is 429 `rate_limited` (these two fail open when Redis is
+  down). The address is the connection's (`--no-proxy-headers`); behind Docker's port every client
+  shares the gateway's, so one guesser holds the other clients' wrong keys too, not the known ones. **Slots:** a key holds at
+  most `max_runs` (2; `bench` 4) of the `max_concurrent_runs` run slots and `max_jobs` (1) of the
+  review jobs; past that it is 503 `busy` at once, so one key cannot take them all. A value of
+  `config/api.yaml` that cannot work (a limit of 0, a negative price, a share above 1) stops the
+  start and names its field.
 - **The answer cache.** A complete answer is kept in Redis for an hour (`cache_ttl_s`); the same
   question of the same team (case and spaces do not count) is then answered from it, with
   `cached: true`, no model call and no cost; it still counts against the rate limit, but not against
@@ -723,12 +738,17 @@ FastAPI's own 422 (`{"detail": [...]}`).
   fields of `/v1/ask`) or `failed` (with an error code). The key, the rate limit and the budget are
   checked when the review is posted, so a refusal is an HTTP error, never a failed job. At most
   `max_concurrent_jobs` run at once. `GET /v1/architectures` lists the team's architectures.
+  **`Idempotency-Key`** (optional, 1–64 characters of `A–Z a–z 0–9 _ -`, else 422): the same key
+  posted again by the same team within a day answers 202 with the first job's id and status, and
+  starts, reserves and bills nothing; a first request that was refused does not keep its key, so a
+  retry with it is admitted. The page sends a new key with every click.
   **A restart** ends every running job: there is no worker process (spec D30), so at the next start
   each job still `queued` or `running` is marked `failed` with `interrupted_by_restart`, and the
   client posts the review again. A lost job costs one repeated request (at most $0.05), and
   repeating is safe because a review writes nothing by itself; a worker would add a service, a
   second copy of the index and idempotency for every job. A job also needs a run slot: when all
-  `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`.
+  `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`,
+  and so it does at once when its key already holds its `max_runs` of them.
 - **The page** (spec §14): with `UI_ENABLED=1`, `http://localhost:8000/` is one static file that
   asks a question (the answer streams in), runs a review of a team architecture (the job is polled
   every two seconds), shows the sources, the cost, the steps and the trace id, and lists the
@@ -915,7 +935,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
     (`aaa_provider_errors_total` by 429 / 5xx / timeout, `aaa_guardrail_blocks_total` by rule
     family, `aaa_answers_total` by stop reason, `aaa_not_found_answers_total`,
     `aaa_internal_errors_total`), saturation (`aaa_rejections_total`, `aaa_budget_used_share` per
-    key name, `aaa_runs`, `aaa_jobs`, `aaa_circuit_open`). The counters live in the process and
+    key name, and `key="*"` for all keys against `daily_usd_total`, `aaa_runs`, `aaa_jobs`, `aaa_circuit_open`). The counters live in the process and
     start from zero at a restart. A "not found" answer is one after searches that found nothing in
     the high relevance band, the critic's own rule. A refusal before the key is known (401, 422)
     is not counted: it has no trace; uvicorn's access log has it.

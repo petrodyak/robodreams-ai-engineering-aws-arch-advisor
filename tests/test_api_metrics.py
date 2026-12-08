@@ -101,6 +101,10 @@ def test_a_request_moves_requests_tokens_cost_and_stage_time(tmp_path):
     assert value(text, "aaa_circuit_open") == 0
     assert value(text, "aaa_budget_used_share", key="pay-ci") > 0
     assert value(text, "aaa_budget_used_share", key="demo") == 0
+    # patch 40.4: the share of the service's daily cap, under the name "*" (all keys)
+    assert value(text, "aaa_budget_used_share", key="*") == pytest.approx(
+        value(text, "aaa_budget_used_share", key="pay-ci") / 5.0, rel=0.05
+    )
 
 
 def test_a_429_from_the_limit_moves_rejections(tmp_path):

@@ -191,7 +191,7 @@ check: schema
 # HW 4: the service without Docker, for development (spec §15); `docker compose up` is the one command
 # `make serve FAULTS=503:model`: the provider outage of spec §12 (the fallback, the circuit, the alert)
 serve:
-	$(if $(FAULTS),FAULTS=$(FAULTS)) uv run uvicorn src.api.main:create_app --factory --host 127.0.0.1 --port 8000
+	$(if $(FAULTS),FAULTS=$(FAULTS)) uv run uvicorn src.api.main:create_app --factory --host 127.0.0.1 --port 8000 --no-proxy-headers
 
 # HW 4 benchmark (spec §13): a client of a running service (`CACHE=off make serve` first); paid
 # through the service. BENCH_KEY is the benchmark's own key (config/api.yaml: bench).

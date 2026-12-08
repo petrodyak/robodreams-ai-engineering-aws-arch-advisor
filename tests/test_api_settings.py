@@ -18,7 +18,13 @@ def test_config_api_yaml_loads_with_the_values_of_the_plan():
     api = load_settings(ENV).api
     assert api.default_limits == KeyLimits(requests_per_minute=20, daily_usd=1.00)
     assert api.key_limits["demo"] == KeyLimits(requests_per_minute=20, daily_usd=0.50)
-    assert api.key_limits["bench"] == KeyLimits(requests_per_minute=600, daily_usd=2.00)
+    # patch 40.4: the benchmark holds four requests in flight (task 40.4.4, Review Focus 3)
+    assert api.key_limits["bench"] == KeyLimits(
+        requests_per_minute=600, daily_usd=2.00, max_runs=4
+    )
+    assert (api.default_limits.max_runs, api.default_limits.max_jobs) == (2, 1)
+    assert (api.requests_per_minute_all, api.failed_keys_per_minute) == (120, 30)
+    assert (api.daily_usd_total, api.cancelled_call_usd) == (5.00, 0.001)
     assert (api.cache_ttl_s, api.cache_stale_s) == (3600, 86400)
     assert (api.ask_max_seconds, api.max_question_chars) == (90, 4000)
     assert (api.max_concurrent_runs, api.run_wait_s) == (4, 5)
@@ -156,3 +162,81 @@ def test_the_allowed_hosts_are_read_from_the_environment():  # patch 40.3
         {"advisor.example.com", "api.example.com"}
     )
     assert parse_hosts(" , ") == LOCAL_HOSTS
+
+
+# Task 40.4.1 (F103): a value that cannot work stops the start and names its field ---------------
+
+BAD_VALUES = [
+    ("default_limits.requests_per_minute", 0),
+    ("default_limits.daily_usd", 0),
+    ("default_limits.daily_usd", -1),
+    ("default_limits.max_runs", 0),
+    ("default_limits.max_jobs", 0),
+    ("max_concurrent_runs", 0),
+    ("max_concurrent_jobs", 0),
+    ("ask_max_seconds", 0),
+    ("run_wait_s", -1),
+    ("max_question_chars", 0),
+    ("max_body_bytes", 0),
+    ("cache_ttl_s", -1),
+    ("cache_stale_s", -1),
+    ("job_ttl_s", 0),
+    ("circuit_failures", 0),
+    ("circuit_open_s", 0),
+    ("alert_window_s", 0),
+    ("alert_min_calls", 0),
+    ("alert_failure_share", 0),
+    ("alert_failure_share", 1.5),
+    ("alert_every_s", 0),
+    ("daily_usd_total", 0),
+    ("cancelled_call_usd", -0.001),
+    ("requests_per_minute_all", 0),
+    ("failed_keys_per_minute", 0),
+]
+
+
+def _config_with(tmp_path: Path, dotted: str, value: object) -> Path:
+    import yaml
+
+    data = yaml.safe_load(Path("config/api.yaml").read_text(encoding="utf-8"))
+    *parents, leaf = dotted.split(".")
+    node = data
+    for part in parents:
+        node = node[part]
+    node[leaf] = value
+    path = tmp_path / "api.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(("dotted", "value"), BAD_VALUES)
+def test_a_value_that_cannot_work_stops_the_start(tmp_path, dotted, value):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError) as caught:
+        load_settings(ENV, api_path=_config_with(tmp_path, dotted, value))
+    assert dotted.split(".")[-1] in str(caught.value)
+
+
+def test_an_alert_more_often_than_its_window_stops_the_start(tmp_path):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="alert_every_s"):
+        load_settings(ENV, api_path=_config_with(tmp_path, "alert_every_s", 301))
+
+
+@pytest.mark.parametrize(
+    ("dotted", "value"),
+    [
+        ("cache_ttl_s", 0),
+        ("run_wait_s", 0),
+        ("alert_failure_share", 1),
+        ("cancelled_call_usd", 0),
+    ],
+)
+def test_the_edges_of_a_range_still_start(tmp_path, dotted, value):
+    load_settings(ENV, api_path=_config_with(tmp_path, dotted, value))
+
+
+def test_the_shipped_config_loads():
+    load_settings(ENV)

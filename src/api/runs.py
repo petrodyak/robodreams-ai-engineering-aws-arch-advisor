@@ -8,7 +8,9 @@
   request after `MCP_RETRY_S`; until then the team's requests have the local tools only.
 - `RunSlots`: a bound on the agent runs in progress. A request that gets no slot within
   `run_wait_s` is refused with 503 `busy` and a `Retry-After`; `running` and `waiting` are the
-  saturation numbers of the metrics (step 35).
+  saturation numbers of the metrics (step 35). A key holds at most its own `max_runs` of them,
+  waiting or running (patch 40.4, S7c): its next request is `busy` at once, before it waits, so one
+  key cannot take every slot from the others. The counters live in the process (one process).
 - `run_agent`: one `AgentSession` per request (D28), with the team's store and MCP tools. The
   service's autonomy is set here, never read from `config/agent.yaml`, so `auto` (tests only) cannot
   reach the service (F47). It is `queue` (spec §9, ADR-0016): `record_finding` validates as in HW 3
@@ -190,27 +192,46 @@ class RunSlots:
         self._semaphore = asyncio.Semaphore(limit)
         self.running = 0
         self.waiting = 0
+        self.held: dict[str, int] = {}  # key name -> its requests waiting or running
 
     @asynccontextmanager
-    async def slot(self) -> AsyncIterator[None]:
-        self.waiting += 1
-        try:
-            await asyncio.wait_for(self._semaphore.acquire(), self.wait_s)
-        except TimeoutError:
+    async def slot(self, key_name: str, limit: int) -> AsyncIterator[None]:
+        """A run slot for `key_name`, which may hold `limit` of them (waiting or running)."""
+        if (
+            self.held.get(key_name, 0) >= limit
+        ):  # no await before the count: no race in one loop
             raise ApiError(
                 503,
                 "busy",
-                f"{self.limit} requests are running; try again shortly",
-                retry_after=math.ceil(self.wait_s),
-            ) from None
-        finally:
-            self.waiting -= 1
-        self.running += 1
+                f"this key already has {limit} requests running; try again shortly",
+                retry_after=math.ceil(self.wait_s) or 1,
+            )
+        self.held[key_name] = self.held.get(key_name, 0) + 1
         try:
-            yield
+            self.waiting += 1
+            try:
+                await asyncio.wait_for(self._semaphore.acquire(), self.wait_s)
+            except TimeoutError:
+                raise ApiError(
+                    503,
+                    "busy",
+                    f"{self.limit} requests are running; try again shortly",
+                    retry_after=math.ceil(self.wait_s),
+                ) from None
+            finally:
+                self.waiting -= 1
+            self.running += 1
+            try:
+                yield
+            finally:
+                self.running -= 1
+                self._semaphore.release()
         finally:
-            self.running -= 1
-            self._semaphore.release()
+            left = self.held[key_name] - 1
+            if left:
+                self.held[key_name] = left
+            else:
+                del self.held[key_name]
 
 
 @dataclass
@@ -415,6 +436,9 @@ class Admission:
     )  # this request's masks, in memory only
     metrics: Metrics | None = None  # counts the request when it ends (§11)
     found_nothing: bool = False  # set by `handle_ask` from the run
+    run_started: bool = (
+        False  # the run took its slot: a cancel after it pays the floor (40.4)
+    )
     _exit: Any = None  # the __exit__ of the trace's context manager
     _closed: bool = False
     _settled: bool = False
@@ -561,6 +585,7 @@ async def admit(
             res.settings.agent.limits.max_usd,
             limits.daily_usd,
             now=datetime.now(UTC),
+            total_usd=res.settings.api.daily_usd_total,
         )
         return adm
     except BaseException as error:
@@ -571,25 +596,40 @@ async def admit(
 SETTLE_TIMEOUT_S = 5
 
 
-async def release(adm: Admission, res: Resources) -> None:
+def _cancelled(error: BaseException | None) -> bool:
+    return isinstance(error, asyncio.CancelledError | anyio.get_cancelled_exc_class())
+
+
+async def release(
+    adm: Admission, res: Resources, error: BaseException | None = None
+) -> None:
     """Replaces the budget reservation by what the request spent; a second call does nothing.
 
     Shielded from cancellation: a client that leaves must not keep the reservation for the rest
     of the day. A Redis error is logged, never raised: the answer is already paid for (Review
     Focus 3).
+
+    A request cancelled after its run took a slot settles at least `cancelled_call_usd` (patch
+    40.4, F95): a model call cut off by the cancel is billed by the provider all the same and
+    its usage is never read, so a client that opened streams and left settled $0 and was held by
+    the rate limit only. A request cancelled before its run (waiting for a slot, a cache hit)
+    settles what it spent, as a finished one does.
     """
     if adm._settled or adm.reservation is None:
         return
     adm._settled = True
+    spent = adm.spent_usd
+    if adm.run_started and _cancelled(error):
+        spent = max(spent, res.settings.api.cancelled_call_usd)
     with anyio.CancelScope(shield=True):
         try:
             with anyio.fail_after(SETTLE_TIMEOUT_S):
-                await settle(res.redis, adm.reservation, adm.spent_usd)
-        except (RedisError, TimeoutError) as error:
+                await settle(res.redis, adm.reservation, spent)
+        except (RedisError, TimeoutError) as failed:
             log.warning(
                 "request %s: the budget reservation was not settled: %s",
                 adm.trace.trace_id,
-                error,
+                failed,
             )
 
 
@@ -597,7 +637,7 @@ async def abandon(
     adm: Admission, res: Resources, error: BaseException | None = None
 ) -> None:
     """An admission that will not reach `handle_ask`: settle what it spent and close it."""
-    await release(adm, res)
+    await release(adm, res, error)
     adm.close(error)
 
 
@@ -803,7 +843,9 @@ async def handle_ask(
         circuit = circuit_of(res)
         run: AgentRun | None = None
         if await circuit.allow(now=time.time()):
-            async with res.slots.slot():
+            max_runs = res.settings.limits_for(adm.caller.name).max_runs
+            async with res.slots.slot(adm.caller.name, max_runs):
+                adm.run_started = True
                 run = await run_agent(
                     adm.question,
                     adm.caller,
@@ -895,5 +937,5 @@ async def handle_ask(
         error = caught
         raise
     finally:
-        await release(adm, res)
+        await release(adm, res, error)
         adm.close(error)
