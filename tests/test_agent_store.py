@@ -283,3 +283,79 @@ def test_a_question_and_its_answer_are_saved_together():
     with pytest.raises(sqlite3.IntegrityError):
         store.add_exchange(session, "a second question", None, {})
     assert len(store.history(session)) == 2
+
+
+# conversations and the architectures a session read (step 41) ---------------------------------
+
+
+@pytest.fixture
+def store():
+    s = Store(":memory:")
+    yield s
+    s.close()
+
+
+def test_a_conversation_token_names_one_session(store):
+    sid = store.new_session("payments")
+    store.add_conversation("kX3vT9qLm2ZpA7cR", sid)
+    assert store.conversation_session("kX3vT9qLm2ZpA7cR") == sid
+    assert store.conversation_session("AAAAAAAAAAAAAAAA") is None
+
+
+def test_the_architecture_read_again_becomes_the_last(store):
+    sid = store.new_session("payments")
+    store.note_architecture(sid, "a", "h1")
+    store.note_architecture(sid, "b", "h2")
+    store.note_architecture(sid, "a", "h3")
+    assert list(store.architectures(sid).items()) == [("b", "h2"), ("a", "h3")]
+    store.forget_architecture(sid, "a")
+    assert store.architectures(sid) == {"b": "h2"}
+
+
+def test_a_purged_session_takes_its_conversation_and_architectures(store):
+    sid = store.new_session("payments", started_at=datetime(2026, 10, 24, 9, 0))
+    store.add_conversation("kX3vT9qLm2ZpA7cR", sid)
+    store.note_architecture(sid, "a", "h1")
+    assert store.purge_sessions(TODAY, days=30) == 1
+    assert store.conversation_session("kX3vT9qLm2ZpA7cR") is None
+    assert store.architectures(sid) == {}
+
+
+def test_exchanges_counts_the_stored_questions(store):
+    sid = store.new_session("payments")
+    assert store.exchanges(sid) == 0
+    store.add_exchange(sid, "q1", "a1", {})
+    store.add_exchange(sid, "q2", "a2", {})
+    assert store.exchanges(sid) == 2
+
+
+def test_only_the_request_that_stored_the_last_exchange_takes_it_back(store):
+    sid = store.new_session("payments")
+    store.add_exchange(sid, "q1", "a1", {"trace_id": "t1"})
+    store.add_exchange(sid, "q2", "a2 (APIError: boom)", {"trace_id": "t2"})
+    assert store.set_answer(sid, "t1", "x") is False  # not the last exchange
+    assert store.drop_exchange(sid, "t1") is False
+    assert store.set_answer(sid, "t2", "a2 (neutral)") is True
+    assert [m.text for m in store.history(sid)] == ["q1", "a1", "q2", "a2 (neutral)"]
+    assert store.drop_exchange(sid, "t2") is True
+    assert [m.text for m in store.history(sid)] == ["q1", "a1"]
+    assert store.exchanges(sid) == 1
+    assert store.drop_exchange(store.new_session("payments"), "t1") is False  # empty
+
+
+def test_a_database_made_before_this_step_gets_the_two_tables(tmp_path):
+    path = tmp_path / "old.db"
+    Store(path).close()
+    conn = sqlite3.connect(path)
+    conn.execute("DROP TABLE conversations")
+    conn.execute("DROP TABLE session_architectures")
+    conn.commit()
+    conn.close()
+
+    reopened = Store(path)
+    sid = reopened.new_session("payments")
+    reopened.add_conversation("tok", sid)
+    reopened.note_architecture(sid, "a", "h1")
+    assert reopened.conversation_session("tok") == sid
+    assert reopened.architectures(sid) == {"a": "h1"}
+    reopened.close()

@@ -9,7 +9,8 @@
 - `RunSlots`: a bound on the agent runs in progress. A request that gets no slot within
   `run_wait_s` is refused with 503 `busy` and a `Retry-After`; `running` and `waiting` are the
   saturation numbers of the metrics (step 35).
-- `run_agent`: one `AgentSession` per request (D28), with the team's store and MCP tools. The
+- `run_agent`: one `AgentSession` per request, with the team's store and MCP tools; a follow-up
+  of a conversation resumes the session of its first turn (D48, which replaces D28). The
   service's autonomy is set here, never read from `config/agent.yaml`, so `auto` (tests only) cannot
   reach the service (F47). It is `queue` (spec §9, ADR-0016): `record_finding` validates as in HW 3
   and puts the finding in the team's approvals file for a person to decide; `remember` answers NOT
@@ -20,6 +21,7 @@
 import asyncio
 import logging
 import math
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -36,7 +38,7 @@ from src.agent.critic import CITE
 from src.agent.findings import PENDING, Proposal, requests_a_record
 from src.agent.loop import TurnResult
 from src.agent.mcp_client import McpTools
-from src.agent.session import AgentSession, relevant_searches
+from src.agent.session import AgentSession, Resume, relevant_searches
 from src.agent.store import Store
 from src.agent.tools import ToolOutcome
 from src.agent.tracing import RequestTrace, Tracer
@@ -51,6 +53,17 @@ from src.api.cache import (
     cacheable,
     state_version,
     team_files_hash,
+)
+from src.api.conversations import (
+    Conversation,
+    Taken,
+    bind,
+    forget_turn,
+    hold,
+    resolve,
+    resumed,
+    seeded,
+    store_answer,
 )
 from src.api.errors import ApiError
 from src.api.failover import Circuit, after_failure, circuit_of, classify
@@ -228,6 +241,8 @@ class Resources:
     health: Any = None  # alerts.ProviderHealth: every model call's outcome (§11)
     alert: Any = None  # alerts.Alert over the same window
     alert_task: Any = None  # the lifespan's task that evaluates the alert
+    # the conversations with a request in progress (step 41, design §5.4)
+    taken: Taken = field(default_factory=Taken)
 
     def __post_init__(self) -> None:
         if self.health is None:
@@ -244,6 +259,10 @@ class AgentRun:
     pending: list[Approval] = field(default_factory=list)
     # an answer after searches that found nothing relevant: "the corpus has nothing" (§11)
     found_nothing: bool = False
+    # the session's label map and architecture reads (id -> hash, the last read last) after the
+    # run: what a cache hit of a first turn leaves in its session (step 41, design §5.3)
+    labels: dict[str, str] = field(default_factory=dict)
+    architectures: dict[str, str] = field(default_factory=dict)
 
 
 def _never(*_args: Any) -> bool:
@@ -281,6 +300,7 @@ async def run_agent(
     trace: RequestTrace,
     on_event: Callable[[str, dict], None] | None = None,
     max_seconds: float | None = None,
+    resume: Resume | None = None,  # a follow-up: the conversation's session (step 41)
 ) -> AgentRun:
     if res.index is None:
         raise ApiError(
@@ -362,6 +382,9 @@ async def run_agent(
         propose=propose,
         chunk_guard=injection.check,  # spec §10: retrieved text with an instruction is withheld
         search_timings=True,  # spec §11: the search stage in embed, retrieve and rerank
+        # a follow-up resumes the conversation's session; never closed or renewed here either,
+        # so it writes no episode (D46)
+        resume=resume,
     )
     result = await session.ask(question, trace=trace, on_event=observe)
     res.health.run_ended(result)  # a provider failure that stopped the run (§11)
@@ -375,15 +398,16 @@ async def run_agent(
         and searched
         and not relevant_searches(calls, cfg.relevance_threshold)
     )
+    labels = runtime.store.label_map(session.session_id)
     return AgentRun(
         found_nothing=found_nothing,
         result=result,
         session_id=session.session_id,
-        sources=cited_sources(
-            result.answer, runtime.store.label_map(session.session_id), res.index
-        ),
+        sources=cited_sources(result.answer, labels, res.index),
         wrote=wrote,
         pending=list(pending.values()),
+        labels=labels,
+        architectures=runtime.store.architectures(session.session_id),
     )
 
 
@@ -406,11 +430,19 @@ class Admission:
     )
     cache: Any = None  # the AnswerCache a cacheable run is written to; None: no cache
     cache_key: str | None = None
+    # a hit's labels and architecture reads, out of the response: what a first turn served from
+    # the cache writes into its new session (step 41, design §5.3)
+    cached_labels: dict[str, str] = field(default_factory=dict)
+    cached_architectures: dict[str, str] = field(default_factory=dict)
     masker: Masker = field(
         default_factory=Masker
     )  # this request's masks, in memory only
     metrics: Metrics | None = None  # counts the request when it ends (§11)
     found_nothing: bool = False  # set by `handle_ask` from the run
+    # step 41: the conversation the request starts or continues; None: neither (D48)
+    conversation: Conversation | None = None
+    # set once the follow-up holds its conversation; `close` frees it
+    _taken: Taken | None = None
     _exit: Any = None  # the __exit__ of the trace's context manager
     _closed: bool = False
     _settled: bool = False
@@ -429,6 +461,10 @@ class Admission:
         if self._closed:
             return
         self._closed = True
+        # the conversation is held until the request ends, on every path: an answer, a refusal
+        # after the take, a failure, a client that left (design §5.4)
+        if self._taken is not None:
+            self._taken.free(self.caller.team, self.conversation.session_id)
         status = _status_of(error)
         if isinstance(error, ApiError):
             self.trace.line["stop"] = error.code
@@ -478,6 +514,8 @@ async def admit(
     job_id: str | None = None,
     trace_id: str | None = None,
     use_cache: bool = False,
+    new_conversation: bool = False,
+    conversation_id: str | None = None,
 ) -> Admission:
     # nothing below sees the client's personal data, the trace included (spec §10); the question
     # as typed stays in this function, for the injection check
@@ -505,6 +543,10 @@ async def admit(
         metrics=res.metrics,
         _exit=manager.__exit__,
     )
+    if new_conversation:
+        # a first turn has no history: admitted as a request without one, the cache included
+        # (design §5.3); its session exists after the run
+        adm.conversation = Conversation(session_id=None)
     try:
         limits = res.settings.limits_for(caller.name)
         # first: nothing that costs runs for a request over its rate
@@ -512,6 +554,13 @@ async def admit(
             await check_rate(
                 res.redis, caller.name, limits.requests_per_minute, now=time.time()
             )
+        # a follow-up (design §5.4): after the rate limit, so a caller over its rate reads
+        # nothing of a conversation; its masks are numbered after the conversation's
+        follow_up = (
+            None
+            if conversation_id is None
+            else await resolve(adm, res, conversation_id, typed)
+        )
         # After the rate limit (patch 40.2): the injection check is CPU work on the event loop,
         # and a caller over its rate gets none of it. It reads the question as typed: a mask hides
         # the address an attack names (review I1). It returns a family name only, so nothing of
@@ -534,6 +583,11 @@ async def admit(
                 f"the question reads as an instruction to the model ({family}); "
                 "ask it as a question about your architecture or AWS",
             )
+        if follow_up is not None:
+            # the turn cap, then the conversation is held until the admission closes; a
+            # follow-up has no cache: nothing is looked up, stored or served in an outage (§5.4)
+            hold(adm, res, follow_up)
+            use_cache = False
         # a hit is free (spec §8): looked up before the reservation, it is served also to a key
         # whose budget is spent. Questions only: a review job is never cached, and neither is
         # a request to record a finding (patch 34.1): it is a request to act, so it always
@@ -606,6 +660,7 @@ def _usage(trace: RequestTrace, steps: int) -> Usage:
 # the cache fails open (an optimisation that is down costs money, not correctness).
 
 CACHED_FIELDS = {"answer", "sources", "stop", "partial"}
+LABEL = re.compile(r"S[1-9][0-9]*")  # a session label (src/agent/search_tool.py)
 PENDING_FIELDS = set(PendingApproval.model_fields)
 
 
@@ -630,6 +685,7 @@ async def _lookup(adm: Admission, res: Resources) -> None:
         hit = None if res.settings.faults else await cache.get(key, now=time.time())
         # built here, inside the guard: an entry of another shape is a miss, not a 500
         cached = None if hit is None else _from_cache(adm, hit)
+        labels, architectures = ({}, {}) if hit is None else _session_rows(hit.body)
     except (RedisError, OSError, ValueError, KeyError, TypeError) as error:
         # ValueError covers a JSON decode error and pydantic's ValidationError
         log.warning(
@@ -640,13 +696,31 @@ async def _lookup(adm: Admission, res: Resources) -> None:
         )
         return
     adm.cache, adm.cache_key, adm.cached = cache, key, cached
+    adm.cached_labels, adm.cached_architectures = labels, architectures
 
 
-async def _store(adm: Admission, response: AskResponse) -> None:
+def _session_rows(body: dict) -> tuple[dict[str, str], dict[str, str]]:
+    """An entry's labels and architecture reads; of another shape, a miss (raises TypeError)."""
+    labels, architectures = body["labels"], body["architectures"]
+    for rows in (labels, architectures):
+        if not isinstance(rows, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in rows.items()
+        ):
+            raise TypeError("an entry's labels and architectures are maps of strings")
+    if not all(LABEL.fullmatch(label) for label in labels):  # the store numbers them
+        raise TypeError("an entry's labels are S<n>")
+    return labels, architectures
+
+
+async def _store(adm: Admission, response: AskResponse, run: AgentRun) -> None:
+    # the run's labels and reads go with the answer, out of the response (format 2, §5.3)
+    body = {
+        **response.model_dump(include=CACHED_FIELDS),
+        "labels": run.labels,
+        "architectures": run.architectures,
+    }
     try:
-        await adm.cache.put(
-            adm.cache_key, response.model_dump(include=CACHED_FIELDS), now=time.time()
-        )
+        await adm.cache.put(adm.cache_key, body, now=time.time())
     except RedisError as error:
         log.warning(
             "request %s: the answer was not written to the cache: %s",
@@ -670,7 +744,8 @@ async def _bump(adm: Admission, res: Resources) -> None:
 def _from_cache(adm: Admission, hit: CachedAnswer) -> AskResponse:
     """A hit: the stored answer, nothing spent, this request's trace id; still masked."""
     return AskResponse(
-        **hit.body,
+        # the response's fields only: the labels and reads stay out of it (format 2)
+        **{name: hit.body[name] for name in CACHED_FIELDS},
         cached=True,
         cached_age_s=hit.age_s,
         usage=Usage(input_tokens=0, output_tokens=0, steps=0),
@@ -789,7 +864,23 @@ async def handle_ask(
     try:
         if adm.cached is not None:  # found at the admission: no run slot, no model call
             _trace_hit(adm, res, adm.cached)
-            return _unmasked(adm, adm.cached)
+            # a first turn may be a hit and still start a conversation (design §5.3)
+            try:
+                conversation_id = await seeded(adm, res)
+            # not `as error`: Python unbinds that name after the block, and `error` below is
+            # what `finally` closes the admission with
+            except Exception as seed_error:  # noqa: BLE001 - the cache fails open (spec §8)
+                # the free answer is still served, without a conversation; the line names
+                # neither the question nor a token (design §5.1)
+                log.warning(
+                    "request %s: a cached first turn started no conversation: %s",
+                    adm.trace.trace_id,
+                    type(seed_error).__name__,
+                )
+                conversation_id = None
+            return _unmasked(
+                adm, adm.cached.model_copy(update={"conversation_id": conversation_id})
+            )
         circuit = circuit_of(res)
         run: AgentRun | None = None
         if await circuit.allow(now=time.time()):
@@ -802,6 +893,7 @@ async def handle_ask(
                     trace=adm.trace,
                     on_event=on_event,
                     max_seconds=max_seconds,
+                    resume=await resumed(adm, res),
                 )
             await _circuit_hears(circuit, adm, run)
         # an outage: the circuit skipped the model, or the run stopped on the provider's failure.
@@ -860,6 +952,23 @@ async def handle_ask(
                 adm.trace.trace_id,
                 len(removed),
             )
+        # after a run only: a stored answer served in an outage (above) starts no conversation; a
+        # run's partial answer that queued an approval (`degraded`) does (design §5.4)
+        try:
+            conversation_id = await bind(adm, res, run.session_id)
+        # not `as error`, as at `seeded` above
+        except Exception as bind_error:  # noqa: BLE001 - fails open, as `seeded` above
+            # the paid answer is still served, without a conversation; the line names neither
+            # the question nor a token (design §5.1)
+            log.warning(
+                "request %s: a first turn started no conversation: %s",
+                adm.trace.trace_id,
+                type(bind_error).__name__,
+            )
+            conversation_id = None
+        if run.result.error:
+            # the conversation's history keeps the answer as served, not the exception's text
+            store_answer(adm, run.result.answer.replace(run.result.error, FAILED_CALL))
         response = AskResponse(
             answer=answer,
             sources=[Source(**s) for s in run.sources],
@@ -873,16 +982,20 @@ async def handle_ask(
                 PendingApproval(**a.model_dump(include=PENDING_FIELDS))
                 for a in run.pending
             ],
+            conversation_id=conversation_id,
         )
         if (
             run.pending
         ):  # the team's state changed: its cached answers stop matching (§8)
             await _bump(adm, res)
         if not outage and adm.cache is not None and cacheable(run, res.settings):
-            await _store(adm, response)
+            await _store(adm, response, run)
         return _unmasked(adm, response)
     except BaseException as caught:
         error = caught
+        # a follow-up that ends without its answer leaves no turn in its conversation (step 41
+        # review, M2)
+        forget_turn(adm)
         raise
     finally:
         await release(adm, res)

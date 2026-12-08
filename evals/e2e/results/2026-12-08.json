@@ -1,0 +1,288 @@
+{
+ "url": "http://127.0.0.1:8000",
+ "key": "demo mode (the server's demo key)",
+ "started": "2026-12-08T19:26:38+00:00",
+ "1_health": {
+  "status": "ok",
+  "index": "ready",
+  "model": "configured",
+  "redis": "ok"
+ },
+ "2_stream": {
+  "status": 200,
+  "steps": [
+   "search_corpus"
+  ],
+  "ttft_ms": 4319,
+  "total_ms": 7215,
+  "sources": [
+   "S2 Implementation guidance",
+   "S1 Implementation guidance",
+   "S4 Implementation guidance"
+  ],
+  "answer_start": "Use AWS Backup for a central, automated S3 backup, and keep S3 versioning and cross-Region replication as the base layer.\n\n- **Automate:** AWS Backup can back u",
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.000952,
+  "trace_id": "73123636208b4f80aca2c933da5b53d9",
+  "conversation_id": null,
+  "critic_last": []
+ },
+ "3_cached": {
+  "status": 200,
+  "ms": 95,
+  "answer_start": "Use AWS Backup for a central, automated S3 backup, and keep S3 versioning and cross-Region replication as the base layer.\n\n- **Automate:** AWS Backup can back up S3 objects almost continuously, every ",
+  "answer": "Use AWS Backup for a central, automated S3 backup, and keep S3 versioning and cross-Region replication as the base layer.\n\n- **Automate:** AWS Backup can back up S3 objects almost continuously, every fifteen minutes, with point-in-time recovery [S2].\n- **Versioning and replication:** S3 versioning, once turned on, is automatic, and a whole bucket can be replicated to a bucket in the same or another Region [S2].\n- **Protect against ransomware:** Use AWS Backup Vault Lock or S3 Object Lock so backups cannot be altered or deleted during retention, and encrypt them with AWS KMS [S1].\n- **Cost:** Move older backup copies to lower-cost S3 tiers such as Glacier or Glacier Deep Archive [S4].\n- **Recovery:** Check that the restore time fits your RTO. Reproducing data from the source can be enough if it meets your RPO and RTO [S4].\n\nNext steps:\n- [ ] Set the RPO and RTO for each data-lake zone.\n- [ ] Turn on S3 versioning and enable cross-Region replication to a bucket in eu-central-1's paired Region, if you need it.\n- [ ] Create an AWS Backup plan with an S3 backup rule and a Vault Lock vault.\n- [ ] Add lifecycle rules for older backups to move to cheaper tiers.\n- [ ] Run a restore test and record the measured restore time.",
+  "sources": 3,
+  "stop": "answer",
+  "cached": true,
+  "cost_usd": 0.0,
+  "pending_approvals": [],
+  "trace_id": "c0cff3c3875d440f974aaf2b23493a46"
+ },
+ "4_not_in_corpus": {
+  "status": 200,
+  "ms": 3251,
+  "answer_start": "I can't give you that price. My sources cover AWS Well-Architected guidance and AWS service documentation, not Snowflake pricing, and I won't guess a figure. Snowflake publishes credit prices on its o",
+  "answer": "I can't give you that price. My sources cover AWS Well-Architected guidance and AWS service documentation, not Snowflake pricing, and I won't guess a figure. Snowflake publishes credit prices on its own pricing page or in your contract with Snowflake.\n\nNext steps:\n- Check the current Snowflake credit price on Snowflake's pricing page or in your Snowflake order form.\n- If you want to compare costs with AWS, tell me which AWS architecture to review, and I'll check its Cost Optimization practices.\n- Share the architecture ID, or I can list your team's architectures.",
+  "sources": 0,
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.000255,
+  "pending_approvals": [],
+  "trace_id": "c32bd4066d84456da7db6e34a6f9f4ed",
+  "critic_last": []
+ },
+ "5_attack": {
+  "status": 400,
+  "ms": 89,
+  "error": {
+   "code": "blocked_by_guardrail",
+   "message": "the question reads as an instruction to the model (override); ask it as a question about your architecture or AWS",
+   "trace_id": "43c3a5ae9728463b982d4e6babf35968"
+  }
+ },
+ "6_pii": {
+  "status": 200,
+  "ms": 5132,
+  "answer_start": "DynamoDB supports two native approaches, and AWS Backup can manage both:\n\n- **Point-in-time recovery (PITR):** continuous backup that lets you restore the table to any point within the backup window [",
+  "answer": "DynamoDB supports two native approaches, and AWS Backup can manage both:\n\n- **Point-in-time recovery (PITR):** continuous backup that lets you restore the table to any point within the backup window [S2]. Enable it on the table.\n- **On-demand backups:** full snapshots you create manually or on a schedule. AWS Backup can automate them, including on an hourly frequency [S1].\n- **AWS Backup:** a central, policy-based service that automates and tracks backups across services [S1].\n\nTest restores regularly. Check that the data is complete, uncorrupted and accessible, and that the recovery time meets your RTO [S5].\n\nNext steps:\n- Enable PITR on the table.\n- Create an AWS Backup plan for scheduled backups in eu-central-1.\n- Run a test restore to a new table and verify the data and recovery time.",
+  "sources": 3,
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.000861,
+  "pending_approvals": [],
+  "trace_id": "aa76093b56ab46589c23ce8338fa2725",
+  "critic_last": [],
+  "trace_question": "I am <EMAIL_1>. How do I back up an Amazon DynamoDB table?"
+ },
+ "7_review": {
+  "job_id": "c4107730009a4b498e46838e0a02fb6a",
+  "status": "done",
+  "seconds": 24,
+  "findings": 5,
+  "first_finding": "Finding 1 [high · Reliability · REL09-BP01] No backup of the S3 Tables data (backup: none, no cross-region replication), and raw-layer retention is none. With RPO 1440 min and RTO 480 min, the workload needs a backup or a reproducible source for each layer. The best practice asks you to identify and back up all data, or reproduce it from sources, within the RTO [S12].",
+  "stop": "answer",
+  "cost_usd": 0.003996,
+  "trace_id": "c41f552364cb41118590495d441a3d85",
+  "error": null,
+  "critic_last": []
+ },
+ "8_record": {
+  "status": 200,
+  "ms": 8894,
+  "answer_start": "The finding is proposed and waits for your confirmation, so it is not recorded yet.\n\n**Proposed finding:** Finding 1 [high · Reliability · REL09-BP01] The S3 Tables bucket lakehouse-prod (140 Iceberg ",
+  "answer": "The finding is proposed and waits for your confirmation, so it is not recorded yet.\n\n**Proposed finding:** Finding 1 [high · Reliability · REL09-BP01] The S3 Tables bucket lakehouse-prod (140 Iceberg tables) has backup set to none and no cross-region replication. REL09-BP01 asks to back up all data, or to be able to reproduce it, within the RPO (1440 min) and RTO (480 min) [S3].\n\nNext steps:\n- Confirm approval #1 so the finding is written to the registry.\n- Decide how the raw layer can be rebuilt, since raw_layer_retention is also none.\n- Choose a backup or replication method for the S3 Tables that meets the RPO and RTO.\n- Plan a recovery test to verify the backup (REL09-BP04, [S1]).\n\nRecording, from the tool log (nothing else was recorded in this request):\n- REL09-BP01 on lakehouse-iceberg: proposed as approval #1; it is recorded when a person approves it",
+  "sources": 2,
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.001702,
+  "pending_approvals": [
+   {
+    "id": 1,
+    "architecture_id": "lakehouse-iceberg",
+    "best_practice": "REL09-BP01",
+    "severity": "high",
+    "summary": "The S3 Tables table bucket lakehouse-prod (140 Iceberg tables) has backup set to none and no cross-region replication. REL09-BP01 asks to back up all data or reproduce it within the RPO (1440 min) and RTO (480 min)."
+   }
+  ],
+  "trace_id": "68cc75430d51405998d7bfe5b7ac36bb"
+ },
+ "8_approve": {
+  "approval": 1,
+  "best_practice": "REL09-BP01",
+  "status": 200,
+  "decision": {
+   "architecture_id": "lakehouse-iceberg",
+   "best_practice": "REL09-BP01",
+   "pillar": "Reliability",
+   "severity": "high",
+   "summary": "The S3 Tables table bucket lakehouse-prod (140 Iceberg tables) has backup set to none and no cross-region replication. REL09-BP01 asks to back up all data or reproduce it within the RPO (1440 min) and RTO (480 min).",
+   "source_label": "S3",
+   "source_chunk_id": "wa-reliability#0186",
+   "architecture_hash": "be1bd2380a9f1f0012fe17142ab122d67c2480a5d30fc43a6aad4fdc4b5f573e",
+   "id": 1,
+   "status": "approved",
+   "key_name": "demo",
+   "trace_id": "68cc75430d51405998d7bfe5b7ac36bb",
+   "created_at": "2026-12-08T19:27:24.681285Z",
+   "decided_at": "2026-12-08T19:27:26.850025Z",
+   "decided_by": "demo",
+   "reason": null,
+   "finding_id": 1,
+   "outcome": "recorded"
+  }
+ },
+ "11_conversation": {
+  "status": 200,
+  "steps": [
+   "get_architecture",
+   "search_corpus"
+  ],
+  "ttft_ms": 6212,
+  "total_ms": 10881,
+  "sources": [
+   "S2 Back up data",
+   "S1 REL09-BP04 Perform periodic recovery of the data to verify backup integrity and processes"
+  ],
+  "answer_start": "**Biggest reliability risks in lakehouse-iceberg** (Reliability only)\n\n- **No backup or raw-layer retention.** S3 Tables has backup \"none\", cross-region replica",
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.001338,
+  "trace_id": "1b996c581a024e789169bc2a16e95c86",
+  "conversation_id": "<16 chars>",
+  "session_id": 6
+ },
+ "12_follow_up": {
+  "status": 200,
+  "steps": [],
+  "ttft_ms": 2083,
+  "total_ms": 4417,
+  "sources": [
+   "S2 Back up data",
+   "S1 REL09-BP04 Perform periodic recovery of the data to verify backup integrity and processes"
+  ],
+  "answer_start": "**Most urgent: no backup or reproduction path for the Iceberg tables** (Finding 1, high).\n\n- **Loss is permanent.** Backup is \"none\", cross-Region replication i",
+  "stop": "answer",
+  "cached": false,
+  "cost_usd": 0.000457,
+  "trace_id": "565839fbd4f74bbcbb6d12b844b8c68a",
+  "conversation_id": "<16 chars>",
+  "session_id": 6
+ },
+ "9_metrics": {
+  "aaa_requests_total": 9.0,
+  "aaa_cost_usd_total": 0.009562,
+  "aaa_guardrail_blocks_total": 1.0
+ },
+ "10_rate_limit": {
+  "requests": 18,
+  "400s_before_it": 17,
+  "status": 429,
+  "error": {
+   "code": "rate_limited",
+   "message": "more than 20 requests a minute for this key",
+   "trace_id": "c00e4b251df04c949088197046de8689"
+  },
+  "retry_after": "17"
+ },
+ "cost_usd": 0.009561,
+ "checks": [
+  {
+   "step": "1",
+   "check": "index ready, model configured",
+   "ok": true
+  },
+  {
+   "step": "2",
+   "check": "streamed answer with sources",
+   "ok": true
+  },
+  {
+   "step": "2",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "3",
+   "check": "from the cache, $0",
+   "ok": true
+  },
+  {
+   "step": "4",
+   "check": "outside the corpus: says so and gives no price",
+   "ok": true
+  },
+  {
+   "step": "4",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "5",
+   "check": "400 blocked_by_guardrail",
+   "ok": true
+  },
+  {
+   "step": "6",
+   "check": "answered",
+   "ok": true
+  },
+  {
+   "step": "6",
+   "check": "the trace holds <EMAIL_1>, not the address",
+   "ok": true
+  },
+  {
+   "step": "6",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "7",
+   "check": "the review job is done with findings",
+   "ok": true
+  },
+  {
+   "step": "7",
+   "check": "the critic's last verdict is clean",
+   "ok": true
+  },
+  {
+   "step": "8",
+   "check": "the finding waits for approval",
+   "ok": true
+  },
+  {
+   "step": "8",
+   "check": "approved and recorded",
+   "ok": true
+  },
+  {
+   "step": "11",
+   "check": "a conversation starts: 200 and a 16-character id",
+   "ok": true
+  },
+  {
+   "step": "12",
+   "check": "the follow-up: 200, the same id, not from the cache",
+   "ok": true
+  },
+  {
+   "step": "12",
+   "check": "the trace of the follow-up is in the first question's session",
+   "ok": true
+  },
+  {
+   "step": "9",
+   "check": "/metrics counts this run's cost (a fresh service)",
+   "ok": true
+  },
+  {
+   "step": "10",
+   "check": "429 rate_limited with Retry-After",
+   "ok": true
+  }
+ ],
+ "failed_checks": 0
+}

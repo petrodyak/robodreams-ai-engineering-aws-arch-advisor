@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from src.agent.config import load_agent_config
-from src.agent.session import AgentSession, system_blocks
+from src.agent.session import AgentSession, Resume, system_blocks
 from src.agent.store import Store
 from src.agent.tracing import Tracer
 from src.rag.index import Index
@@ -20,7 +20,9 @@ def fake_rerank(query: str, docs: list[str]) -> list[float]:
     return [float(len(words & set(d.lower().split()))) for d in docs]
 
 
-def session(llm, tmp_path: Path, store: Store | None = None) -> AgentSession:
+def session(
+    llm, tmp_path: Path, store: Store | None = None, resume: Resume | None = None
+) -> AgentSession:
     return AgentSession(
         CFG,
         llm=llm,
@@ -30,6 +32,7 @@ def session(llm, tmp_path: Path, store: Store | None = None) -> AgentSession:
         team="data-platform",
         confirm=lambda *_: False,
         sleep=no_wait,
+        resume=resume,
     )
 
 
@@ -697,3 +700,219 @@ async def test_on_event_sees_the_loop_events(tmp_path: Path):
     # the session's own handling still ran: the model call is in the trace
     line = json.loads((tmp_path / "trace.jsonl").read_text(encoding="utf-8"))
     assert len(line["model_calls"]) == 1
+
+
+# --- a session that continues a stored one (step 41, HW 4 conversation) -------------------------
+
+READ = ("get_architecture", {"architecture_id": "lakehouse-iceberg"})
+BACKUP_SEARCH = (
+    "search_corpus",
+    {"query": "back up all data", "doc_types": None, "published_from": None},
+)
+RECORD = (
+    "record_finding",
+    {
+        "architecture_id": "lakehouse-iceberg",
+        "best_practice": "REL09-BP01",
+        "severity": "high",
+        "summary": "The S3 Tables bucket has no backup.",
+        "source": "[S1]",
+    },
+)
+
+
+def mcp_session(
+    llm, tmp_path: Path, store: Store, mcp, asked: list[str], resume=None
+) -> AgentSession:
+    return AgentSession(
+        CFG,
+        llm=llm,
+        index=Index(CHUNKS, embed_fn=fake_embed, rerank_fn=fake_rerank),
+        store=store,
+        tracer=Tracer(tmp_path / "trace.jsonl"),
+        team="data-platform",
+        confirm=lambda prompt, _args: asked.append(prompt) or True,
+        sleep=no_wait,
+        mcp=mcp,
+        resume=resume,
+    )
+
+
+async def test_a_resumed_session_sees_the_earlier_exchange(tmp_path: Path):
+    store = Store(":memory:")
+    first = session(FakeLLM(turn("a1")), tmp_path, store)
+    await first.ask("q1")
+    llm = FakeLLM(turn("a2"))
+    second = session(llm, tmp_path, store, resume=Resume(first.session_id, {}))
+    await second.ask("q2")
+    messages = llm.requests[0]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "user"]
+    assert "q1" in messages[0]["content"]
+    assert messages[1]["content"] == "a1"
+    assert messages[2]["content"].endswith("q2")
+    assert second.session_id == first.session_id
+    assert store.exchanges(second.session_id) == 2
+    # the episode and the recording gate's request numbers count the stored requests too
+    assert second.questions == ["q1", "q2"]
+    assert second.findings_ctx.turn() == 2
+
+
+async def test_a_resumed_session_does_not_purge(tmp_path: Path):
+    # the service purged at its admission; a second purge on the date after midnight could
+    # delete the session it resumes (step 41 review, midnight edge)
+    store = Store(":memory:")
+    old = store.new_session("data-platform", started_at=datetime(2026, 9, 1, 9, 0))
+    store.add_exchange(old, "q1", "a1", {})
+    s = session(FakeLLM(turn("a2")), tmp_path, store, resume=Resume(old, {}))
+    await s.ask("q2")
+    assert store.exchanges(old) == 2
+
+
+async def test_new_after_a_resumed_start_opens_a_fresh_session(tmp_path: Path):
+    # the resume applies to the first start only
+    store = Store(":memory:")
+    first = session(FakeLLM(turn("a1")), tmp_path, store)
+    await first.ask("q1")
+    resumed = Resume(first.session_id, {"lakehouse-iceberg": "hash-1"})
+    s = session(FakeLLM(turn("a2")), tmp_path, store, resume=resumed)
+    assert s.arch_hashes == {"lakehouse-iceberg": "hash-1"}
+    assert s.questions == ["q1"] and s.findings_ctx.turn() == 1
+    s.new()
+    assert s.session_id != first.session_id
+    assert s.arch_hashes == {} and s.findings_ctx.arch_hashes == {}
+    assert s.last_arch is None
+    assert s.questions == []
+    assert s.findings_ctx.turn() == 0
+
+
+async def test_a_resumed_session_continues_the_labels(tmp_path: Path):
+    store = Store(":memory:")
+    compaction = (
+        "search_corpus",
+        {
+            "query": "iceberg compaction",
+            "doc_types": None,
+            "published_from": "2025-01-01",
+        },
+    )
+    first = session(
+        FakeLLM(turn(tool_uses=[compaction]), turn("Compaction rewrites files [S1].")),
+        tmp_path,
+        store,
+    )
+    await first.ask("What does compaction do?")
+    earlier = store.label_map(first.session_id)
+    assert earlier == {"S1": "pg-iceberg#0000"}
+    second = session(
+        FakeLLM(turn(tool_uses=[BACKUP_SEARCH]), turn("Back up all data [S2].")),
+        tmp_path,
+        store,
+        resume=Resume(first.session_id, {}),
+    )
+    await second.ask("How do I back up a data lake?")
+    labels = store.label_map(first.session_id)
+    new = {label: c for label, c in labels.items() if label not in earlier}
+    assert "wa-reliability#0000" in new.values()
+    assert labels["S1"] == "pg-iceberg#0000"
+    numbers = sorted(int(label[1:]) for label in new)
+    assert numbers == list(range(2, 2 + len(new)))
+
+
+async def test_a_resumed_session_records_without_a_second_read(tmp_path: Path):
+    from src.agent.mcp_client import McpTools
+    from tests.agent_fixtures import FakeMcpClient
+
+    store = Store(":memory:")
+    asked: list[str] = []
+    async with McpTools(
+        "data-platform", client_factory=lambda _p: FakeMcpClient()
+    ) as mcp:
+        first = mcp_session(
+            FakeLLM(
+                turn(tool_uses=[READ]),
+                turn(tool_uses=[BACKUP_SEARCH]),
+                turn("The lakehouse has no backup [S1]."),
+            ),
+            tmp_path,
+            store,
+            mcp,
+            asked,
+        )
+        await first.ask("Read lakehouse-iceberg: is the data backed up?")
+        sid = first.session_id
+        second = mcp_session(
+            FakeLLM(turn(tool_uses=[RECORD]), turn("Recorded finding 1.")),
+            tmp_path,
+            store,
+            mcp,
+            asked,
+            resume=Resume(sid, store.architectures(sid)),
+        )
+        result = await second.ask("Record REL09-BP01 as high: no backup.")
+    [call] = [c for c in result.state.calls if c.name == "record_finding"]
+    assert call.outcome.data["status"] == "recorded"
+    assert len(asked) == 1
+    [row] = store.findings()
+    assert row.architecture_hash == store.architectures(sid)["lakehouse-iceberg"]
+    assert second.last_arch == "lakehouse-iceberg"
+
+
+async def test_a_resume_without_the_architecture_asks_for_a_read(tmp_path: Path):
+    from src.agent.mcp_client import McpTools
+    from tests.agent_fixtures import FakeMcpClient
+
+    store = Store(":memory:")
+    asked: list[str] = []
+    async with McpTools(
+        "data-platform", client_factory=lambda _p: FakeMcpClient()
+    ) as mcp:
+        first = mcp_session(
+            FakeLLM(
+                turn(tool_uses=[READ]),
+                turn(tool_uses=[BACKUP_SEARCH]),
+                turn("The lakehouse has no backup [S1]."),
+            ),
+            tmp_path,
+            store,
+            mcp,
+            asked,
+        )
+        await first.ask("Read lakehouse-iceberg: is the data backed up?")
+        second = mcp_session(
+            FakeLLM(turn(tool_uses=[RECORD]), turn("Not recorded.")),
+            tmp_path,
+            store,
+            mcp,
+            asked,
+            resume=Resume(first.session_id, {}),
+        )
+        result = await second.ask("Record REL09-BP01 as high: no backup.")
+    [call] = [c for c in result.state.calls if c.name == "record_finding"]
+    assert (
+        call.outcome.text
+        == "NOT DONE: read the architecture with get_architecture first"
+    )
+    assert asked == []
+    assert store.findings() == []
+
+
+async def test_a_read_architecture_is_stored_with_the_session(tmp_path: Path):
+    from src.agent.findings import canonical_hash
+    from src.agent.mcp_client import McpTools
+    from tests.agent_fixtures import LAKEHOUSE, FakeMcpClient
+
+    store = Store(":memory:")
+    async with McpTools(
+        "data-platform", client_factory=lambda _p: FakeMcpClient()
+    ) as mcp:
+        s = mcp_session(
+            FakeLLM(turn(tool_uses=[READ]), turn("Read it.")),
+            tmp_path,
+            store,
+            mcp,
+            [],
+        )
+        await s.ask("Read lakehouse-iceberg.")
+    assert store.architectures(s.session_id) == {
+        "lakehouse-iceberg": canonical_hash(LAKEHOUSE)
+    }

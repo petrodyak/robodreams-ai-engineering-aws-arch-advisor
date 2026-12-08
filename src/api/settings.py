@@ -67,6 +67,7 @@ class ApiConfig(BaseModel):
     ask_max_seconds: float
     max_question_chars: int
     max_body_bytes: int
+    max_conversation_turns: int
     max_concurrent_runs: int
     run_wait_s: float
     max_concurrent_jobs: int

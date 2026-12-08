@@ -59,7 +59,7 @@ the coding agent proposed it, he read it on 05.12 and did not change it.
 |---|---|---|
 | D26 | **Wrap, do not rewrite.** The service is a new package `src/api/` around the HW 3 agent. `src/rag/` and `src/extract/` are not edited, so the HW 2 gate has no reason to move; the one planned rewrite is D27 | from the brief |
 | D27 | **The agent is asynchronous end to end**: the loop, the model client, the tool calls, the MCP client. One asynchronous Anthropic client is created in `lifespan`. Local CPU work (embedding, rerank) runs in a thread; SQLite stays on the event-loop thread (§6) | ✅ Petro, 05.12, over a hybrid (asynchronous API, synchronous agent in a thread) |
-| D28 | **Every request is its own conversation.** No `conversation_id`. The team's long-term memory (facts, feedback rules) is read as in HW 3. A conversation across requests is on the list of improvements after the pitch | ✅ Petro, 05.12 |
+| D28 | **Every request is its own conversation.** No `conversation_id`. The team's long-term memory (facts, feedback rules) is read as in HW 3. A conversation across requests is on the list of improvements after the pitch | ✅ Petro, 05.12 — replaced by D48 (08.12) |
 | D29 | **A side effect over the API goes through an approval queue.** `record_finding` stores its validated arguments as a pending approval and the request finishes; a person approves or rejects with a separate request; on approval code calls the HW 3 write. The findings schema does not change; the CLI keeps `[y/N]` | ✅ Petro, 05.12, over "API read-only", "a job paused until the answer" and automatic writes |
 | D30 | **Jobs run inside the API process.** Their state is in Redis. A job that was running when the process stopped is marked `failed` at the next start. A queue with a worker process is on the list of improvements after the pitch | ✅ Petro, 05.12 |
 | D31 | **Fallback is honest degradation**: a cached answer if there is one, else 503 with `Retry-After`; a circuit breaker stops calls to the provider for a short time after repeated failures. No second model | ✅ Petro, 05.12, over a spare Claude model and the local `qwen2.5:7b` |
@@ -79,6 +79,7 @@ the coding agent proposed it, he read it on 05.12 and did not change it.
 | D45 | **Models do not change**: the agent on `claude-haiku-5-5`, `effort` from `config/agent.yaml`; no `temperature` / `top_p` / `top_k`, no assistant prefill. English only for prompts, answers and repository artefacts (HW 3 D17, D19) | carried over |
 | D46 | **Memory is read-only over the API.** A request reads the team's facts and feedback rules and cannot change them: `remember` stays in the tool list with its HW 3 description and answers `NOT DONE`, as under the HW 3 autonomy `read_only`. A team's memory comes from a memory seed in Git (`data/api/memory/<team>.json`), applied when the service starts (§7) | ✅ Petro, 05.12, over direct writes as in HW 3 and over `remember` through the approval queue (the tool kept in the list, the place and format of the file: the coding agent's call) |
 | D47 | **The demo team is a sandbox.** The two database files of the demo key's team are rebuilt from the memory seed at every start of the service, so whatever a visitor without a key approved or rejected is undone by a restart. The shipped example binds the demo key to `data-platform`; `payments` is reached only with a key (§7) | ✅ Petro, 05.12 (no third team folder under `architectures/`, the replaced files kept as `.prev`: the coding agent's call) |
+| D48 | **A conversation is a token bound to a session.** `new_conversation` starts one, `conversation_id` continues it; a follow-up resumes the session's history, labels and the architectures it read (each hash checked against the registry); only a first turn reads or writes the cache; a request with neither field is unchanged. The design: `2026-12-08-hw4-conversation-design.md` | ✅ Petro, 08.12 (scope "B" over the history only; a 16-character token over a UUID) |
 
 ## 3. What a client sees
 
@@ -98,14 +99,16 @@ GET  /docs               → the page FastAPI generates from the schemas
 Every `/v1/*` call carries `X-API-Key`. A request body is JSON described by a Pydantic model; a body
 that does not fit gets 422 with the field named.
 
-**`POST /v1/ask`** — body `{"question": "…"}`. Answer:
+**`POST /v1/ask`** — body `{"question": "…"}`, plus the optional `new_conversation` (boolean) or `conversation_id` (D48; both together are a 422). `/v1/ask/stream` takes the same two fields and its `done` event carries `conversation_id`. Answer:
 
 ```json
 {"answer": "…[S1]…", "sources": [{"label": "S1", "title": "…", "section": "…", "url": "…"}],
  "stop": "answer", "partial": false, "cached": false, "degraded": false,
  "pending_approvals": [], "usage": {"input_tokens": 0, "output_tokens": 0, "steps": 0},
- "cost_usd": 0.0, "trace_id": "…"}
+ "cost_usd": 0.0, "trace_id": "…", "conversation_id": null}
 ```
+
+`conversation_id` is `null` unless the request asked for a conversation (D48); then it is the 16-character token to send with the next turn. The rules: `2026-12-08-hw4-conversation-design.md`.
 
 `stop` is a stop reason of the HW 3 loop (§6 adds one). An answer that says the corpus has nothing
 is a normal 200; the metrics count it (§11).
@@ -146,6 +149,9 @@ gets 404.
 | 401 | `missing_key`, `unknown_key` | no key, or a key not in the list |
 | 404 | `not_found` | a job or an approval of another team, or one that does not exist |
 | 409 | `stale_approval` | the architecture changed after the finding was proposed (§9) |
+| 404 | `conversation_not_found` | the token is unknown in the caller's team, or its session was purged or rebuilt (D48; design doc §5.1) |
+| 409 | `conversation_busy` | another request of the same conversation is still running (D48; design doc §5.1) |
+| 409 | `conversation_full` | the conversation reached `max_conversation_turns` (D48; design doc §5.1) |
 | 422 | (FastAPI's own body) | the body does not fit the schema |
 | 429 | `rate_limited`, `budget_exhausted` | §8; always with `Retry-After` |
 | 503 | `provider_unavailable`, `busy`, `not_ready`, `not_configured` | §12, §7; always with `Retry-After`, except `not_configured` (no model key, §12) |
@@ -274,8 +280,8 @@ reported as a complete answer.
   neither. `remember` keeps its place in the tool list and its HW 3 description, so the tool
   descriptions version and the prompts stay those of the HW 3 report; under the service's autonomy
   `queue` it takes the branch HW 3 already has for `read_only` and returns `NOT DONE: memory is
-  switched off`, with no write. A request writes no episode either: an episode summarises a
-  conversation, and a single request has none. Why not a write: with demo mode on, anyone who reaches
+  switched off`, with no write. A request writes no episode either, a conversation of D48
+  included: an episode is long-term memory of the team, and memory is read-only over the API (D46). Why not a write: with demo mode on, anyone who reaches
   the page could change every later prompt of the team, and the approval queue would not stop them,
   because the same visitor can press Approve.
 - **The memory seed.** `data/api/memory/<team>.json` holds a team's facts (the three HW 3 keys:
@@ -744,7 +750,7 @@ before it starts; a run under $1 goes without asking, anything above waits for P
 
 ## 22. Out of scope
 
-Not built in the case, by decision: a conversation across requests (D28, after the pitch); a worker
+Not built in the case, by decision: a worker
 process (D30, after the pitch); a second model or provider (D31); writing a team's memory over the
 API (D46); logins and user accounts;
 Kubernetes, a cloud deployment, multi-region; a Prometheus or Grafana service; feedback (`/up`,
@@ -756,7 +762,7 @@ stage 4: with one client of the server there is nothing it would give yet); Auro
 | Finding | In this stage |
 |---|---|
 | F41 memory and findings not scoped by team | closed by D33 (a database per team) |
-| F42 the session is the application; confirmation blocks | the confirmation half closed by D29; conversation state across requests stays open (D28) |
+| F42 the session is the application; confirmation blocks | closed by D29 (confirmation) and D48 (conversation state) |
 | F43 real MCP failures are not retried, a dead server is not restarted | open: a dead MCP process fails the request with a tool error; restart on the next request is left to the builder if it is small |
 | F44 error text is also the machine contract | open |
 | F45 an empty model turn reported as an answer | closed in step 30 (§6) |

@@ -12,6 +12,7 @@ prefix stays stable (spec §6).
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,15 @@ def rejection_note(rows: list[dict]) -> str:
     )
 
 
+@dataclass(frozen=True)
+class Resume:
+    """A stored session to continue (HW 4, step 41): the service builds it, the CLI never does."""
+
+    session_id: int
+    # id -> hash, verified by the caller; the last key was read last
+    architectures: dict[str, str]
+
+
 def system_blocks(
     cfg: AgentConfig, team: str, prompts_dir: Path = PROMPTS_DIR
 ) -> list[dict]:
@@ -128,6 +138,9 @@ class AgentSession:
         chunk_guard: Callable[[str], str | None] | None = None,
         # HW 4: the search reports the time of its parts (spec §11); off in the CLI and the evals
         search_timings: bool = False,
+        # HW 4: the stored session to continue (step 41); the first start only, `new()` opens a
+        # fresh one; the CLI chat never passes it
+        resume: Resume | None = None,
     ):
         self.cfg = cfg
         self.llm = llm
@@ -174,25 +187,41 @@ class AgentSession:
         self._rejected_now: list[
             str
         ] = []  # /reject since the last answer, for its meta
-        store.purge_sessions(today_fn())
-        self._start()
+        if resume is None:
+            store.purge_sessions(today_fn())
+        # else: the caller purged before it resolved the session (the service's admission); a
+        # second purge on another date (past midnight) could delete the session it resumes
+        self._start(resume)
 
-    def _start(self) -> None:
-        self.session_id = self.store.new_session(self.team)
-        # architectures read in this session, id -> hash; filled by the get_architecture wrapper
-        # (23.3) and fresh per session: "read in this session" (spec §8; final review, finding 5)
-        self.arch_hashes: dict[str, str] = {}
-        self.last_arch: str | None = (
-            None  # the architecture read last; `/reject` applies to it
+    def _start(self, resume: Resume | None = None) -> None:
+        # a resumed session keeps its id, so its history, labels and episode go on (step 41)
+        self.session_id = (
+            self.store.new_session(self.team) if resume is None else resume.session_id
         )
+        # architectures read in this session, id -> hash; filled by the get_architecture wrapper
+        # (23.3) and fresh per session: "read in this session" (spec §8; final review, finding 5).
+        # A resumed session starts from the reads the caller verified, as a copy it may grow.
+        self.arch_hashes: dict[str, str] = (
+            {} if resume is None else dict(resume.architectures)
+        )
+        # the architecture read last; `/reject` applies to it
+        self.last_arch: str | None = next(reversed(self.arch_hashes), None)
         # feedback rates an answer of this session only (review M4)
         self.last_trace_id: str | None = None
         self.last_result: TurnResult | None = None
         self.last_question = ""
-        self.questions: list[str] = []
+        # the stored questions count for the episode (step 41)
+        self.questions: list[str] = (
+            []
+            if resume is None
+            else [
+                m.text for m in self.store.history(self.session_id) if m.role == "user"
+            ]
+        )
         # the number of the request in the session, raised when it starts: `questions` grows
-        # only after an answer, and a request may die before one (patch 34.1)
-        self._request = 0
+        # only after an answer, and a request may die before one (patch 34.1). A resumed
+        # session counts on from its stored requests, so the gate's numbers stay apart.
+        self._request = 0 if resume is None else self.store.exchanges(self.session_id)
         self.search_tool = SearchTool(
             self.index,
             self.store,
@@ -273,6 +302,10 @@ class AgentSession:
     def _architecture_read(self, architecture_id: str, architecture_hash: str) -> str:
         """Called when get_architecture returned a version: remember it, attach its rejections."""
         self.last_arch = architecture_id
+        # stored with the session, so a later request over the API can resume the read (step 41)
+        self.store.note_architecture(
+            self.session_id, architecture_id, architecture_hash
+        )
         return rejection_note(self.store.rejections(architecture_id, architecture_hash))
 
     def _take_rejected(self) -> list[str]:

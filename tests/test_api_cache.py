@@ -376,6 +376,44 @@ def _warm(tmp_path, server):
     cm.__exit__(None, None, None)
 
 
+# the response fields of an entry (CACHED_FIELDS), as format 1 stored them
+ANSWERED = {"answer": "A", "sources": [], "stop": "answer", "partial": False}
+
+
+def test_an_entry_holds_the_runs_labels_and_architectures_out_of_the_response(
+    tmp_path,
+):  # step 41, design §5.3
+    server = FakeServer()
+    cm, c, _m = _client(tmp_path, server, search_turn(), turn("Use backups [S1]."))
+    first = c.post("/v1/ask", json=QUESTION, headers=KEY).json()
+    second = c.post("/v1/ask", json=QUESTION, headers=KEY).json()
+    cm.__exit__(None, None, None)
+    [key] = _cache_keys(server)
+    body = json.loads(FakeRedis(server=server).get(key))["body"]
+    assert set(body) == {*ANSWERED, "labels", "architectures"}
+    assert body["labels"]["S1"] == "wa-reliability#0000" and len(body["labels"]) == 5
+    assert body["architectures"] == {}
+    assert second["cached"] is True
+    for response in (first, second):
+        assert "labels" not in response and "architectures" not in response
+
+
+def test_an_entry_of_the_old_format_is_a_miss(tmp_path, monkeypatch):  # step 41
+    server = FakeServer()
+    monkeypatch.setattr("src.api.cache.CACHE_FORMAT", 1)
+    # an entry under the key of format 1, its body complete: only the key can make it a miss
+    _warm(tmp_path, server)
+    [old] = _cache_keys(server)
+    monkeypatch.undo()
+    cm, c, model = _client(tmp_path, server, search_turn(), turn("Use backups [S1]."))
+    r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    cm.__exit__(None, None, None)
+    assert r.status_code == 200 and r.json()["cached"] is False and model.requests
+    # the answer is stored again under the key of the current format, next to the old one
+    keys = _cache_keys(server)
+    assert len(keys) == 2 and old in keys
+
+
 @pytest.mark.parametrize(
     "entry",
     [
@@ -384,6 +422,20 @@ def _warm(tmp_path, server):
         json.dumps(
             {"at": 1.0e12, "body": {"answer": "A", "sources": "x"}}
         ),  # old schema
+        # step 41: a body without the run's labels and architectures, or with them misshapen
+        json.dumps({"at": 1.0e12, "body": {**ANSWERED}}),
+        json.dumps(
+            {
+                "at": 1.0e12,
+                "body": {**ANSWERED, "labels": {"x": 1}, "architectures": {}},
+            }
+        ),
+        json.dumps(
+            {
+                "at": 1.0e12,
+                "body": {**ANSWERED, "labels": {}, "architectures": ["a"]},
+            }
+        ),
     ],
 )
 def test_a_corrupt_entry_is_a_miss_not_a_500(tmp_path, entry, caplog):  # review I1

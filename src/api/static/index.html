@@ -21,10 +21,13 @@
   button { padding: 6px 12px; font: inherit; cursor: pointer; }
   button:disabled { cursor: progress; opacity: .6; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  [hidden] { display: none !important; }
   #steps { color: var(--muted); font-size: 13px; min-height: 1.5em; }
-  #answer { white-space: pre-wrap; min-height: 2em; }
-  #sources { font-size: 13px; padding-left: 18px; }
-  #meta, .muted { color: var(--muted); font-size: 13px; }
+  .turn { margin: 0 0 16px; }
+  .q { font-weight: 600; white-space: pre-wrap; }
+  .answer { white-space: pre-wrap; min-height: 2em; }
+  .sources { font-size: 13px; padding-left: 18px; }
+  .meta, .muted { color: var(--muted); font-size: 13px; }
   #error { color: #dc2626; white-space: pre-wrap; }
   #approvals li { margin: 6px 0; list-style: none; border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
   #approvals ul { padding: 0; }
@@ -49,11 +52,13 @@
 </div>
 
 <hr>
+<div id="turns"></div>
 <div id="steps"></div>
 <div id="error"></div>
-<div id="answer"></div>
-<ul id="sources"></ul>
-<div id="meta"></div>
+<div id="followup-row" class="row" hidden>
+  <input id="followup" maxlength="4000" placeholder="Ask a follow-up…">
+  <button id="send">Send</button>
+</div>
 
 <hr>
 <section id="approvals">
@@ -68,6 +73,8 @@ const POLL_MS = 2000;
 const MAX_POLLS = 300;       // ten minutes of a job at two seconds: then the page stops asking
 const MAX_WAIT_S = 30;       // the longest Retry-After the page waits out while it polls
 let running = false;         // one paid run at a time: a second Ask or review waits for the first
+let conversationId = null;   // the conversation the follow-up box continues (from a `done` event)
+let turn = null;             // the turn being written: {answer, sources, meta} elements
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -120,9 +127,24 @@ function showError(error) {
 function clearResult() {
   $("steps").textContent = "";
   $("error").textContent = "";
-  $("answer").textContent = "";
-  $("sources").replaceChildren();
-  $("meta").textContent = "";
+  $("turns").replaceChildren();
+  turn = null;
+  endConversation();
+}
+
+// no conversation to continue: the follow-up row goes away
+function endConversation() {
+  conversationId = null;
+  $("followup").value = "";  // a draft of the old conversation does not come back
+  $("followup-row").hidden = true;
+}
+
+// a new turn under the previous ones, with its question above it (textContent only)
+function newTurn(question) {
+  const box = el("div", undefined, "turn");
+  turn = { answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta") };
+  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.meta);
+  $("turns").append(box);
 }
 
 function step(text) {
@@ -132,8 +154,9 @@ function step(text) {
 
 // the JSON of `done`, of a finished job and of a plain ask: AskResponse (spec §3)
 function render(result) {
-  $("answer").textContent = result.answer;
-  const list = $("sources");
+  if (!turn) newTurn("");
+  turn.answer.textContent = result.answer;
+  const list = turn.sources;
   list.replaceChildren();
   for (const s of result.sources || []) {
     const item = el("li");
@@ -157,33 +180,65 @@ function render(result) {
   ];
   if (result.cached_age_s != null) parts.push(`age ${result.cached_age_s} s`);
   if (result.partial) parts.push(`partial (${result.stop})`);
-  $("meta").textContent = parts.join(" · ");
+  turn.meta.textContent = parts.join(" · ");
+  if (result.conversation_id) {  // the follow-up box continues this conversation
+    conversationId = result.conversation_id;
+    $("followup-row").hidden = false;
+  }
   if ((result.pending_approvals || []).length) loadApprovals();
 }
 
 function busy(on) {
   running = on;
-  for (const id of ["question", "ask", "architecture", "review"]) $(id).disabled = on;
+  for (const id of ["question", "ask", "architecture", "review", "followup", "send"]) $(id).disabled = on;
 }
 
 // --- Ask: POST /v1/ask/stream, read with a stream reader (EventSource cannot POST) ---------------
 
 function handleEvent(name, data) {
   if (name === "step") step(data.tool);
-  else if (name === "token") $("answer").textContent += data.text;
-  else if (name === "retry") $("answer").textContent = "";  // the preview so far is void
+  else if (name === "token") turn.answer.textContent += data.text;
+  else if (name === "retry") turn.answer.textContent = "";  // the preview so far is void
   else if (name === "done") render(data);                   // the final answer replaces the preview
   else if (name === "error") {
-    $("answer").textContent = "";  // the preview of a run that failed is not an answer
+    turn.answer.textContent = "";  // the preview of a run that failed is not an answer
     showError(new ServiceError(null, data.code, data.message, data.retry_after));
   }
   return name === "done" || name === "error";
 }
 
-async function ask() {
+// the refusals that end a conversation or hold a follow-up back (design §5.5)
+function conversationRefusal(error) {
+  if (!(error instanceof ServiceError)) return error;
+  if (error.code === "conversation_not_found" || error.code === "conversation_full") {
+    endConversation();
+    return new Error("this conversation has ended: ask a new question");
+  }
+  if (error.code === "conversation_busy") {
+    return new Error("this conversation is still answering: wait for it, then send again");
+  }
+  return error;
+}
+
+// "Ask" starts a conversation: the box above, the result cleared
+function ask() {
   const question = $("question").value.trim();
   if (!question || running) return;
   clearResult();
+  return stream(question, { question, new_conversation: true });
+}
+
+// "Send" continues it: the new turn goes under the others
+async function send() {
+  const question = $("followup").value.trim();
+  if (!question || running || !conversationId) return;
+  $("steps").textContent = "";
+  $("error").textContent = "";
+  if (await stream(question, { question, conversation_id: conversationId })) $("followup").value = "";
+}
+
+// one run of POST /v1/ask/stream; true when an answer came
+async function stream(question, body) {
   busy(true);
   let reader = null;
   let finished = false;  // a `done` or an `error` came: else the stream broke off
@@ -191,9 +246,10 @@ async function ask() {
     const response = await fetch("/v1/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify(body),
     });
     if (!response.ok) throw await refusal(response);
+    newTurn(question);
     reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -215,11 +271,13 @@ async function ask() {
       }
     }
     if (!finished) {
-      $("answer").textContent = "";
+      turn.answer.textContent = "";
       showError(new Error("the stream ended without an answer; ask again"));
     }
+    return finished && !$("error").textContent;
   } catch (error) {
-    showError(error);
+    showError(conversationRefusal(error));
+    return false;
   } finally {
     // a frame that did not parse leaves the stream open: close it, so the run is not left going
     if (reader) reader.cancel().catch(() => {});
@@ -285,7 +343,7 @@ async function review() {
       const now = await poll(job.job_id);
       if (now === null) continue;
       $("steps").textContent = `▸ ${label} ${now.status}`;
-      if (now.status === "done") { render(now.result); break; }
+      if (now.status === "done") { newTurn(`Review of ${architecture_id}`); render(now.result); break; }
       if (now.status === "failed") {
         const e = now.error || {};
         showError(new ServiceError(null, e.code || "failed", e.message || "the review failed", e.retry_after));
@@ -353,6 +411,8 @@ async function loadApprovals() {
 
 $("ask").addEventListener("click", ask);
 $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) ask(); });
+$("send").addEventListener("click", send);
+$("followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) send(); });
 $("review").addEventListener("click", review);
 loadArchitectures();
 loadApprovals();

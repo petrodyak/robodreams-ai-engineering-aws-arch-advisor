@@ -27,6 +27,7 @@ def test_config_api_yaml_loads_with_the_values_of_the_plan():
     assert (api.alert_window_s, api.alert_min_calls) == (300, 5)
     assert (api.alert_failure_share, api.alert_every_s) == (0.2, 30)
     assert api.var_dir == Path("var/api")
+    assert api.max_conversation_turns == 20  # step 41, design §5.1
 
 
 def test_the_environment_switches(tmp_path):

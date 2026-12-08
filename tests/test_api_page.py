@@ -139,3 +139,21 @@ def test_the_page_calls_only_the_service_routes():
     html = PAGE.read_text(encoding="utf-8")
     called = set(re.findall(r"""["'`](/v1/[a-z/]*)""", html))
     assert called and called <= ROUTES
+
+
+def test_the_page_has_a_follow_up_row_hidden_at_first():
+    html = PAGE.read_text(encoding="utf-8")
+    assert 'id="followup"' in html and 'id="send"' in html
+    row = re.search(r'<div[^>]*id="followup-row"[^>]*>', html)
+    assert row and "hidden" in row.group(0)  # shown only once a conversation exists
+
+
+def test_the_page_sends_the_two_conversation_fields():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "new_conversation" in html and "conversation_id" in html
+
+
+def test_the_page_still_writes_no_html_from_the_service():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "innerHTML" not in html and "insertAdjacentHTML" not in html
+    assert " onclick=" not in html and "<script src" not in html
