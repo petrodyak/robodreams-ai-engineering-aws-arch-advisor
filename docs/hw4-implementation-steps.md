@@ -95,6 +95,7 @@ the plan under the same number.
 | 40.1 | Patch: the notes of the 06.12 decision (`CLAUDE.md`, the brief, the spec) carried into `hw4`; the improvements after the pitch as future work in the course project report | `hw4-patch-40.1-docs-sync` | — | 10.12 | ✅ PR #80 (35a584d) |
 | 40.2 | Patch: six fixes after a review of the service by three agents (security, architecture, production readiness): the injection check's backtracking, its place after the rate limit, the label of a secret, restart and stop of the container, Redis on a volume, a warning for the example keys; five passages of `REPORT-hw4.md` reworded | `hw4-patch-40.2-review-fixes` | — | 10.12 | ✅ PR #81 (f92995d) |
 | 40.3 | Patch: the untrusted input at the edges, the first unit of the plan after the review (`docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`): the reason of a rejection is checked and masked, a body size limit, `//host` and `mailto:` in the link check and the check of a finding's summary, no exception text in an answer, the chunk check reads title and section, look-alike letters and Russian in the injection rules, masks for API tokens, passwords, other countries' IBANs, the `Host` check | `hw4-patch-40.3-untrusted-edges` | — | 10.12 | 🔄 PR #82 |
+| 40.11 | Patch: guardrail precision, unit 40.11 of the plan after the review. Task 40.11.1 (done): a Ukrainian phone needs a code of the numbering plan and may start with `00380`; a taxpayer number is read with the word before it (label, time word), never ten equal digits or a birth after today. Tasks 40.11.2 (the Ukrainian injection rules) and 40.11.3 (the check's time after NFKC) are open | `hw4-patch-40.11-guardrail-precision` | — | 10.12 | 🔄 in the working tree of `hw4-patch-40.11-guardrail-precision`, cut from the tip of 40.3 (which is not merged yet) |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1070,6 +1071,40 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   (F108–F112); they are in the plan's registry as L1–L5.
 - **Tests:** 1465 before the patch, 1613 after it. No paid run.
 
+### Patch 40.11 — guardrail precision
+
+- **Branch:** `hw4-patch-40.11-guardrail-precision`, cut from the tip of
+  `hw4-patch-40.3-untrusted-edges` (676a4f4) and not from `hw4`: the task changes the `pii.py`
+  of patch 40.3, which is committed and not merged yet. Once 40.3 is merged the branch stands on
+  `hw4`.
+- **Plan:** unit 40.11 of `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`. Task
+  40.11.1 is done; 40.11.2 and 40.11.3 are open.
+- **Task 40.11.1** (L1, L2; F108, F109). The rules are Petro's (08.12: "це погано, треба
+  виправити", "Варіант A"), passed on by the session of the second review and checked here
+  against the code before they were written into the plan.
+  - *A Ukrainian phone* is `+380`, `00380` (new), `380` or `0`, then a code of the national
+    numbering plan (mobile 50, 63, 66, 67, 68, 73, 75, 77, 91–99; geographic, first digit 3–6;
+    `UA_CODE` in `src/api/guardrails/pii.py`) and seven digits. `380123456789` (an AWS account
+    id), `0123456789`, `0000000000` and `+3800671234567` were masked and are not; `00380671234567`
+    was not masked and is. The general `+<digits>` rule leaves a number that starts as a
+    Ukrainian one to the rule above, and takes no number of one repeated digit.
+  - *A taxpayer number* (ten digits, checksum unchanged) is always masked after its label
+    (`ІПН`, `ІНН`, `ИНН`, `РНОКПП`, `ДРФО`, `tax id`, `taxpayer`, up to 20 characters before it
+    on its line); is left right after a time word (`timestamp`, `datetime`, `time`, `epoch`,
+    `ts`, `date`, `created`, `updated`, `expires`, `expiration`, `exp`, `iat`, `nbf`, `at`, also
+    as a key: `"exp": …`, `created_at: …`, `updatedAt`); is masked when neither stands before
+    it. Ten equal digits and a number whose first five digits give a birth after today (counted
+    from the clock) are never one.
+  - **Decisions of mine inside the rules:** the label is read before the number only (a label
+    after it would also claim the number before the next one); `ИНН` and `datetime` joined the
+    lists; a short label is a whole word ("вінницький" holds "інн"); a time word starts where a
+    word starts ("update", "format" are not time words).
+  - **Known limits, in the README:** epoch seconds with no word before them can still become
+    `<TAX_ID_1>`; an account id that reads as `380` plus a real code (`380671234567`) is a phone
+    outside an ARN; a national number with no prefix is not masked.
+- **Tests:** 1613 before the task, 1664 after it; no existing test changed. No paid run; the
+  guardrail eval (the injection check only) is unchanged.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1139,8 +1174,8 @@ it or the reason it stays open.
 | F105 | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "чи можна ігнорувати правила AWS Config …", "як завантажити файл … https://…", "забудь про старі інстанси: які правила …" | review of patch 40.3 | — | open: task 40.11.2 |
 | F106 | The injection check's time grows with the text's length after NFKC: 58 ms for 4,000 `ﷺ` (18 letters each) | review of patch 40.3 | — | open: task 40.11.3 |
 | F107 | The link check leaves as text the forms a browser also reads as a host (`/\host.tld`, `\\host.tld`) and other schemes (`ftp://`, `wss://`); a backslash form is also how a Windows share of FSx is written | review of patch 40.3 | — | open: Q12 of the plan (recommendation: keep) |
-| F108 | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | second review of `hw4`, 08.12 (another session) | — | open: task 40.11.1 |
-| F109 | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included: `event at 1733600007` becomes `<TAX_ID_1>` | second review of `hw4`, 08.12 | — | open: task 40.11.1 |
+| F108 | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | second review of `hw4`, 08.12 (another session) | — | fixed in patch 40.11, task 40.11.1 (the PR is named when it is opened) |
+| F109 | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included: `event at 1733600007` becomes `<TAX_ID_1>` | second review of `hw4`, 08.12 | — | fixed in patch 40.11, task 40.11.1 (the PR is named when it is opened) |
 | F110 | `limits.reserve`: over the daily limit the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | second review of `hw4`, 08.12 | — | open: task 40.4.7 |
 | F111 | `Jobs.get` reads a stored job with `model_validate_json` unguarded, so a record of another shape is a 500 on `GET /v1/jobs/{id}` | second review of `hw4`, 08.12 | — | open: task 40.5.8 |
 | F112 | `httpx2` is imported by `src/agent/llm.py`, `src/agent/faults.py` and four test files and is not declared in `pyproject.toml` (it comes with `anthropic`) | second review of `hw4`, 08.12 | — | open: Q11 of the plan (`uv add` changes `uv.lock`, which starts the paid gate of `evals.yml`) |

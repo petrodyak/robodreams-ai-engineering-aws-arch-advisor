@@ -781,7 +781,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
 - **Guardrails** (spec §10, ADR-0019) are rules in code: no detection library and no classifier
   model.
   - *Personal data.* Before the agent sees a question, e-mail addresses, phone numbers (the
-    Ukrainian forms and `+<digits>`), Ukrainian taxpayer numbers (only when the checksum holds),
+    Ukrainian forms and `+<digits>`), Ukrainian taxpayer numbers (when the checksum holds; see
+    the notes on both below),
     payment cards (Luhn), IBANs (a Ukrainian one by its form; another country's when it is two
     letters, two check digits, for some countries four letters of a bank code, then digits, and
     the check digits hold), AWS access key ids and secrets after their label, API tokens that name
@@ -791,7 +792,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
     become numbered masks (`<PHONE_1>`). The model, the cache, the trace (file and Langfuse) and the log
     see the masks; the client gets its own values back, also in the stream. **Not masked:**
     twelve-digit AWS account ids (the corpus and the architectures are full of them; one between
-    the colons of an ARN is not taken for a phone either), names and
+    the colons of an ARN is not taken for a phone either, and outside an ARN only one that
+    reads as `380`, a code of the numbering plan and seven digits is), names and
     street addresses; tokens of other providers; an IBAN with letters inside its account part
     (the French, Italian and Maltese forms) or typed in lower case; a password with no label, and
     a value after the label that is a keyword (`true`, `null`), a reference (`!Ref …`,
@@ -803,6 +805,20 @@ FastAPI's own 422 (`{"detail": [...]}`).
     approval keeps the masked summary: `GET /v1/approvals` shows `<EMAIL_1>`, not the address.
     The reason of a rejection is stored masked too, with no number in the mask (`<EMAIL>`): the
     model reads it in later requests, which number their own masks from 1 again.
+    *A Ukrainian phone* is `+380`, `00380`, `380` or `0`, then a code of the national numbering
+    plan and seven digits: the mobile codes 50, 63, 66, 67, 68, 73, 75, 77, 91–99 and the
+    geographic codes, whose first digit is 3–6 (the plan is kept by the regulator, НКЕК; the
+    list is `UA_CODE` in `src/api/guardrails/pii.py` and changes when the plan does). `0123456789`,
+    `+3800671234567` and a national number with no prefix (`671234567`) are not phones.
+    *A taxpayer number* (ІПН, РНОКПП) is ten digits whose checksum holds, not ten equal digits,
+    whose first five digits (the day of birth) are not after today. After its label (`ІПН`,
+    `ІНН`, `РНОКПП`, `ДРФО`, `tax id`, `taxpayer`) it is always masked; right after a time word
+    (`timestamp`, `time`, `epoch`, `ts`, `date`, `created`, `updated`, `expires`, `exp`, `iat`,
+    `nbf`, `at`) it is seconds since 1970 and stays; with neither it is masked, because a real
+    number missed is worse than a number masked. **The limit:** about one ten-digit number in
+    ten passes the checksum, so epoch seconds with no word before them (the first token of a
+    log line) can still become `<TAX_ID_1>`; seconds that start with 17 or 18 read as births of
+    1947–1952, which the date rule cannot tell from real ones.
   - *Prompt injection.* A question that reads as an instruction to the model (overriding earlier
     instructions, claiming a system role, asking for the system prompt, asking to send or record
     something; English, Ukrainian and Russian) is refused with 400 `blocked_by_guardrail` before

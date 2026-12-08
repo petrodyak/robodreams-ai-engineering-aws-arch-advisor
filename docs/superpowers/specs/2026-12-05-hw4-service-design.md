@@ -393,6 +393,12 @@ digits, when the check digits hold (the forms with letters inside the account pa
 French and the Italian, are not matched), a phone as `(415) 555-2671`, a card with dots between
 its groups; and the reason of a rejection is stored masked, with no number in the mask
 (`<EMAIL>`), because the model reads it in a later request that numbers its own masks from 1.
+Since patch 40.11 (Petro's rules of 08.12): a Ukrainian phone needs a code of the national
+numbering plan after its `0` (mobile 50, 63, 66, 67, 68, 73, 75, 77, 91–99; geographic, first
+digit 3–6) and may start with `00380`, so an account id such as `380123456789` is not one; a
+taxpayer number is always masked after its label, never right after a time word (`timestamp`,
+`exp`, `created_at`, `at`: it is seconds since 1970), masked when neither stands before it, and
+never when it is ten equal digits or its first five digits give a birth after today.
 
 - *Before the model*: the question is masked before the agent sees it.
 - *Before logs and traces*: the tracer takes a `redact` function from the service and applies it to

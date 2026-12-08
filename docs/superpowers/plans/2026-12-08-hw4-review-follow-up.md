@@ -152,8 +152,8 @@ working tree of patch 40.3). L6–L9 are what the review of patch 40.3 found and
 
 | Id | Sev. | Finding | F | Status |
 |---|---|---|---|---|
-| L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | task 40.11.1 |
-| L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | task 40.11.1 |
+| L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | done in 40.11 (task 40.11.1) |
+| L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | done in 40.11 (task 40.11.1) |
 | L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | task 40.4.7 |
 | L4 | Low | `Jobs.get` reads a stored job with `model_validate_json` unguarded: a record of another shape (after a deploy that changes the answer's schema, within `job_ttl_s`) is a 500 on `GET /v1/jobs/{id}` | F111 | task 40.5.8 |
 | L5 | Low | `src/agent/llm.py`, `src/agent/faults.py` and four test files import `httpx2`, which `pyproject.toml` does not declare (it comes with `anthropic`) | F112 | Q11 |
@@ -1076,6 +1076,10 @@ What two later reviews found in the masks and the injection rules (L1, L2, L7, L
 **Files:** Modify `src/api/guardrails/pii.py`, `README.md`, spec §10, ADR-0019 (its amendment).
 Test `tests/test_api_pii.py`.
 
+> **Done on 08.12.** As built, where it adds to the rules below: the label is read up to 20
+> characters before the number on its line and is a whole word; `ИНН` and `datetime` joined the
+> lists; a time word starts where a word starts.
+
 **Decision** (Petro, 08.12: "це погано, треба виправити", "Варіант A"; passed on with its rules by
 the session of the second review, and checked here against the code of patch 40.3).
 
@@ -1109,22 +1113,22 @@ of 1947–1952, which the date rule cannot tell from real ones. A twelve-digit A
 happens to be `380` plus a real code and seven digits (`380671234567`) is still a phone outside
 an ARN. A national number with no prefix (`671234567`) is not masked.
 
-- [ ] Tests first, the phone table with `tel ` before each value. Masked: `0671234567`,
+- [x] Tests first, the phone table with `tel ` before each value. Masked: `0671234567`,
   `380671234567`, `+380671234567`, `+38 (067) 123-45-67`, `(067) 123 45 67`, `00380671234567`
   (fails today), `067-123-45-67`, `044 123 45 67`. Unchanged: `+3800671234567`, `0000000000`,
   `380123456789`, `0123456789` (all four masked today), `067123456`, `06712345678`, `067ABC4567`,
   `671234567`.
-- [ ] Tests first, the taxpayer number. Unchanged: `"exp": 1733600007`, `timestamp=1733600007`,
+- [x] Tests first, the taxpayer number. Unchanged: `"exp": 1733600007`, `timestamp=1733600007`,
   `event at 1733600007`, `iat 1733600007`, `tax id 0000000000`, a checksum-valid number whose
   first five digits are tomorrow's day count (built in the test from `date.today()`). Masked:
   `ІПН 1733600007` (the label wins over nothing: there is no time word), `РНОКПП: 3184710691`,
   `ДРФО 3184710691`, a bare `3184710691`, and `1733600007 GET /v1/ask` (the known limit, pinned
   so that a change of it is seen).
-- [ ] The texts of L1 (`account 380123456789 in us-east-1`, `"Account": "380123456789"`,
+- [x] The texts of L1 (`account 380123456789 in us-east-1`, `"Account": "380123456789"`,
   `id 0123456789`) stay unchanged; every existing positive control still passes, and one that
   does not is named in the tracking entry with the reason.
-- [ ] A timing line for each new pattern in the child-process test (40,000 characters).
-- [ ] `make check`.
+- [x] A timing line for each new pattern in the child-process test (40,000 characters).
+- [x] `make check`.
 
 ### Task 40.11.2: The Ukrainian rules are as narrow as the Russian ones (L7)
 
