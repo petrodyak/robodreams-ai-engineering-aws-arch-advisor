@@ -45,7 +45,7 @@ uv run python scripts/demo_scenario.py --save          # the end-to-end scenario
   knowledge, labelled as such, for a question the corpus does not cover), 2 are a review whose
   form the critic rejected and the retry did not fix (t01, t02), and 6 are right behaviour that a
   check's wording misses (t12, t15). The rate is reported as measured, not corrected (§5.1).
-- **Spent on HW 4 and the course project:** ≈ $2.59 of the $10 budget (the run matrix of
+- **Spent on HW 4 and the course project:** ≈ $2.60 of the $10 budget (the run matrix of
   `docs/hw4-implementation-steps.md`).
 
 ## 2. The problem, the user, and why an agent
