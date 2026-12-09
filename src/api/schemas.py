@@ -5,7 +5,8 @@ length limit is a constant here because a Pydantic model is fixed at import; a t
 `max_question_chars` of `config/api.yaml`.
 """
 
-from typing import Annotated, Literal
+import math
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -17,6 +18,7 @@ from pydantic import (
 )
 
 from src.agent.findings import not_shown
+from src.mcp_server.registry import REGION_RE
 
 MAX_QUESTION_CHARS = 4000
 
@@ -124,3 +126,70 @@ class ReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     architecture_id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,39}$")
+
+
+# an architecture added or changed over the API (patch 40.13, design §5.2) ----------------------
+# Stricter than the registry's `Architecture`: the same fields and types, with limits that fit
+# `max_body_bytes` (a body at every limit is about 45 KB of ASCII). `id`, `team` and `updated` are
+# the server's, so a body that names one is a 422.
+
+
+def _text(max_length: int) -> Any:
+    return Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length),
+    ]
+
+
+SettingKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
+MAX_SETTING_CHARS = 100
+MAX_SETTING_NUMBER = 10**15  # more digits than any setting of the registry has
+
+
+def _short_value(value: object) -> object:
+    # after the union, not inside it: a union names its first member ("….bool: Input should be a
+    # valid boolean") for a value that is only too long or too large
+    if isinstance(value, str) and len(value) > MAX_SETTING_CHARS:
+        raise ValueError(f"a text value has at most {MAX_SETTING_CHARS} characters")
+    # json.loads reads Infinity and NaN, which no JSON writer stores (final review, 09.12)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("a number is finite")
+    number = isinstance(value, int | float) and not isinstance(value, bool)
+    if number and abs(value) > MAX_SETTING_NUMBER:
+        raise ValueError(f"a number is at most {MAX_SETTING_NUMBER} in size")
+    return value
+
+
+SettingValue = Annotated[bool | int | float | str, AfterValidator(_short_value)]
+
+
+class NfrBody(BaseModel):
+    """The registry's `Nfr`, with the type each number was sent with and a range it can have."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    rpo_minutes: int = Field(ge=0, le=10**6)
+    rto_minutes: int = Field(ge=0, le=10**6)
+    availability: float = Field(gt=0, le=100, allow_inf_nan=False)
+    budget_usd_month: int = Field(ge=0, le=10**9)
+
+
+class ComponentBody(BaseModel):
+    # strict: a setting keeps the JSON type it was sent with (true is no 1, "2" is no 2)
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    service: _text(100)
+    purpose: _text(300)
+    settings: dict[SettingKey, SettingValue] = Field(max_length=20)
+
+
+class ArchitectureBody(BaseModel):
+    """`PUT /v1/architectures/{id}`: what a person writes of an architecture."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: _text(100)
+    description: _text(2000)
+    region: str = Field(pattern=REGION_RE)
+    components: list[ComponentBody] = Field(min_length=1, max_length=12)
+    nfr: NfrBody

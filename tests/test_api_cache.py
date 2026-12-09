@@ -100,6 +100,39 @@ def test_the_team_files_hash_follows_the_architecture_files(tmp_path):
     )
 
 
+def _registry(tmp_path):
+    (tmp_path / "r" / "payments").mkdir(parents=True)
+    (tmp_path / "r" / "payments" / "a.json").write_text('{"x": 1}')
+    return tmp_path / "r", tmp_path / "a"
+
+
+def test_the_team_files_hash_is_unchanged_without_added_files(tmp_path):  # 40.13
+    registry, added = _registry(tmp_path)
+    shipped = team_files_hash("payments", registry)
+    assert team_files_hash("payments", registry, added) == shipped  # no folder
+    (added / "payments").mkdir(parents=True)
+    assert team_files_hash("payments", registry, added) == shipped  # an empty one
+
+
+def test_the_team_files_hash_follows_the_added_files(tmp_path):  # 40.13
+    registry, added = _registry(tmp_path)
+    (added / "payments").mkdir(parents=True)
+    before = team_files_hash("payments", registry, added)
+    (added / "payments" / "x.json").write_text('{"y": 1}')
+    one = team_files_hash("payments", registry, added)
+    (added / "payments" / "x.json").write_text('{"y": 2}')
+    two = team_files_hash("payments", registry, added)
+    assert len({before, one, two}) == 3
+
+
+def test_another_teams_added_file_does_not_move_the_hash(tmp_path):  # 40.13
+    registry, added = _registry(tmp_path)
+    before = team_files_hash("payments", registry, added)
+    (added / "data-platform").mkdir(parents=True)
+    (added / "data-platform" / "x.json").write_text('{"y": 1}')
+    assert team_files_hash("payments", registry, added) == before
+
+
 def test_the_corpus_hash_follows_the_indexed_chunks():
     index = test_index()
     first = corpus_hash(index)

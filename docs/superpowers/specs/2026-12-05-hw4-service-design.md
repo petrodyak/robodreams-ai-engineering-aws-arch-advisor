@@ -80,6 +80,7 @@ the coding agent proposed it, he read it on 05.12 and did not change it.
 | D46 | **Memory is read-only over the API.** A request reads the team's facts and feedback rules and cannot change them: `remember` stays in the tool list with its HW 3 description and answers `NOT DONE`, as under the HW 3 autonomy `read_only`. A team's memory comes from a memory seed in Git (`data/api/memory/<team>.json`), applied when the service starts (§7) | ✅ Petro, 05.12, over direct writes as in HW 3 and over `remember` through the approval queue (the tool kept in the list, the place and format of the file: the coding agent's call) |
 | D47 | **The demo team is a sandbox.** The two database files of the demo key's team are rebuilt from the memory seed at every start of the service, so whatever a visitor without a key approved or rejected is undone by a restart. The shipped example binds the demo key to `data-platform`; `payments` is reached only with a key (§7) | ✅ Petro, 05.12 (no third team folder under `architectures/`, the replaced files kept as `.prev`: the coding agent's call) |
 | D48 | **A conversation is a token bound to a session.** `new_conversation` starts one, `conversation_id` continues it; a follow-up resumes the session's history, labels and the architectures it read (each hash checked against the registry); only a first turn reads or writes the cache; a request with neither field is unchanged. The design: `2026-12-08-hw4-conversation-design.md` | ✅ Petro, 08.12 (scope "B" over the history only; a 16-character token over a UUID) |
+| D49 | **An architecture is added and changed over the API.** It lives in a second registry folder on the volume (`<var_dir>/architectures/<team>/`), written by the API (`PUT /v1/architectures/{id}`) and read through the team's MCP server; a shipped architecture is never overwritten, a changed copy gets a new id; the sandbox team's added architectures are moved away by a restart. The design: `2026-12-09-hw4-edit-architecture-design.md`; ADR-0020 | ✅ Petro, 09.12 (a second folder over writing into `architectures/` and over sending the document with the review; the API writes, no MCP tool; a form, not JSON). The limits, the masks, the two 409 codes and `added` in the list: the coding agent's call |
 
 ## 3. What a client sees
 
@@ -90,6 +91,7 @@ POST /v1/reviews         → 202 JSON    a six-pillar review of one architecture
 GET  /v1/jobs/{id}       → 200 JSON    queued | running | done | failed
 GET  /v1/architectures   → 200 JSON    the architectures of the caller's team (id, name, updated)
 GET  /v1/architectures/{id} → 200 JSON one architecture of the caller's team (patch 40.12)
+PUT  /v1/architectures/{id} → 201 | 200 JSON add an architecture of the team, or change an added one (patch 40.13)
 GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team
 POST /v1/approvals/{id}  → 200 JSON    {"decision": "approve" | "reject", "reason": "…"}
 GET  /healthz            → 200 | 503   ready, or still loading the index
@@ -151,20 +153,39 @@ that an id exists in another team. An id outside the registry's pattern
 (`^[a-z0-9][a-z0-9-]{2,39}$`) is 422. A registry that does not answer is 503 `busy` with
 `Retry-After`. No model call and no budget: only the key and the rate limit of every route.
 
+**`PUT /v1/architectures/{id}`** (patch 40.13, D49, ADR-0020) — body `name`, `description`,
+`region`, `components` (`service`, `purpose`, `settings`) and `nfr`; the team comes from the key,
+the id from the path and `updated` from the server, so a body that names one of the three is 422.
+Limits: `name` 1–100 characters, `description` 1–2,000, `service` 1–100, `purpose` 1–300, 1–12
+components, at most 20 settings a component, a setting key `^[a-z][a-z0-9_]{0,39}$`, a setting value
+`true` / `false`, a finite number of at most 10^15 in size, or a text of at most 100 characters; in
+`nfr` whole minutes 0–10^6, an availability above 0 and at most 100, a whole budget 0–10^9, each
+of the JSON type it has in the registry (`Infinity` and `NaN`, which the body parser reads, are
+422). A text that reads as an instruction to the model, as typed or as stored, alone or read with
+the rest (a setting's key with its value, the whole document), is 400 `blocked_by_guardrail` naming
+the field (`document` for the whole), never the text. The texts are stored with personal data masked (§10, `<EMAIL>`). An id of a shipped
+architecture of the team is 409 `shipped_architecture`; a new id past `max_added_architectures`
+(10) is 409 `architecture_limit`. With `If-None-Match: *` (the form sends it for `New` and for a
+copy) an id the team already added is 409 `architecture_exists`, so a new architecture never
+replaces one in silence; without it a `PUT` replaces. 201 for a new architecture, 200 for a replaced
+added one, with the stored document. `GET /v1/architectures` marks each row `added` (true for one written here); the
+MCP tool's answer, which the model reads, has no mark. No model call and no budget.
+
 **Errors.** One body shape everywhere: `{"error": {"code": "…", "message": "…", "trace_id": "…"}}`.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `blocked_by_guardrail` | the input check refused the question, or the reason of a rejection (§10) |
+| 400 | `blocked_by_guardrail` | the input check refused the question, or the reason of a rejection (§10), or a text of an architecture (since patch 40.13) |
 | 400 | `invalid_host` | the `Host` header names a host outside `ALLOWED_HOSTS` (since patch 40.3; checked before anything else, §10) |
 | 413 | `payload_too_large` | the body is larger than `max_body_bytes` (since patch 40.3; checked before the key, §10) |
 | 401 | `missing_key`, `unknown_key` | no key, or a key not in the list |
 | 404 | `not_found` | a job or an approval of another team, or one that does not exist; an architecture that is not the caller's team's, for any reason (since patch 40.12) |
 | 409 | `stale_approval` | the architecture changed after the finding was proposed (§9) |
+| 409 | `shipped_architecture`, `architecture_limit`, `architecture_exists` | a `PUT` of an id that ships with the service, of a new id past `max_added_architectures`, or with `If-None-Match: *` of an id the team already added (since patch 40.13) |
 | 404 | `conversation_not_found` | the token is unknown in the caller's team, or its session was purged or rebuilt (D48; design doc §5.1) |
 | 409 | `conversation_busy` | another request of the same conversation is still running (D48; design doc §5.1) |
 | 409 | `conversation_full` | the conversation reached `max_conversation_turns` (D48; design doc §5.1) |
-| 422 | (FastAPI's own body) | the body does not fit the schema |
+| 422 | (FastAPI's own body) | the body does not fit the schema; an `Infinity` or `NaN` it repeats is written as that text (since patch 40.13) |
 | 429 | `rate_limited`, `budget_exhausted` | §8; always with `Retry-After` |
 | 503 | `provider_unavailable`, `busy`, `not_ready`, `not_configured` | §12, §7; always with `Retry-After`, except `not_configured` (no model key, §12) |
 
@@ -426,6 +447,17 @@ Why the model cannot cause a write to the findings: `record_finding` ends in a r
 accept, and that check is code (ADR-0010 holds, with the queue as the confirmation). The other HW 3
 tool with a side effect, `remember`, writes nothing over the API (D46, §7).
 
+**Added architectures** (patch 40.13, D49, ADR-0020). An architecture a person adds is a file in
+`<var_dir>/architectures/<team>/`, on the volume and never in Git. The API starts a team's MCP server
+with `ADDED_REGISTRY` set to that folder, and the server reads the shipped registry first, then the
+added one, with the same checks; a shipped id hides an added file of the same id. The HW 3 CLI and
+the eval runners do not set the variable. The API writes the folder with the registry module's
+`team_dir` / `resolve_path` and its `Architecture` (a temporary file, then a rename); no tool of the
+model writes it. A change moves the architecture's hash, so a pending approval of the old version
+answers 409 `stale_approval`, and `team_files_hash` reads both folders, so the cache key of the team
+moves too. At every start the sandbox team's added folder is renamed to `<team>.prev` (one
+generation is kept), like its two database files (D47).
+
 **Evaluating the queue.** The eval runner gains a queue mode: `record_finding` goes to the queue, and
 the scripted `y` / `n` of a task becomes an approve or a reject of the pending approvals after the
 request, so the HW 3 checks that count `findings` rows work unchanged. The gate of D39 runs in the
@@ -679,14 +711,15 @@ the HW 2 metrics against their thresholds, the HW 3 pass rate.
 
 ## 14. The page
 
-One file, `src/api/static/index.html`, with its script inline; no framework and no build step.
-It is served only when `UI_ENABLED` is on.
+Two files, `src/api/static/index.html` and, since patch 40.13, `src/api/static/architecture.html`
+(the form, at `/architecture`), each with its script inline; no framework and no build step. They
+are served only when `UI_ENABLED` is on.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ AWS Architecture Advisor                    team: data-platform │
 │ [ question…                                          ] [Ask]   │
-│ Architecture: [lakehouse-iceberg ▾]     [View] [Run a review]  │
+│ Architecture: [lakehouse-iceberg ▾] [View] [Edit] [New] [Run a review] │
 │ (the text of the selected architecture, when View is on)       │
 │ ─────────────────────────────────────────────────────────── │
 │ Review lakehouse-iceberg                      (the question)   │
@@ -720,6 +753,14 @@ follow-up clears the error line; in an outage, when such a run is answered from 
 line says `(failed run; cached answer shown)`. The shared line under the turns holds the state of
 a review job (`▸ review of <id>: job … done`; a review clears the turns first) or the outcome of a
 decision; a new question clears it.
+`New` and `Edit` (patch 40.13) open the form. It has the fields of `PUT /v1/architectures/{id}`;
+a component's settings are a text area of `key: value` lines, where `true` / `false` and numbers
+keep their type (a number only when it prints back as typed: `012345678901` and `1.10` stay text).
+`Edit` of an added architecture changes it in place (its id locked); `Edit` of a shipped one loads
+it as a copy that needs a new id, and `New` and a copy send `If-None-Match: *`. The form sends the `PUT` with `fetch`, shows a
+refusal with the field it names, and on success goes back to `/?architecture=<id>`, where the list
+selects that id if it has it. A review is started there, by its own click. With demo mode on,
+anyone who reaches the page can also add up to ten architectures to the sandbox team.
 The README states the limit honestly: with demo mode on, anyone who can reach the page can spend the
 demo key's daily budget and approve or reject findings of the sandbox team. The damage is bounded:
 the budget is a daily one, the team's memory cannot be changed over the API (D46), and a restart
@@ -887,7 +928,9 @@ Not built in the case, by decision: a worker
 process (D30, after the pitch); a second model or provider (D31); writing a team's memory over the
 API (D46); logins and user accounts;
 Kubernetes, a cloud deployment, multi-region; a Prometheus or Grafana service; feedback (`/up`,
-`/down`) over the API; moving the MCP server to the HTTP transport (the HW 3 spec §19 expected it in
+`/down`) over the API; deleting an added architecture, a history of its versions, or a change of a
+shipped one in place (patch 40.13: a restart removes the sandbox's, another team's are removed by
+hand from the volume); moving the MCP server to the HTTP transport (the HW 3 spec §19 expected it in
 stage 4: with one client of the server there is nothing it would give yet); Aurora in place of SQLite.
 
 ## 23. HW 3 findings that name stage 4

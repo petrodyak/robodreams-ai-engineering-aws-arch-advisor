@@ -1,5 +1,6 @@
 """Integration: the real MCP server over stdio, as the agent starts it (spec §9). No network."""
 
+import json
 import sys
 import time
 from pathlib import Path
@@ -108,3 +109,25 @@ async def test_a_client_whose_server_died_is_not_alive():
         out = await execute("list_architectures", {}, registry, timeout=5)
         assert out.is_error and out.text == "ERROR: MCP server unavailable"
         assert not mcp.alive
+
+
+async def test_the_real_server_lists_an_added_architecture(tmp_path):  # patch 40.13
+    doc = json.loads(
+        (ROOT / "architectures" / "payments" / "payments-core.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    (tmp_path / "data-platform").mkdir()
+    (tmp_path / "data-platform" / "my-arch.json").write_text(
+        json.dumps({**doc, "id": "my-arch", "team": "data-platform"}),
+        encoding="utf-8",
+    )
+    async with McpTools("data-platform", added_registry=tmp_path) as mcp:
+        registry = mcp.entries([], arch_hashes={})
+        listed = await execute("list_architectures", {}, registry, timeout=10)
+        read = await execute(
+            "get_architecture", {"architecture_id": "my-arch"}, registry, timeout=10
+        )
+    ids = [r["architecture_id"] for r in json.loads(listed.text)["architectures"]]
+    assert ids[-1] == "my-arch" and "lakehouse-iceberg" in ids
+    assert not read.is_error and json.loads(read.text)["id"] == "my-arch"

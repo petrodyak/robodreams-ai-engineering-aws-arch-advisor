@@ -15,6 +15,12 @@ for the model), `region`, `updated`, `components[]` (`service`, `purpose`, `sett
 `region` are builder fields beyond the spec's minimum (§20); `region` is needed because quotas differ
 by Region.
 
+**Added architectures** (patch 40.13, ADR-0020): an architecture a team adds over the service
+(`PUT /v1/architectures/{id}`, or the page's `New` / `Edit`) is never written here. It goes to
+`var/api/architectures/<team>/<id>.json` on the service's volume, with the same fields and checks,
+and the team's MCP server reads it after the files of this folder. The service never writes this
+folder; a changed copy of one of these architectures is saved there under a new id.
+
 ## data-platform / lakehouse-iceberg
 
 Iceberg lakehouse in eu-central-1: S3 Tables (raw, silver, gold), nightly Glue Spark jobs, Athena for

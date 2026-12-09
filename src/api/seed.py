@@ -9,16 +9,19 @@
   database that is not rebuilt (spec §24). The sandbox team is rebuilt at every start, so there it
   goes away.
 - `rebuild_sandbox` renames, it never deletes: one generation is kept as `<file>.prev`, so a wrong
-  `DEMO_KEY_NAME` cannot lose a team's findings for good.
+  `DEMO_KEY_NAME` cannot lose a team's findings for good. The team's folder of architectures added
+  over the API is renamed the same way (patch 40.13), to `<team>.prev`.
 """
 
 import hashlib
+import shutil
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.agent.context import RememberArgs
 from src.agent.store import MAX_RULES, Store
+from src.api.settings import ADDED_DIR
 
 SEED_DIR = Path("data/api/memory")
 SANDBOX_FILES = ("{team}.db", "{team}.approvals.db")
@@ -77,4 +80,14 @@ def rebuild_sandbox(team: str, var_dir: Path) -> list[Path]:
                 # replaces an earlier .prev: one generation is kept
                 path.replace(path.with_name(path.name + ".prev"))
                 renamed.append(path)
+    folder = var_dir / ADDED_DIR / team
+    if folder.is_dir() and not folder.is_symlink():
+        prev = folder.with_name(folder.name + ".prev")
+        if prev.is_symlink():  # never followed: the link itself goes
+            prev.unlink()
+        elif prev.is_dir():
+            # the earlier generation of a folder the service wrote itself (one is kept)
+            shutil.rmtree(prev)
+        folder.replace(prev)
+        renamed.append(folder)
     return renamed

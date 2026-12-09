@@ -120,3 +120,27 @@ def test_rebuild_does_not_touch_a_team_whose_name_starts_the_same(tmp_path):
     (tmp_path / "data-platform-2.db").write_text("x")
     rebuild_sandbox("data-platform", tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["data-platform-2.db"]
+
+
+def test_rebuild_moves_the_added_architectures_of_the_sandbox_team(tmp_path):  # 40.13
+    added = tmp_path / "architectures"
+    for team, name in (("data-platform", "a.json"), ("payments", "b.json")):
+        (added / team).mkdir(parents=True)
+        (added / team / name).write_text("{}")
+    renamed = rebuild_sandbox("data-platform", tmp_path)
+    assert (added / "data-platform.prev" / "a.json").is_file()
+    assert not (added / "data-platform").exists()
+    assert (added / "payments" / "b.json").is_file()
+    assert added / "data-platform" in renamed
+
+
+def test_rebuild_keeps_one_generation_of_the_added_architectures(tmp_path):  # 40.13
+    folder = tmp_path / "architectures" / "data-platform"
+    folder.mkdir(parents=True)
+    (folder / "a.json").write_text("{}")
+    rebuild_sandbox("data-platform", tmp_path)
+    folder.mkdir()
+    (folder / "c.json").write_text("{}")
+    rebuild_sandbox("data-platform", tmp_path)
+    prev = tmp_path / "architectures" / "data-platform.prev"
+    assert sorted(p.name for p in prev.iterdir()) == ["c.json"]

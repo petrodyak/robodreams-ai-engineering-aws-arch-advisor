@@ -389,3 +389,19 @@ async def test_a_slot_is_given_back_after_an_error_and_a_cancel():
     assert slots.held == {}
     async with slots.slot("a", 1):
         assert slots.held == {"a": 1}
+
+
+async def test_a_teams_server_is_started_with_the_added_registry(tmp_path, monkeypatch):
+    # patch 40.13: the service's own factory hands the server the folder of added architectures
+    started = []
+
+    def recorder(team, **kwargs):
+        started.append((team, kwargs))
+        return fake_mcp(team)
+
+    monkeypatch.setattr("src.api.runs.McpTools", recorder)
+    s = settings(tmp_path)
+    teams = Teams(s)
+    await teams.get("payments")
+    await teams.close()
+    assert started == [("payments", {"added_registry": s.added_registry})]

@@ -35,6 +35,7 @@ def test_config_api_yaml_loads_with_the_values_of_the_plan():
     assert (api.alert_error_share, api.alert_min_requests) == (0.2, 5)
     assert api.var_dir == Path("var/api")
     assert api.max_conversation_turns == 20  # step 41, design §5.1
+    assert api.max_added_architectures == 10  # patch 40.13, design §5.2
 
 
 def test_the_environment_switches(tmp_path):
@@ -198,6 +199,7 @@ BAD_VALUES = [
     ("requests_per_minute_all", 0),
     ("failed_keys_per_minute", 0),
     ("max_conversation_turns", 0),
+    ("max_added_architectures", 0),
 ]
 
 
@@ -246,3 +248,11 @@ def test_the_edges_of_a_range_still_start(tmp_path, dotted, value):
 
 def test_the_shipped_config_loads():
     load_settings(ENV)
+
+
+def test_the_added_registry_is_an_absolute_folder_under_var_dir(tmp_path):  # 40.13
+    s = load_settings({**ENV, "VAR_DIR": str(tmp_path / "var" / "api")})
+    assert s.added_registry == (tmp_path / "var" / "api" / "architectures").resolve()
+    relative = load_settings(ENV)  # var_dir of config/api.yaml is relative: var/api
+    assert relative.added_registry.is_absolute()
+    assert relative.added_registry == (Path("var/api") / "architectures").resolve()

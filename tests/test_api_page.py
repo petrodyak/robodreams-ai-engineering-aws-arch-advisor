@@ -2,16 +2,25 @@
 
 import base64
 import hashlib
+import json
 import re
+import shutil
+import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import create_app
 from tests.api_fixtures import KEYS, resources, settings
 
-PAGE = Path(__file__).resolve().parent.parent / "src" / "api" / "static" / "index.html"
+STATIC = Path(__file__).resolve().parent.parent / "src" / "api" / "static"
+PAGE = STATIC / "index.html"
+ARCHITECTURE_PAGE = STATIC / "architecture.html"  # patch 40.13: the form
+# every static check holds for both pages: the path each is served at, and its file
+PAGES = [("/", PAGE), ("/architecture", ARCHITECTURE_PAGE)]
+both = pytest.mark.parametrize(("path", "page"), PAGES, ids=["main", "form"])
 ROUTES = {  # the /v1 calls the page may make (spec §3)
     "/v1/ask/stream",
     "/v1/architectures",
@@ -36,21 +45,24 @@ def client(tmp_path: Path, *, ui: bool, demo: bool = True, loading: bool = False
         yield c
 
 
-def test_the_page_is_served_when_the_ui_is_on_and_404_when_off(tmp_path):
+@both
+def test_the_page_is_served_when_the_ui_is_on_and_404_when_off(tmp_path, path, page):
     with client(tmp_path, ui=True) as c:
-        r = c.get("/")
+        r = c.get(path)
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
     assert "AWS Architecture Advisor" in r.text
+    assert r.text == page.read_text(encoding="utf-8")
     with client(tmp_path, ui=False) as c:
-        r = c.get("/")
+        r = c.get(path)
     assert r.status_code == 404
     assert r.json()["error"]["code"] == "not_found"
 
 
-def test_the_page_carries_a_content_security_policy(tmp_path):
+@both
+def test_the_page_carries_a_content_security_policy(tmp_path, path, page):
     with client(tmp_path, ui=True) as c:
-        headers = c.get("/").headers
+        headers = c.get(path).headers
     csp = headers["content-security-policy"]
     for directive in (
         "default-src 'self'",
@@ -63,9 +75,9 @@ def test_the_page_carries_a_content_security_policy(tmp_path):
     assert headers["x-content-type-options"] == "nosniff"
 
 
-def _inline(tag: str) -> list[str]:
+def _inline(tag: str, page: Path = PAGE) -> list[str]:
     return re.findall(
-        rf"<{tag}>(.*?)</{tag}>", PAGE.read_text(encoding="utf-8"), re.DOTALL
+        rf"<{tag}>(.*?)</{tag}>", page.read_text(encoding="utf-8"), re.DOTALL
     )
 
 
@@ -77,43 +89,50 @@ def _sha256(text: str) -> str:
     )
 
 
-def test_the_policy_allows_exactly_the_inline_script_and_style_of_the_file(tmp_path):
+@both
+def test_the_policy_allows_exactly_the_inline_script_and_style_of_the_file(
+    tmp_path, path, page
+):
     # no 'unsafe-inline': a script or a style that is not the file's own would not run
     with client(tmp_path, ui=True) as c:
-        csp = c.get("/").headers["content-security-policy"]
+        csp = c.get(path).headers["content-security-policy"]
     assert "unsafe-inline" not in csp
     directives = {d.split()[0]: d for d in csp.split("; ")}
     for tag, directive in (("script", "script-src"), ("style", "style-src")):
-        blocks = _inline(tag)
+        blocks = _inline(tag, page)
         assert len(blocks) == 1, f"one inline {tag} in the page"
         assert _sha256(blocks[0]) in directives[directive].split()
 
 
-def test_head_of_the_page_answers_like_get(tmp_path):
+@both
+def test_head_of_the_page_answers_like_get(tmp_path, path, page):
     with client(tmp_path, ui=True) as c:
-        r = c.head("/")
+        r = c.head(path)
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/html")
 
 
-def test_the_page_needs_no_key_to_be_read(tmp_path):
+@both
+def test_the_page_needs_no_key_to_be_read(tmp_path, path, page):
     # a static file: it is served before any /v1 check, and with the index still loading
     with client(tmp_path, ui=True, demo=False, loading=True) as c:
         assert (
             c.get("/v1/architectures").status_code == 503
         )  # the index is still loading
-        assert c.get("/").status_code == 200
+        assert c.get(path).status_code == 200
 
 
-def test_the_page_holds_no_key_and_asks_for_none():
-    html = PAGE.read_text(encoding="utf-8")
+@both
+def test_the_page_holds_no_key_and_asks_for_none(path, page):
+    html = page.read_text(encoding="utf-8")
     assert "X-API-Key" not in html and "k-demo" not in html
     for entry in KEYS.split(","):
         assert entry.split(":")[1] not in html
 
 
-def test_model_output_is_never_written_as_html():
-    html = PAGE.read_text(encoding="utf-8")
+@both
+def test_model_output_is_never_written_as_html(path, page):
+    html = page.read_text(encoding="utf-8")
     for sink in (
         "innerHTML",
         "outerHTML",
@@ -130,14 +149,16 @@ def test_model_output_is_never_written_as_html():
         assert sink not in html
 
 
-def test_the_page_loads_nothing_from_another_origin():
-    html = PAGE.read_text(encoding="utf-8")
+@both
+def test_the_page_loads_nothing_from_another_origin(path, page):
+    html = page.read_text(encoding="utf-8")
     assert not re.search(r"""(src|href)\s*=\s*["']?\s*(https?:)?//""", html)
     assert "@import" not in html and "url(" not in html
 
 
-def test_the_page_calls_only_the_service_routes():
-    html = PAGE.read_text(encoding="utf-8")
+@both
+def test_the_page_calls_only_the_service_routes(path, page):
+    html = page.read_text(encoding="utf-8")
     called = set(re.findall(r"""["'`](/v1/[a-z/]*)""", html))
     assert called and called <= ROUTES
 
@@ -154,8 +175,9 @@ def test_the_page_sends_the_two_conversation_fields():
     assert "new_conversation" in html and "conversation_id" in html
 
 
-def test_the_page_still_writes_no_html_from_the_service():
-    html = PAGE.read_text(encoding="utf-8")
+@both
+def test_the_page_still_writes_no_html_from_the_service(path, page):
+    html = page.read_text(encoding="utf-8")
     assert "innerHTML" not in html and "insertAdjacentHTML" not in html
     assert " onclick=" not in html and "<script src" not in html
 
@@ -218,6 +240,13 @@ def test_the_view_stays_usable_while_a_run_is_going():
     busy = html[html.index("function busy(on)") :]
     busy = busy[: busy.index("\n}\n")]
     assert '"view"' not in busy and '"review"' in busy
+
+
+# the form of patch 40.13: add an architecture, or save a changed one ----------------------------
+
+
+def _form() -> str:
+    return ARCHITECTURE_PAGE.read_text(encoding="utf-8")
 
 
 def _function(html: str, head: str) -> str:
@@ -304,3 +333,119 @@ def test_the_count_under_an_answer_is_named_for_what_it_counts():
     assert "const calls = u.steps ?? 0;" in render
     assert '`${calls} model call${calls === 1 ? "" : "s"}`' in render  # "1 model call"
     assert "steps`" not in render
+
+
+def test_the_form_page_sends_a_put_and_never_submits():
+    html = _form()
+    assert 'method: "PUT"' in html
+    assert (
+        "`/v1/architectures/${encodeURIComponent(" in html
+    )  # the id never raw in a path
+    assert "<form" not in html  # form-action 'none': the body goes by fetch
+
+
+def test_the_form_page_has_the_fields_of_the_body():
+    html = _form()
+    for field in (
+        "arch-id",
+        "region",
+        "name",
+        "description",
+        "rpo",
+        "rto",
+        "availability",
+        "budget",
+        "components",
+        "add-component",
+        "save",
+        "note",
+        "form-error",
+        "back",
+    ):
+        assert f'id="{field}"' in html, field
+
+
+def test_the_form_page_returns_to_the_main_page_with_the_id():
+    save = _function(_form(), "async function save()")
+    assert 'location.assign("/?architecture=" + encodeURIComponent(' in save
+    assert 'showError(error, "form-error")' in save
+
+
+def test_the_form_page_starts_no_review():
+    assert "/v1/reviews" not in _form()  # a paid run stays behind its own click
+
+
+def test_the_form_page_reads_settings_in_its_own_function():
+    html = _form()
+    parse = _function(html, "function parseSettings(text)")
+    for rule in (
+        '"true"',
+        '"false"',
+        "/^-?\\d+$/",
+        "/^-?\\d+\\.\\d+$/",
+        'indexOf(":")',
+    ):
+        assert rule in parse, rule
+    assert "function formatSettings(settings)" in html
+
+
+def test_a_422_names_its_field_on_the_form():
+    # FastAPI's body: detail[].loc ["body", "components", 0, ...]; the form prints it without "body"
+    html = _form()
+    assert '.filter((part) => part !== "body").join(".")' in html
+
+
+def test_the_main_page_links_to_the_form():
+    html = PAGE.read_text(encoding="utf-8")
+    assert '<a id="new" href="/architecture">New</a>' in html
+    assert '<button id="edit">Edit</button>' in html
+    assert '"/architecture?id=" + encodeURIComponent(' in html
+
+
+def test_the_main_page_selects_only_an_id_of_its_list():  # Review Focus 5
+    html = PAGE.read_text(encoding="utf-8")
+    load = _function(html, "async function loadArchitectures()")
+    assert 'new URLSearchParams(location.search).get("architecture")' in load
+    assert "select.value = " in load and ".some(" in load  # only an id an option has
+
+
+def test_edit_and_new_stay_usable_while_a_run_is_going():
+    html = PAGE.read_text(encoding="utf-8")
+    busy = _function(html, "function busy(on)")
+    assert '"edit"' not in busy and '"new"' not in busy
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None, reason="node runs the form's own function"
+)
+@pytest.mark.parametrize(
+    "line, value",
+    [
+        ("shards: 4", 4),
+        ("ratio: 2.5", 2.5),
+        ("on: true", True),
+        ("account: 012345678901", "012345678901"),  # a leading zero is no number
+        ("big: 12345678901234567890", "12345678901234567890"),  # past a safe integer
+        ("version: 1.10", "1.10"),  # a number would print 1.1
+        ("zero: 0", 0),
+        ("minus: -3", -3),
+    ],
+)
+def test_the_form_changes_no_typed_value(line, value):
+    # final review, 09.12: Number("012345678901") silently dropped the zero of an account id
+    parse = _function(_form(), "function parseSettings(text)") + "\n}\n"
+    script = (
+        parse
+        + "process.stdout.write(JSON.stringify(parseSettings(process.argv[1]).settings));"
+    )
+    out = subprocess.run(
+        ["node", "-e", script, line], capture_output=True, text=True, check=True
+    )
+    assert list(json.loads(out.stdout).values()) == [value]
+
+
+def test_new_and_a_copy_ask_the_service_for_a_new_id():
+    # final review, 09.12: New over an existing added id replaced it without a word
+    save = _function(_form(), "async function save()")
+    assert '"If-None-Match": "*"' in save
+    assert "readOnly" in save  # only an unlocked id asks for a new one

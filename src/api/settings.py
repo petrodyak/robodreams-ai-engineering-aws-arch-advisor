@@ -33,6 +33,9 @@ from src.agent.faults import Fault, parse_faults
 from src.api.auth import KeyTable
 from src.mcp_server.registry import REGISTRY
 
+# the folder of architectures added over the API, under var_dir (patch 40.13, ADR-0020)
+ADDED_DIR = "architectures"
+
 log = logging.getLogger("src.api")
 
 DEFAULT_REDIS_URL = "redis://localhost:6379/0"
@@ -84,6 +87,8 @@ class ApiConfig(BaseModel):
     max_body_bytes: int = Field(ge=1)
     # the exchanges a conversation may hold (step 41, D48): the next turn is 409 conversation_full
     max_conversation_turns: int = Field(ge=1)
+    # the architectures a team may add over the API (patch 40.13)
+    max_added_architectures: int = Field(ge=1)
     max_concurrent_runs: int = Field(ge=1)
     run_wait_s: float = Field(ge=0)
     max_concurrent_jobs: int = Field(ge=1)
@@ -138,6 +143,12 @@ class Settings:
 
     def limits_for(self, name: str) -> KeyLimits:
         return self.api.key_limits.get(name, self.api.default_limits)
+
+    @property
+    def added_registry(self) -> Path:
+        """The folder of added architectures, absolute: the MCP server runs from the repository
+        root and refuses a relative `ADDED_REGISTRY` (patch 40.13)."""
+        return (self.api.var_dir / ADDED_DIR).resolve()
 
     @property
     def sandbox_team(self) -> str | None:
