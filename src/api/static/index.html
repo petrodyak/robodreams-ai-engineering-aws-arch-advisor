@@ -32,7 +32,7 @@
   .q { font-weight: 600; white-space: pre-wrap; }
   .answer { white-space: pre-wrap; min-height: 2em; }
   .sources { font-size: 13px; padding-left: 18px; }
-  .meta, .muted { color: var(--muted); font-size: 13px; }
+  .meta, .muted, .tools { color: var(--muted); font-size: 13px; }
   #error { color: #dc2626; white-space: pre-wrap; }
   #approvals li { margin: 6px 0; list-style: none; border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
   #approvals ul { padding: 0; }
@@ -87,7 +87,7 @@ const MAX_POLLS = 300;       // ten minutes of a job at two seconds: then the pa
 const MAX_WAIT_S = 30;       // the longest Retry-After the page waits out while it polls
 let running = false;         // one paid run at a time: a second Ask or review waits for the first
 let conversationId = null;   // the conversation the follow-up box continues (from a `done` event)
-let turn = null;             // the turn being written: {answer, sources, meta} elements
+let turn = null;             // the turn being written: {answer, sources, meta, tools} elements, {used} counts
 let shown = null;            // the id of the architecture the panel shows or loads; null: closed
 let viewSeq = 0;             // the number of the last View request: an answer to an earlier one is dropped
 
@@ -158,11 +158,32 @@ function endConversation() {
 // a new turn under the previous ones, with its question above it (textContent only)
 function newTurn(question) {
   const box = el("div", undefined, "turn");
-  turn = { answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta") };
-  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.meta);
+  turn = {
+    answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta"),
+    tools: el("div", "", "tools"), used: new Map(),  // the tools this turn called, with their counts
+  };
+  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.meta, turn.tools);
   $("turns").append(box);
 }
 
+// a tool call of the turn being written (patch 40.14): its last line, kept when the next turn
+// comes; a tool called again is counted, in the order of the first call
+function usedTool(name) {
+  turn.used.set(name, (turn.used.get(name) || 0) + 1);
+  const names = Array.from(turn.used, ([tool, count]) => (count > 1 ? `${tool} ×${count}` : tool));
+  turn.tools.textContent = `tools: ${names.join(", ")}`;
+}
+
+// a run that ended without an answer after it called tools: the line says so. The next follow-up
+// clears the error line, and without the mark the turn reads as a question that used tools and
+// got nothing. A run that failed before any tool has an empty line, and that stays
+function failedRun() {
+  if (!turn.used.size || turn.failed) return;
+  turn.failed = true;
+  turn.tools.textContent += " (the run failed)";
+}
+
+// the shared line under the turns: the state of a review job, the outcome of a decision
 function step(text) {
   const prefix = $("steps").textContent ? " " : "";
   $("steps").textContent += `${prefix}▸ ${text}`;
@@ -187,9 +208,10 @@ function render(result) {
     list.append(item);
   }
   const u = result.usage || {};
+  const calls = u.steps ?? 0;  // the "steps" of the usage are the model calls of the run
   const parts = [
     `cost $${Number(result.cost_usd || 0).toFixed(4)}`,
-    `${u.steps ?? 0} steps`,
+    `${calls} model call${calls === 1 ? "" : "s"}`,
     `trace ${String(result.trace_id || "").slice(0, 8)}…`,
     `cached: ${result.cached ? "yes" : "no"}`,
     `degraded: ${result.degraded ? "yes" : "no"}`,
@@ -212,12 +234,20 @@ function busy(on) {
 // --- Ask: POST /v1/ask/stream, read with a stream reader (EventSource cannot POST) ---------------
 
 function handleEvent(name, data) {
-  if (name === "step") step(data.tool);
+  if (name === "step") usedTool(data.tool);
   else if (name === "token") turn.answer.textContent += data.text;
   else if (name === "retry") turn.answer.textContent = "";  // the preview so far is void
-  else if (name === "done") render(data);                   // the final answer replaces the preview
-  else if (name === "error") {
+  else if (name === "done") {
+    render(data);  // the final answer replaces the preview
+    // a stream names every tool call, so none came: an answer from the conversation, or a cached
+    // one (the run that made it called tools; this request did not)
+    if (!turn.used.size) turn.tools.textContent = data.cached
+      ? "tools: none (cached answer)" : "tools: none";
+    // an outage: the run called these tools and failed, and the answer above is the stored one
+    else if (data.cached) turn.tools.textContent += " (failed run; cached answer shown)";
+  } else if (name === "error") {
     turn.answer.textContent = "";  // the preview of a run that failed is not an answer
+    failedRun();
     showError(new ServiceError(null, data.code, data.message, data.retry_after));
   }
   return name === "done" || name === "error";
@@ -258,6 +288,7 @@ async function stream(question, body) {
   busy(true);
   let reader = null;
   let finished = false;  // a `done` or an `error` came: else the stream broke off
+  let started = false;   // this run has its own turn: before that `turn` is the one before it
   try {
     const response = await fetch("/v1/ask/stream", {
       method: "POST",
@@ -266,6 +297,7 @@ async function stream(question, body) {
     });
     if (!response.ok) throw await refusal(response);
     newTurn(question);
+    started = true;
     reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -288,10 +320,12 @@ async function stream(question, body) {
     }
     if (!finished) {
       turn.answer.textContent = "";
+      failedRun();
       showError(new Error("the stream ended without an answer; ask again"));
     }
     return finished && !$("error").textContent;
   } catch (error) {
+    if (started && !finished) failedRun();  // the connection or a frame broke inside the stream
     showError(conversationRefusal(error));
     return false;
   } finally {

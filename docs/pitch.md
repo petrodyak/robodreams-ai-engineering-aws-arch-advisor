@@ -33,8 +33,8 @@ python3 scripts/smoke_service.py      # all checks passed (free)
 ## 2. The demo — 2–3 minutes, on the page
 
 1. **A question, streamed** (5–8 s): type *How should I back up an Amazon S3 data lake?* → the
-   step `search_corpus` appears, the answer streams in, the sources (three in the recorded run) with links, the line
-   "cost $0.0018 · … steps · trace …". Say: every claim has its source; a question costs a tenth
+   answer streams in, the sources (three in the recorded run) with links, the line
+   "cost $0.0018 · … model calls · trace …" and under it "tools: search_corpus". Say: every claim has its source; a question costs a tenth
    of a cent.
 2. **The same question again** → `cached: yes`, cost $0, under 0.1 s. Optional: a follow-up in the
    box under the answer (it sees the answer above it and is never cached).

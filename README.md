@@ -780,7 +780,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
 - **The page** (spec §14): with `UI_ENABLED=1`, `http://localhost:8000/` is one static file that
   asks a question (the answer streams in), shows the text of a team architecture (`View`: its
   components, settings and NFR, in a panel that stays open during a run), runs a review of it
-  (the job is polled every two seconds), shows the sources, the cost, the steps and the trace id, and lists the
+  (the job is polled every two seconds), shows the sources, the cost, the number of model calls and
+  the trace id, keeps under every question of a conversation the tools it called
+  (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
   pending approvals with Approve and Reject (a reject needs a reason). It holds no key: its calls
   are demo-mode calls, so it works only with `DEMO_KEY_NAME` set, and it acts for the demo key's
   team. Everything the service returns is written as text, never as HTML, and the page is served
