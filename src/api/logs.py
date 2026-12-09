@@ -49,6 +49,33 @@ def request_log(
     return entry
 
 
+def http_log(
+    *,
+    trace_id: str,
+    method: str,
+    route: str,
+    status: int,
+    ms: int,
+    key_name: str | None,
+) -> dict:
+    """The line of a request that has no admission (patch 40.6): a poll, a refusal, a 404.
+
+    The same logger and stream as `request_log`; `key` is left out when no key resolved.
+    """
+    entry = {
+        "ts": datetime.now(UTC).isoformat(),
+        "trace_id": trace_id,
+        "method": method,
+        "route": route,
+        "status": status,
+        "ms": ms,
+    }
+    if key_name is not None:
+        entry["key"] = key_name
+    request_logger.info("%s", json.dumps(entry, ensure_ascii=False))
+    return entry
+
+
 def log_requests_to_stdout() -> Callable[[], None]:
     """Send the request lines to standard output (spec §11); returns the function that stops it.
 
@@ -64,6 +91,34 @@ def log_requests_to_stdout() -> Callable[[], None]:
     def stop() -> None:
         request_logger.removeHandler(handler)
         request_logger.setLevel(old_level)
+
+    return stop
+
+
+def configure_logging() -> Callable[[], None]:
+    """Give the service's own lines (logger `src`) a time and a level; returns the undo (patch 40.6).
+
+    Without a handler the root logger drops INFO and Python's last-resort handler prints WARNING and
+    above with neither time nor level. The JSON request log is not under `src` (it is `api.request`),
+    so it keeps its own handler and a request line is not printed twice. The alert's logger
+    (`api.alert`) is outside `src` too: without the same handler its lines would come out bare, from
+    Python's last-resort handler.
+    """
+    loggers = [logging.getLogger("src"), logging.getLogger("api.alert")]
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    )
+    handler.setLevel(logging.INFO)
+    old_levels = [lg.level for lg in loggers]
+    for lg in loggers:
+        lg.setLevel(logging.INFO)
+        lg.addHandler(handler)
+
+    def stop() -> None:
+        for lg, level in zip(loggers, old_levels):
+            lg.removeHandler(handler)
+            lg.setLevel(level)
 
     return stop
 

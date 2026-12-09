@@ -62,6 +62,14 @@ TRACE_KEYS = (
 )
 
 
+def trace_files(path: Path) -> list[Path]:
+    """Every trace file a reader should open for `path`: the daily files, oldest first, then the
+    file itself when it exists (a service started before the daily split wrote it)."""
+    path = Path(path)
+    days = sorted(path.parent.glob(f"{path.stem}-*{path.suffix}"))
+    return days + ([path] if path.is_file() else [])
+
+
 def _redacted(value: Any, redact: Callable[[str], str]) -> Any:
     """A copy of `value` with every string passed through `redact`."""
     if isinstance(value, str):
@@ -282,8 +290,13 @@ class Tracer:
         langfuse: Any = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         redact: Callable[[str], str] | None = None,
+        daily: bool = False,
     ):
         self.path = Path(path)
+        # The service keeps one file per UTC day (`api.jsonl` -> `api-2026-12-09.jsonl`), so a file
+        # stays small and an old day can be removed on its own; the CLI and the evals keep the
+        # exact path they give.
+        self.daily = daily
         self.langfuse = langfuse
         self.now = now
         self.redact = redact
@@ -329,11 +342,19 @@ class Tracer:
         """
         self._sink("flush")
 
+    def _path_now(self) -> Path:
+        """The file a line written now goes to: the day is taken at the write, not at the start."""
+        if not self.daily:
+            return self.path
+        day = self.now().astimezone(UTC).date().isoformat()
+        return self.path.with_name(f"{self.path.stem}-{day}{self.path.suffix}")
+
     def _write(self, line: dict) -> None:
         if self.redact is not None:
             line = _redacted(line, self.redact)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as f:
+        path = self._path_now()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False, default=str) + "\n")
 
     def _sink(self, method: str, *args: Any) -> None:

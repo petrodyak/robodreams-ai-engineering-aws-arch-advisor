@@ -1,7 +1,9 @@
 """The alert on model-call failures (spec §11 "Alert"; Task 35.3)."""
 
+import asyncio
 import json
 import logging
+from types import SimpleNamespace
 
 import anthropic
 import httpx2
@@ -32,6 +34,10 @@ class Clock:
 
     def __call__(self) -> float:
         return self.t
+
+
+async def _no_wait(_seconds: float) -> None:
+    pass
 
 
 def _alert(clock: Clock, sinks=()) -> tuple[FailureWindow, Alert, list[dict]]:
@@ -118,7 +124,9 @@ async def test_the_webhook_posts_the_event_as_json_and_a_failure_is_logged(caplo
         raise OSError("connection refused")
 
     with caplog.at_level(logging.WARNING):
-        await webhook_sink("https://hooks.example.com/x", post=down)({"state": "x"})
+        await webhook_sink("https://hooks.example.com/x", post=down, sleep=_no_wait)(
+            {"state": "x"}
+        )
     assert any("connection refused" in r.getMessage() for r in caplog.records)
 
 
@@ -241,3 +249,278 @@ def test_the_webhook_is_a_sink_only_when_its_url_is_set(tmp_path, url):
 
     s = dataclasses.replace(s, alert_webhook_url=url)
     assert len(sinks_for(s)) == (3 if url else 2)
+
+
+# patch 40.6.5: the hold, the service alert, the webhook's retries -------------------------------
+
+
+async def test_an_alert_does_not_resolve_while_the_circuit_is_open():
+    clock = Clock()
+    window, alert, events = _alert(clock)
+    for _ in range(5):
+        window.record(False)
+    assert await alert.evaluate() == "firing"
+    clock.t += 301  # an open circuit makes no calls: the window is empty
+    assert window.stats() == (0, 0.0)
+    assert await alert.evaluate(held=True) is None and alert.firing
+    assert [e["state"] for e in events] == ["firing"]
+
+
+async def test_it_resolves_after_the_circuit_closed_and_the_window_is_clean():
+    clock = Clock()
+    window, alert, events = _alert(clock)
+    for _ in range(5):
+        window.record(False)
+    await alert.evaluate()
+    clock.t += 301
+    assert await alert.evaluate(held=True) is None
+    assert await alert.evaluate(held=False) == "resolved" and not alert.firing
+    assert [e["state"] for e in events] == ["firing", "resolved"]
+    assert {e["condition"] for e in events} == {"provider"}
+
+
+def test_the_service_alert_fires_on_its_own_500s(tmp_path):
+    from src.api.middleware import TraceIdMiddleware
+
+    with app_client(tmp_path) as (c, app):
+        res = app.state.resources
+        events: list[dict] = []
+
+        async def keep(event: dict) -> None:
+            events.append(event)
+
+        res.service_alert.sinks = [keep]
+        before = res.service_alert.window.stats()[0]
+        # 499 (the client left) and 404 are responses that are not 500 or 503: they are ok
+        for status in (200, 200, 499, 404, 200, 500, 500, 503, 500, 500):
+            scope = {
+                "app": app,
+                "trace_id": "t",
+                "method": "GET",
+                "request_line": 1,
+                "route": SimpleNamespace(path="/v1/ask"),
+            }
+            TraceIdMiddleware._observe(scope, status, 0.01)
+        calls, share = res.service_alert.window.stats()
+        assert calls - before == 10 and share == 0.5
+        assert c.portal.call(res.service_alert.evaluate) == "firing"
+        # the provider alert's window is not the service's
+        assert res.alert.window.stats() == (0, 0.0)
+    [event] = events
+    assert event["condition"] == "service" and event["alert"] == "service_error_rate"
+    assert event["failed_share"] == 0.5
+    assert event["what_to_do"] != res.alert.what_to_do
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "counted"),
+    [
+        (500, None, True),
+        (503, "not_configured", True),  # someone must set the key
+        (503, None, True),  # a 503 whose code is not known is a failure
+        (503, "busy", False),  # load shedding is a refusal on purpose
+        (503, "provider_unavailable", False),  # the provider alert's job
+        (429, None, False),
+    ],
+)
+def test_the_service_alert_counts_only_what_is_the_services_failure(
+    tmp_path, status, code, counted
+):
+    from src.api.middleware import TraceIdMiddleware
+
+    with app_client(tmp_path) as (_c, app):
+        window = app.state.resources.service_alert.window
+        scope = {
+            "app": app,
+            "trace_id": "t",
+            "method": "GET",
+            "request_line": 1,
+            "route": SimpleNamespace(path="/v1/ask"),
+        }
+        if code:
+            scope["error_code"] = code
+        TraceIdMiddleware._observe(scope, status, 0.01)
+        assert window.stats()[1] == (1.0 if counted else 0.0)
+
+
+@pytest.mark.parametrize(
+    ("fields", "index_error", "counted"),
+    [
+        ({"index": None}, None, False),  # the index is loading: compose is waiting
+        ({}, None, True),  # the index is loaded: this is Redis down (fails closed)
+        ({"index": None}, "the index did not load", True),  # the service cannot start
+    ],
+    ids=["loading", "redis_down", "index_error"],
+)
+def test_not_ready_counts_unless_the_index_is_still_loading(
+    tmp_path, fields, index_error, counted
+):
+    from src.api.middleware import TraceIdMiddleware
+
+    with app_client(tmp_path, **fields) as (_c, app):
+        res = app.state.resources
+        res.index_error = index_error
+        scope = {
+            "app": app,
+            "trace_id": "t",
+            "method": "GET",
+            "request_line": 1,
+            "route": SimpleNamespace(path="/v1/ask"),
+            "error_code": "not_ready",
+        }
+        TraceIdMiddleware._observe(scope, 503, 0.01)
+        assert res.service_alert.window.stats() == (1, 1.0 if counted else 0.0)
+
+
+def test_only_the_apis_own_routes_are_in_the_service_window(tmp_path):
+    from src.api.middleware import TraceIdMiddleware
+
+    with app_client(tmp_path) as (_c, app):
+        window = app.state.resources.service_alert.window
+        before = window.stats()[0]
+        for route, status in [("/healthz", 200)] * 8 + [("/v1/ask", 500)] * 2:
+            scope = {
+                "app": app,
+                "trace_id": "t",
+                "method": "GET",
+                "request_line": 1,
+                "route": SimpleNamespace(path=route),
+            }
+            TraceIdMiddleware._observe(scope, status, 0.01)
+        # a path no route matched (a 404) is outside it too
+        TraceIdMiddleware._observe(
+            {"app": app, "trace_id": "t", "method": "GET", "request_line": 1}, 404, 0.01
+        )
+        calls, share = window.stats()
+        assert calls - before == 2 and share == 1.0
+
+
+def test_through_the_middleware_not_configured_counts_and_loading_does_not(tmp_path):
+    with app_client(tmp_path, llm=None) as (c, app):
+        window = app.state.resources.service_alert.window
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+        assert r.status_code == 503 and r.json()["error"]["code"] == "not_configured"
+        assert window.stats() == (1, 1.0)
+    with app_client(tmp_path, index=None) as (c, app):
+        window = app.state.resources.service_alert.window
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+        assert r.status_code == 503 and r.json()["error"]["code"] == "not_ready"
+        assert window.stats() == (1, 0.0)
+        # `/healthz` is outside the service window altogether
+        r = c.get("/healthz")
+        assert r.status_code == 503 and r.json()["error"]["code"] == "not_ready"
+        assert window.stats() == (1, 0.0)
+
+
+def _loop_for(monkeypatch, rounds: int):
+    """Make `alert_loop`'s sleep end the loop (CancelledError) after `rounds` rounds."""
+    from src.api import alerts
+
+    left = [rounds]
+
+    async def sleep(_s: float) -> None:
+        left[0] -= 1
+        if left[0] <= 0:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(alerts.asyncio, "sleep", sleep)
+
+
+async def test_a_held_that_raises_stops_neither_the_loop_nor_a_firing_alert(
+    monkeypatch,
+):
+    from src.api.alerts import alert_loop
+
+    clock = Clock()
+    window, alert, events = _alert(clock)
+    for _ in range(5):
+        window.record(False)
+    await alert.evaluate()
+    clock.t += 301  # the window is empty: only `held` could keep it firing
+
+    asked = []
+
+    async def held() -> bool:
+        asked.append(1)
+        raise OSError("redis is gone")
+
+    _loop_for(monkeypatch, 3)
+    with pytest.raises(asyncio.CancelledError):
+        await alert_loop(alert, 30, held=held)
+    # asked every round, the loop went on, and "not held" let the clean window resolve it
+    assert len(asked) == 3 and not alert.firing
+    assert [e["state"] for e in events] == ["firing", "resolved"]
+
+
+async def test_the_also_alerts_are_evaluated_each_round(monkeypatch):
+    from src.api.alerts import alert_loop
+
+    _w, provider, _e = _alert(Clock())
+    service_window, service, service_events = _alert(Clock())
+    for _ in range(5):
+        service_window.record(False)
+    _loop_for(monkeypatch, 2)
+    with pytest.raises(asyncio.CancelledError):
+        await alert_loop(provider, 30, also=(service,))
+    assert service.firing and len(service_events) == 1  # evaluated, and once only
+
+
+async def test_a_webhook_is_tried_three_times():
+    calls, naps = [], []
+
+    def post(url: str, body: bytes) -> None:
+        calls.append(url)
+        if len(calls) < 3:
+            raise OSError("connection reset")
+
+    async def nap(seconds: float) -> None:
+        naps.append(seconds)
+
+    await webhook_sink("https://hooks.example.com/x", post=post, sleep=nap)({"a": 1})
+    assert len(calls) == 3 and naps == [1, 3]
+
+
+async def test_a_dead_webhook_is_an_error_line_and_the_file_has_the_alert(
+    tmp_path, caplog
+):
+    calls = []
+
+    def down(url: str, body: bytes) -> None:
+        calls.append(url)
+        raise OSError("connection refused")
+
+    async def nap(_seconds: float) -> None:
+        pass
+
+    path = tmp_path / "alerts.jsonl"
+    hook = webhook_sink("https://h.example/x", post=down, sleep=nap)
+    window, alert, _events = _alert(Clock(), sinks=[file_sink(path), hook])
+    for _ in range(5):
+        window.record(False)
+    with caplog.at_level(logging.WARNING):
+        assert await alert.evaluate() == "firing"
+    assert len(calls) == 3
+    lines = [r for r in caplog.records if r.name == "src.api"]
+    assert [r.levelno for r in lines] == [
+        logging.ERROR
+    ]  # one line, not one per attempt
+    assert "connection refused" in lines[0].getMessage()
+    [line] = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    assert line["state"] == "firing" and line["condition"] == "provider"
+
+
+async def test_an_alert_line_is_printed_with_time_and_level_once(capsys):
+    from src.api.logs import configure_logging
+
+    stop = configure_logging()
+    try:
+        await log_sink({"state": "firing", "alert": "service_error_rate"})
+    finally:
+        stop()
+    shown = capsys.readouterr()
+    lines = [
+        x for x in (shown.out + shown.err).splitlines() if "service_error_rate" in x
+    ]
+    assert len(lines) == 1
+    # a time, then the level and the logger's name, as on the service's own lines
+    assert " ERROR api.alert " in lines[0] and lines[0][:4].isdigit()

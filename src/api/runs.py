@@ -44,7 +44,7 @@ from src.agent.session import AgentSession, Resume, relevant_searches
 from src.agent.store import Store
 from src.agent.tools import ToolOutcome
 from src.agent.tracing import RequestTrace, Tracer
-from src.api.alerts import alerting, provider_failure
+from src.api.alerts import alerting, provider_failure, service_alerting
 from src.api.approvals import Approval, ApprovalStore
 from src.api.auth import Caller
 from src.api.cache import (
@@ -305,6 +305,9 @@ class Resources:
     metrics: Metrics = field(default_factory=Metrics)  # step 35, spec §11
     health: Any = None  # alerts.ProviderHealth: every model call's outcome (§11)
     alert: Any = None  # alerts.Alert over the same window
+    service_alert: Any = (
+        None  # alerts.Alert over the share of failed /v1 responses (patch 40.6.5)
+    )
     alert_task: Any = None  # the lifespan's task that evaluates the alert
     lease: Any = None  # lease.Lease: one process at a time (patch 40.5)
     lease_task: Any = None  # the lifespan's task that renews it
@@ -314,6 +317,8 @@ class Resources:
     def __post_init__(self) -> None:
         if self.health is None:
             self.health, self.alert = alerting(self.settings, self.metrics)
+        if self.service_alert is None:
+            self.service_alert = service_alerting(self.settings)
 
 
 @dataclass
@@ -589,7 +594,30 @@ async def admit(
     use_cache: bool = False,
     new_conversation: bool = False,
     conversation_id: str | None = None,
+    scope: dict | None = None,
 ) -> Admission:
+    limits = res.settings.limits_for(caller.name)
+    # first: nothing that costs runs for a request over its rate, and (Q6, patch 40.6) a request
+    # refused for its rate opens no trace: it has no admission, so the middleware writes its one
+    # log line, and its counts are made here
+    rate_started = time.perf_counter()
+    refused: BaseException | None = None
+    try:
+        await check_rate(
+            res.redis, caller.name, limits.requests_per_minute, now=time.time()
+        )
+    except BaseException as error:
+        if isinstance(error, ApiError) and error.code == "rate_limited":
+            if res.metrics is not None:
+                ms = round((time.perf_counter() - rate_started) * 1000)
+                res.metrics.observe(
+                    {"stop": error.code, "stages": [{"name": "rate_limit", "ms": ms}]},
+                    endpoint=endpoint,
+                    status=error.status,
+                )
+            raise
+        refused = error  # any other refusal (Redis down) keeps its trace line below
+    rate_ms = round((time.perf_counter() - rate_started) * 1000)
     # nothing below sees the client's personal data, the trace included (spec §10); the question
     # as typed stays in this function, for the injection check
     mask_started = time.perf_counter()
@@ -607,6 +635,7 @@ async def admit(
     }
     manager = res.tracer.request(0, question, meta)
     trace = manager.__enter__()
+    trace.add_stage("rate_limit", rate_ms)  # measured above, before the trace existed
     adm = Admission(
         caller=caller,
         endpoint=endpoint,
@@ -616,17 +645,17 @@ async def admit(
         metrics=res.metrics,
         _exit=manager.__exit__,
     )
+    if scope is not None:
+        # the admission writes this request's one line when it closes (a review: when its job
+        # ends), so the middleware writes none (patch 40.6)
+        scope["request_line"] = True
     if new_conversation:
         # a first turn has no history: admitted as a request without one, the cache included
         # (design §5.3); its session exists after the run
         adm.conversation = Conversation(session_id=None)
     try:
-        limits = res.settings.limits_for(caller.name)
-        # first: nothing that costs runs for a request over its rate
-        with trace.stage("rate_limit"):
-            await check_rate(
-                res.redis, caller.name, limits.requests_per_minute, now=time.time()
-            )
+        if refused is not None:
+            raise refused
         # a follow-up (design §5.4): after the rate limit, so a caller over its rate reads
         # nothing of a conversation; its masks are numbered after the conversation's
         follow_up = (
@@ -991,6 +1020,8 @@ async def handle_ask(
     try:
         if adm.cached is not None:  # found at the admission: no run slot, no model call
             _trace_hit(adm, res, adm.cached)
+            if adm.metrics is not None:  # an admission hit is always inside the TTL
+                adm.metrics.cache_hit(adm.endpoint, stale=False)
             # a first turn may be a hit and still start a conversation (design §5.3)
             try:
                 conversation_id = await seeded(adm, res)
@@ -1044,6 +1075,8 @@ async def handle_ask(
             hit, stored = await _stored_answer(adm)
             choice = after_failure(run, hit if stored is not None else None)
             adm.trace.add_stage("fallback", 0, answer=choice, circuit_open=run is None)
+            if adm.metrics is not None:
+                adm.metrics.degraded_choice(choice)
             if choice == "unavailable":
                 raise ApiError(
                     503,
@@ -1052,6 +1085,10 @@ async def handle_ask(
                     retry_after=res.settings.api.circuit_open_s,
                 )
             if choice == "cached":
+                if (
+                    adm.metrics is not None
+                ):  # `hit.stale`: past the TTL (AnswerCache.get)
+                    adm.metrics.cache_hit(adm.endpoint, stale=hit.stale)
                 if run is None:
                     _trace_hit(adm, res, stored)
                     degraded = stored.model_copy(update={"degraded": True})

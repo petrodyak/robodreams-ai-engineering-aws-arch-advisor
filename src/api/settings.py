@@ -99,6 +99,9 @@ class ApiConfig(BaseModel):
     alert_min_calls: int = Field(ge=1)
     alert_failure_share: float = Field(gt=0, le=1)
     alert_every_s: int = Field(ge=1)
+    # the service alert (patch 40.6.5): the share of failed /v1 responses (500; 503 except busy, provider_unavailable and not_ready while loading)
+    alert_error_share: float = Field(gt=0, le=1)
+    alert_min_requests: int = Field(ge=1)
     var_dir: Path
 
     @model_validator(mode="after")

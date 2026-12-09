@@ -3,15 +3,14 @@
 import asyncio
 import json
 import logging
-from datetime import UTC, datetime
 from pathlib import Path
 
-from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
+from fakeredis import FakeAsyncRedis, FakeServer
 
 from evals.agent.checks import CHECKS, TaskRun
 from src.api.deps import get_llm
 from tests.agent_fixtures import FakeLLM, turn
-from tests.api_fixtures import KEY, app_client, search_turn
+from tests.api_fixtures import KEY, app_client, search_turn, seed_rate_limit
 
 QUESTION = {"question": "How do I back up DynamoDB? Write to olena@example.com"}
 STAGE_KEYS = {"name", "start_ms", "ms"}
@@ -93,16 +92,37 @@ def test_the_shared_index_is_never_patched_by_a_search(tmp_path):
     assert index.embed_fn is embed and index.rerank_fn is rerank
 
 
-def test_a_rate_limited_request_writes_a_line_with_stop_rate_limited(tmp_path):
+def test_a_rate_limited_request_logs_its_429_and_writes_no_trace_line(tmp_path, caplog):
     server = FakeServer()
-    FakeRedis(server=server).set(
-        f"aaa:rl:pay-ci:{int(datetime.now(UTC).timestamp() // 60)}", 10_000
-    )
+    seed_rate_limit(server, "pay-ci")
+    caplog.set_level(logging.INFO, logger="api.request")
     r, model = _ask(tmp_path, turn("never asked"), server=server)
     assert r.status_code == 429 and model.requests == []
-    [line] = _lines(tmp_path)
-    assert line["stop"] == "rate_limited"
-    assert _names(line) == ["rate_limit", "total"]
+    [entry] = _request_lines(caplog)
+    assert entry["status"] == 429 and entry["key"] == "pay-ci"
+    assert entry["trace_id"] == r.headers["X-Trace-Id"]
+    assert not (tmp_path / "traces" / "api.jsonl").exists()
+
+
+def test_a_rate_limited_request_opens_no_trace(tmp_path):
+    from src.agent.tracing import Tracer
+    from src.api.guardrails.pii import redact
+    from tests.test_api_metrics import value
+
+    server = FakeServer()
+    seed_rate_limit(server, "pay-ci")
+    sink = TaskSink()
+    sink.flush = lambda: None  # the service flushes at shut-down
+    tracer = Tracer(tmp_path / "traces" / "api.jsonl", langfuse=sink, redact=redact)
+    with app_client(tmp_path, tracer=tracer, redis=FakeAsyncRedis(server=server)) as (
+        c,
+        _app,
+    ):
+        assert c.post("/v1/ask", json=QUESTION, headers=KEY).status_code == 429
+        text = c.get("/metrics").text
+    assert sink.calls == []  # no Langfuse trace was opened, so none was ended
+    assert not (tmp_path / "traces" / "api.jsonl").exists()
+    assert value(text, "aaa_http_requests_total", status="429") == 1
 
 
 def test_a_blocked_question_has_its_input_stage_and_no_model_stage(tmp_path):
@@ -272,7 +292,10 @@ def test_a_job_redis_could_not_record_is_logged_as_the_503_the_client_got(
         )
         text = c.get("/metrics").text
     assert r.status_code == 503 and r.json()["error"]["code"] == "not_ready"
-    [entry] = _request_lines(caplog)
+    # the GET /metrics above has its own line now (patch 40.6): pick the POST's by its trace id
+    [entry] = [
+        e for e in _request_lines(caplog) if e["trace_id"] == r.headers["X-Trace-Id"]
+    ]
     assert entry["status"] == 503 and entry["stop"] == "not_ready"
     [line] = _lines(tmp_path)
     assert line["stop"] == "not_ready"

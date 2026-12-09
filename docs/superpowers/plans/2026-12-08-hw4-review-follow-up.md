@@ -97,7 +97,7 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | S4 | Medium | The public example keys of `.env.example` work next to a real model key | — | 40.2 (a warning); Q5 |
 | S5 | Medium | The secret mask needed a label form it did not know; outside the documented list nothing is masked: `sk-ant-…`, `ghp_…`, `password: …`, phones as `(415) 555-2671`, cards with dots, IBANs of other countries | — | 40.2 (the label); done in 40.3 (task 40.3.6) |
 | S6 | Low–Med. | A request cancelled while a model call is in flight settles $0: a client that disconnects in a loop outruns its daily budget | F95 | done in 40.4 (task 40.4.2) |
-| S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) task 40.6.3, Q6; (b) done in 40.4 (task 40.4.3); (c) done in 40.4 (task 40.4.4) |
+| S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) done in 40.6 (task 40.6.3, Q6); (b) done in 40.4 (task 40.4.3); (c) done in 40.4 (task 40.4.4) |
 | S8 | Low | The injection rules are passed by Cyrillic look-alike letters, Russian, German, leetspeak, paraphrase, base64 | — | done in 40.3 (task 40.3.5) |
 | S9 | Low | The link check knows `http(s)://` only: `//host` and `mailto:` pass; the summary of a queued approval never passes the check | — | done in 40.3 (task 40.3.3) |
 | S10 | Low | No check of the `Host` header: a page of another origin can reach a local service through DNS rebinding and use the demo key | — | done in 40.3 (task 40.3.7) |
@@ -110,7 +110,7 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | A1 | High | `src/api/runs.py` is five modules in one and the hub of three `TYPE_CHECKING` import cycles | F100 | task 40.8.1 |
 | A2 | High | The life of a request is a context manager entered by hand and closed from four places; the service reads private members of the trace | F100 | tasks 40.7.6, 40.8.2 |
 | A3 | High | `AgentSession` is built for every request: it re-reads two config files and scans 2,869 chunks | F101 | task 40.7.4 |
-| A4 | Medium | Trace, log and metrics hang on the admission: a route outside it leaves no record | F99 | task 40.6.2 |
+| A4 | Medium | Trace, log and metrics hang on the admission: a route outside it leaves no record | F99 | done in 40.6 (task 40.6.2) |
 | A5 | Medium | `src.agent` has no public surface: the service imports 13 of its modules, builds a tool registry to make one MCP call, and the `propose` closure exists twice | — | task 40.7.5 |
 | A6 | Medium | Writing and rejecting a finding exist twice (API and CLI) and differ: the API checks `architecture_hash` on a rejection, the CLI does not | F102 | task 40.7.2 |
 | A7 | Medium | Code parses the text of a tool outcome (prefixes, `relevance="high"`) to decide what happened | — | task 40.7.3 |
@@ -131,15 +131,15 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | P2 | High | The Langfuse client is flushed on the event loop at the end of every request | F97 | done in 40.5 (task 40.5.6) |
 | P3 | High | A dead MCP server is never started again | F43 | done in 40.5 (task 40.5.1) |
 | P4 | High | Redis has no volume: budgets, jobs and the circuit are lost with the container | — | 40.2 |
-| P5 | High | The one alert hears only the provider, resolves while the circuit is open, and its webhook is one attempt | F96 | task 40.6.5 |
-| P6 | Medium | The service's log lines have no time and no level; INFO is dropped | F98 | task 40.6.1 |
-| P7 | Medium | Only admitted requests are traced, logged and counted; nothing scrapes `/metrics`; no counter of cache hits or of degraded answers | F99 | tasks 40.6.2, 40.6.4; Q8 |
+| P5 | High | The one alert hears only the provider, resolves while the circuit is open, and its webhook is one attempt | F96 | done in 40.6 (task 40.6.5) |
+| P6 | Medium | The service's log lines have no time and no level; INFO is dropped | F98 | done in 40.6 (task 40.6.1) |
+| P7 | Medium | Only admitted requests are traced, logged and counted; nothing scrapes `/metrics`; no counter of cache hits or of degraded answers | F99 | done in 40.6 (tasks 40.6.2, 40.6.4; Q8) |
 | P8 | Medium | Two replicas or `--workers 2` break the run slots, the jobs and the sandbox without an error | — | done in 40.5 (task 40.5.3) |
 | P9 | Medium | A provider that hangs costs a request its 90 s and ends as a 200 partial answer; the circuit does not hear it | — | done in 40.5 (task 40.5.5) |
 | P10 | Medium | (suspected) `/v1/ask` without a stream keeps running after its client is gone | — | done in 40.5 (task 40.5.4) |
 | P11 | Medium | A team's stores are opened by its first request: a broken file is found by a client, not at the start | — | done in 40.5 (task 40.5.2) |
 | P12 | Medium | Run slots are global (the same as S7c) | — | done in 40.4 (task 40.4.4) |
-| P13 | Med.–Low | The trace file grows without a bound; nothing backs up the SQLite files | — | task 40.6.6 |
+| P13 | Med.–Low | The trace file grows without a bound; nothing backs up the SQLite files | — | done in 40.6 (task 40.6.6) |
 | P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; ranges, total cap, idempotency: done in 40.4 (tasks 40.4.1, 40.4.5, 40.4.6); done in 40.5 (task 40.5.7); tasks 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
 
 Count: 40 findings. Fixed by 40.2: S1, P1, P4 and parts of S4, S5, P14. By decision only: A9, and

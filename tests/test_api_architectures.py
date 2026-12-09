@@ -22,6 +22,7 @@ from src.api.runs import Teams
 from src.api.schemas import ArchitectureBody
 from src.mcp_server.registry import REGISTRY, load_architecture
 from tests.api_fixtures import KEY, app_client, settings
+from tests.test_api_metrics import value
 
 DEMO_KEY = {"X-API-Key": "k-demo-0123456789"}
 SERVER_FIELDS = ("id", "team", "updated")
@@ -476,3 +477,19 @@ def test_an_instruction_split_over_fields_is_found(changes, where):
     # the model reads the document as one text, not field by field
     found = blocked_field(body(**changes))
     assert found is not None and found[0] == where
+
+
+def test_a_put_is_counted_by_its_template(tmp_path):
+    # patch 40.6 (F99) counts every route by its template; the write of 40.13 is one of them
+    with app_client(tmp_path, llm=None) as (c, _a):
+        assert (
+            c.put("/v1/architectures/my-arch", json=BODY, headers=KEY).status_code
+            == 201
+        )
+        text = c.get("/metrics").text
+    route = "/v1/architectures/{architecture_id}"
+    assert (
+        value(text, "aaa_http_requests_total", route=route, method="PUT", status="201")
+        == 1
+    )
+    assert "my-arch" not in text  # the template, never the raw path

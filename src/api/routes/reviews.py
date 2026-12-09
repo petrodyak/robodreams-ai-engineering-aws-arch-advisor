@@ -151,6 +151,7 @@ async def _start(
         endpoint="/v1/reviews",
         job_id=job_id,
         trace_id=trace_id_of(request),
+        scope=request.scope,
     )
     try:
         job = await res.jobs.submit(

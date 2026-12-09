@@ -48,6 +48,8 @@ alert_window_s: 300         # the failure share is computed over the last five m
 alert_min_calls: 5          # no alert on fewer requests than this in the window
 alert_failure_share: 0.2
 alert_every_s: 30           # at most one alert this often
+alert_error_share: 0.2      # the service alert: the share of failed /v1 responses (500, 503 not_configured, not_ready after start-up)
+alert_min_requests: 5       # no service alert on fewer responses than this in the window
 
 # state: one SQLite file per team, approvals, alerts (spec §7, ADR-0017); not in Git
 var_dir: var/api
