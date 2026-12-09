@@ -449,3 +449,244 @@ def test_new_and_a_copy_ask_the_service_for_a_new_id():
     save = _function(_form(), "async function save()")
     assert '"If-None-Match": "*"' in save
     assert "readOnly" in save  # only an unlocked id asks for a new one
+
+
+# --- patch 40.15: a result survives a reload of the tab, and can be saved as a file --------------
+
+node = pytest.mark.skipif(
+    shutil.which("node") is None, reason="node runs the page's own function"
+)
+URL = "https://docs.aws.amazon.com/reliability.pdf"
+KEPT_TURN = {
+    "question": "How to back up a data lake?",
+    "result": {
+        "answer": "Turn on **versioning** [S1].",
+        "sources": [
+            {
+                "label": "S1",
+                "title": "Reliability Pillar",
+                "section": "Back up data",
+                "url": URL,
+            },
+            {
+                "label": "S2",
+                "title": "No section",
+                "section": "",
+                "url": "javascript:alert(1)",
+            },
+        ],
+    },
+    "meta": "cost $0.0021 · 2 model calls · trace 2d6f7ae9…",
+    "tools": "tools: search_corpus ×2",
+}
+
+
+def _run(head: str, call: str, argument: str) -> str:
+    """Run one function of the main page under node; `call` prints from process.argv[1]."""
+    script = _function(PAGE.read_text(encoding="utf-8"), head) + "\n}\n" + call
+    out = subprocess.run(
+        ["node", "-e", script, argument], capture_output=True, text=True, check=True
+    )
+    return out.stdout
+
+
+@node
+def test_the_file_of_a_result_holds_what_the_page_shows_under_it():
+    text = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([KEPT_TURN]),
+    )
+    lines = text.splitlines()
+    assert lines[0] == "# AWS Architecture Advisor"
+    assert "## How to back up a data lake?" in lines
+    assert "Turn on **versioning** [S1]." in lines
+    assert "- S1 Reliability Pillar › Back up data — " + URL in lines
+    assert KEPT_TURN["meta"] in lines and KEPT_TURN["tools"] in lines
+    # a label of their own: without it Markdown joins the sources to a list the answer ends with
+    assert (
+        lines.index("Sources:")
+        == lines.index("- S1 Reliability Pillar › Back up data — " + URL) - 2
+    )
+
+
+@node
+def test_the_file_of_an_answer_without_sources_has_no_sources_label():
+    bare = {**KEPT_TURN, "result": {"answer": "No source was needed."}}
+    text = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([bare]),
+    )
+    assert "Sources:" not in text and "No source was needed." in text.splitlines()
+
+
+@node
+def test_the_file_names_a_source_without_an_https_address_and_leaves_the_address_out():
+    # the page gives a link only to an https address (render); the file follows the same rule
+    text = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([KEPT_TURN]),
+    )
+    assert "- S2 No section" in text.splitlines()
+    assert "javascript:" not in text
+
+
+@node
+def test_the_file_holds_every_turn_of_a_conversation_in_its_order():
+    second = {**KEPT_TURN, "question": "And across regions?", "tools": "tools: none"}
+    text = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([KEPT_TURN, second]),
+    )
+    assert text.index("## How to back up a data lake?") < text.index(
+        "## And across regions?"
+    )
+    assert text.count("Turn on **versioning** [S1].") == 2
+
+
+@node
+def test_what_the_tab_kept_is_read_back_as_it_was_written():
+    stored = json.dumps(
+        {"turns": [KEPT_TURN], "steps": "▸ job 2c9dd020… done", "open": True}
+    )
+    out = _run(
+        "function readKept(text)",
+        "process.stdout.write(JSON.stringify(readKept(process.argv[1])));",
+        stored,
+    )
+    assert json.loads(out) == json.loads(stored)
+
+
+@node
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "",
+        "not json",
+        "null",
+        "[1]",
+        '{"turns": []}',
+        '{"turns": "x"}',
+        '{"turns": [null]}',
+        '{"turns": [{"question": "q", "meta": "", "tools": ""}]}',  # no result
+        '{"turns": [{"question": "q", "result": {"answer": 5}, "meta": "", "tools": ""}]}',
+        '{"turns": [{"question": 1, "result": {"answer": "a"}, "meta": "", "tools": ""}]}',
+        '{"turns": [{"question": "q", "result": {"answer": "a"}, "tools": ""}]}',  # no meta
+        (
+            '{"turns": [{"question": "q", "result": {"answer": "a", "sources": "x"},'
+            ' "meta": "", "tools": ""}]}'
+        ),
+        (
+            '{"turns": [{"question": "q", "result": {"answer": "a", "sources": [null]},'
+            ' "meta": "", "tools": ""}]}'
+        ),
+    ],
+)
+def test_a_kept_result_the_page_cannot_draw_is_not_read(stored):
+    out = _run(
+        "function readKept(text)",
+        "process.stdout.write(JSON.stringify(readKept(process.argv[1])));",
+        stored,
+    )
+    assert out == "null"
+
+
+def test_a_result_is_kept_in_the_tab_and_nowhere_longer():
+    # an answer can hold the asker's own values, put back at the output (ADR-0019): they stay in
+    # the tab's storage, which the browser drops with the tab, never in the one that outlives it
+    html = PAGE.read_text(encoding="utf-8")
+    assert "localStorage" not in html and "document.cookie" not in html
+    save = _function(html, "function saveKept()")
+    assert "sessionStorage.setItem(KEEP, JSON.stringify(" in save
+    assert "sessionStorage.removeItem(KEEP)" in save  # nothing shown: nothing kept
+
+
+def test_a_storage_that_refuses_leaves_the_page_working():
+    # private modes and a full quota throw from the storage calls
+    html = PAGE.read_text(encoding="utf-8")
+    save = _function(html, "function saveKept()")
+    assert "try {" in save and "catch" in save
+    restore = _function(html, "function restore()")
+    assert "try {" in restore and "catch" in restore
+
+
+def test_only_a_turn_with_an_answer_is_kept():
+    html = PAGE.read_text(encoding="utf-8")
+    handle = _function(html, "function handleEvent(")
+    done, error = handle.split('} else if (name === "error") {')
+    assert "keepTurn(data);" in done and "keepTurn(" not in error
+    assert "render(now.result); keepTurn(now.result);" in _function(
+        html, "async function review("
+    )
+    assert "keepTurn(" not in _function(
+        html, "async function stream("
+    )  # a broken stream keeps none
+    keep = _function(html, "function keepTurn(")
+    # the two lines under the answer are kept as shown: the tools line is not in the result
+    assert (
+        "meta: turn.meta.textContent" in keep
+        and "tools: turn.tools.textContent" in keep
+    )
+
+
+def test_a_new_question_or_review_drops_what_was_kept():
+    html = PAGE.read_text(encoding="utf-8")
+    clear = _function(html, "function clearResult()")
+    assert "kept = [];" in clear
+    assert clear.index("kept = [];") < clear.index("endConversation();")
+    assert "saveKept();" in _function(html, "function endConversation()")
+
+
+def test_the_kept_result_is_drawn_at_load_by_the_function_that_draws_a_new_one():
+    # one way to the page for a result: textContent and the https check of `render`
+    html = PAGE.read_text(encoding="utf-8")
+    restore = _function(html, "function restore()")
+    assert "readKept(sessionStorage.getItem(KEEP))" in restore
+    assert "newTurn(t.question);" in restore and "render(t.result, false);" in restore
+    assert "restore();\nloadArchitectures();" in html
+
+
+def test_a_restored_result_asks_the_service_nothing():
+    # `render` reloads the approvals when a new answer queued one; a reload of the page reads
+    # them once at its end, not once more per kept turn
+    html = PAGE.read_text(encoding="utf-8")
+    render = _function(html, "function render(result, live = true)")
+    assert (
+        "if (live && (result.pending_approvals || []).length) loadApprovals();"
+        in render
+    )
+    restore = _function(html, "function restore()")
+    assert "call(" not in restore and "fetch(" not in restore
+
+
+def test_a_conversation_that_ended_stays_ended_after_a_reload():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "open: conversationId !== null" in _function(html, "function saveKept()")
+    assert "if (!state.open) endConversation();" in _function(
+        html, "function restore()"
+    )
+
+
+def test_the_page_has_a_download_button_hidden_until_a_result_is_kept():
+    html = PAGE.read_text(encoding="utf-8")
+    assert re.search(
+        r'<div id="keep-row" class="row" hidden>\s*<button id="download">', html
+    )
+    assert '$("keep-row").hidden = !kept.length;' in _function(
+        html, "function saveKept()"
+    )
+    assert '$("download").addEventListener("click", download);' in html
+
+
+def test_the_download_is_made_in_the_browser_and_stays_usable_during_a_run():
+    html = PAGE.read_text(encoding="utf-8")
+    download = _function(html, "function download()")
+    assert "new Blob([markdown(kept)]" in download and "link.download = " in download
+    assert "URL.revokeObjectURL(" in download
+    assert (
+        "call(" not in download and "fetch(" not in download
+    )  # no request: the page has it
+    assert '"download"' not in _function(html, "function busy(on)")

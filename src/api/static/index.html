@@ -11,6 +11,9 @@
   architecture) is written with textContent, never as HTML.
   New and Edit (patch 40.13) open the form, /architecture; it comes back with ?architecture=<id>,
   and the list selects that id when it has it.
+  The finished turns are kept in the tab's own storage (patch 40.15), so a reload, and the way to
+  the form and back, shows them again; the browser drops that storage with the tab, and the page
+  writes to no storage that outlives it. Download saves the same turns as a Markdown file.
 -->
 <style>
   :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
@@ -78,6 +81,10 @@
   <input id="followup" maxlength="4000" placeholder="Ask a follow-up…">
   <button id="send">Send</button>
 </div>
+<div id="keep-row" class="row" hidden>
+  <button id="download">Download .md</button>
+  <span class="muted">shown again after a reload of this tab; a new question or review replaces it</span>
+</div>
 
 <hr>
 <section id="approvals">
@@ -96,6 +103,8 @@ let conversationId = null;   // the conversation the follow-up box continues (fr
 let turn = null;             // the turn being written: {answer, sources, meta, tools} elements, {used} counts
 let shown = null;            // the id of the architecture the panel shows or loads; null: closed
 let viewSeq = 0;             // the number of the last View request: an answer to an earlier one is dropped
+const KEEP = "advisor.result.v1";  // the name of what the tab keeps (sessionStorage, patch 40.15)
+let kept = [];               // the finished turns on the page: {question, result, meta, tools}
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -151,6 +160,7 @@ function clearResult() {
   $("error").textContent = "";
   $("turns").replaceChildren();
   turn = null;
+  kept = [];  // what is no longer shown is no longer kept
   endConversation();
 }
 
@@ -159,12 +169,105 @@ function endConversation() {
   conversationId = null;
   $("followup").value = "";  // a draft of the old conversation does not come back
   $("followup-row").hidden = true;
+  saveKept();  // a reload must not bring the follow-up row back
+}
+
+// --- What the tab keeps (patch 40.15): the finished turns, for a reload and for Download ---------
+
+// a turn that got its answer, with the two lines under it as shown (the tools line is not part of
+// the result). A turn without an answer is not kept: after a reload it is gone
+function keepTurn(result) {
+  kept.push({
+    question: turn.question, result, meta: turn.meta.textContent, tools: turn.tools.textContent,
+  });
+  saveKept();
+}
+
+// the storage of the tab, never one that outlives it: an answer can hold the asker's own values.
+// A private mode or a full quota throws here; the page then works as it did before the patch
+function saveKept() {
+  $("keep-row").hidden = !kept.length;
+  try {
+    if (!kept.length) sessionStorage.removeItem(KEEP);
+    else sessionStorage.setItem(KEEP, JSON.stringify({
+      turns: kept, steps: $("steps").textContent, open: conversationId !== null,
+    }));
+  } catch { /* nothing is kept */ }
+}
+
+// the stored text as {turns, steps, open}, or null when the page could not draw it: it is read
+// back by this page only, but an older version of the page may have written another shape
+function readKept(text) {
+  let state = null;
+  try { state = JSON.parse(text); } catch { return null; }
+  if (!state || !Array.isArray(state.turns) || !state.turns.length) return null;
+  for (const t of state.turns) {
+    if (!t || typeof t.question !== "string" || typeof t.meta !== "string") return null;
+    if (typeof t.tools !== "string" || !t.result || typeof t.result.answer !== "string") return null;
+    const sources = t.result.sources === undefined ? [] : t.result.sources;
+    if (!Array.isArray(sources) || sources.some((s) => !s || typeof s !== "object")) return null;
+  }
+  return {
+    turns: state.turns, steps: typeof state.steps === "string" ? state.steps : "",
+    open: state.open === true,
+  };
+}
+
+// at load: the kept turns go to the page through `render`, the one way a result is drawn
+function restore() {
+  let state = null;
+  try { state = readKept(sessionStorage.getItem(KEEP)); } catch { /* the storage is off */ }
+  if (!state) return;
+  try {
+    for (const t of state.turns) {
+      newTurn(t.question);
+      render(t.result, false);
+      turn.tools.textContent = t.tools;
+      kept.push(t);
+    }
+    $("steps").textContent = state.steps;
+    if (!state.open) endConversation();
+    saveKept();  // shows the Download row
+  } catch {
+    clearResult();  // a half-drawn result is worse than none
+  }
+}
+
+// the kept turns as Markdown: the question, the answer, its sources and the two lines under it.
+// A source gets its address under the rule of `render`: https only
+function markdown(turns) {
+  const out = ["# AWS Architecture Advisor", ""];
+  for (const t of turns) {
+    out.push(`## ${t.question}`, "", t.result.answer, "");
+    const sources = t.result.sources || [];
+    // a label of their own: an answer often ends with a list, and Markdown would join the two
+    if (sources.length) out.push("Sources:", "");
+    for (const s of sources) {
+      const name = `${s.label} ${s.title}${s.section ? " › " + s.section : ""}`;
+      out.push(/^https:\/\//.test(s.url) ? `- ${name} — ${s.url}` : `- ${name}`);
+    }
+    if (sources.length) out.push("");
+    for (const line of [t.meta, t.tools]) if (line) out.push(line, "");
+  }
+  return out.join("\n");
+}
+
+// a file made in the browser from what the page already has: no request, so it works during a run
+function download() {
+  if (!kept.length) return;
+  const trace = String(kept[kept.length - 1].result.trace_id || "").replace(/[^A-Za-z0-9]/g, "");
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob([markdown(kept)], { type: "text/markdown;charset=utf-8" }));
+  link.download = `advisor-${trace.slice(0, 8) || "result"}.md`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 // a new turn under the previous ones, with its question above it (textContent only)
 function newTurn(question) {
   const box = el("div", undefined, "turn");
   turn = {
+    question,
     answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta"),
     tools: el("div", "", "tools"), used: new Map(),  // the tools this turn called, with their counts
   };
@@ -195,8 +298,9 @@ function step(text) {
   $("steps").textContent += `${prefix}▸ ${text}`;
 }
 
-// the JSON of `done`, of a finished job and of a plain ask: AskResponse (spec §3)
-function render(result) {
+// the JSON of `done`, of a finished job and of a plain ask: AskResponse (spec §3).
+// `live` is false for a kept result drawn at load: the page reads the approvals once, at its end
+function render(result, live = true) {
   if (!turn) newTurn("");
   turn.answer.textContent = result.answer;
   const list = turn.sources;
@@ -229,7 +333,7 @@ function render(result) {
     conversationId = result.conversation_id;
     $("followup-row").hidden = false;
   }
-  if ((result.pending_approvals || []).length) loadApprovals();
+  if (live && (result.pending_approvals || []).length) loadApprovals();
 }
 
 function busy(on) {
@@ -251,6 +355,7 @@ function handleEvent(name, data) {
       ? "tools: none (cached answer)" : "tools: none";
     // an outage: the run called these tools and failed, and the answer above is the stored one
     else if (data.cached) turn.tools.textContent += " (failed run; cached answer shown)";
+    keepTurn(data);
   } else if (name === "error") {
     turn.answer.textContent = "";  // the preview of a run that failed is not an answer
     failedRun();
@@ -471,7 +576,11 @@ async function review() {
       const now = await poll(job.job_id);
       if (now === null) continue;
       $("steps").textContent = `▸ ${label} ${now.status}`;
-      if (now.status === "done") { newTurn(`Review of ${architecture_id}`); render(now.result); break; }
+      if (now.status === "done") {
+        newTurn(`Review of ${architecture_id}`);
+        render(now.result); keepTurn(now.result);
+        break;
+      }
       if (now.status === "failed") {
         const e = now.error || {};
         showError(new ServiceError(null, e.code || "failed", e.message || "the review failed", e.retry_after));
@@ -549,6 +658,8 @@ $("edit").addEventListener("click", () => {
   if (id) location.assign("/architecture?id=" + encodeURIComponent(id));
 });
 $("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
+$("download").addEventListener("click", download);
+restore();
 loadArchitectures();
 loadApprovals();
 </script>

@@ -753,6 +753,17 @@ follow-up clears the error line; in an outage, when such a run is answered from 
 line says `(failed run; cached answer shown)`. The shared line under the turns holds the state of
 a review job (`▸ review of <id>: job … done`; a review clears the turns first) or the outcome of a
 decision; a new question clears it.
+The finished turns survive a reload of the tab (patch 40.15). A turn that got its answer is kept
+in the tab's `sessionStorage` with the two lines under it, together with the state of a review
+job and whether the conversation is still open; at load the page draws the kept turns again
+through the function that draws a new result, and asks the service nothing for them. A new
+question or review drops them, a turn whose run failed is never kept, and a run that is going
+during the reload is not picked up again. The storage is the tab's on purpose: an answer can hold
+the asker's own values, put back at the output (ADR-0019), and the browser drops this storage with
+the tab; the page writes to none that outlives it. `Download .md` saves the kept turns as one
+Markdown file made in the browser (question, answer, sources with their https addresses, the cost
+line, the tools line); that is the copy that outlives the tab. The service keeps no history of
+results beyond the job record of §9 (`job_ttl_s`).
 `New` and `Edit` (patch 40.13) open the form. It has the fields of `PUT /v1/architectures/{id}`;
 a component's settings are a text area of `key: value` lines, where `true` / `false` and numbers
 keep their type (a number only when it prints back as typed: `012345678901` and `1.10` stay text).

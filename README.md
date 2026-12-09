@@ -801,7 +801,10 @@ FastAPI's own 422 (`{"detail": [...]}`).
   (the job is polled every two seconds), shows the sources, the cost, the number of model calls and
   the trace id, keeps under every question of a conversation the tools it called
   (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
-  pending approvals with Approve and Reject (a reject needs a reason). `New` and `Edit` open a
+  pending approvals with Approve and Reject (a reject needs a reason). A reload of the tab shows
+  the finished turns again (they are kept in the tab's `sessionStorage`, which the browser drops
+  with the tab; a new question or review replaces them), and `Download .md` saves them as a
+  Markdown file. `New` and `Edit` open a
   second page, `/architecture`: a form with the fields of the `PUT` (a component's settings are
   `key: value` lines; `true` / `false` and numbers keep their type), where `Edit` changes an added
   architecture in place and saves a shipped one as a copy under a new id; after `Save` the main
