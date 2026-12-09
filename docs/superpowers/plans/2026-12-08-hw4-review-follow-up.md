@@ -96,8 +96,8 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | S3 | Medium | No limit on the size of a request body; the body is parsed before the key is checked | F94 | done in 40.3 (task 40.3.2) |
 | S4 | Medium | The public example keys of `.env.example` work next to a real model key | — | 40.2 (a warning); Q5 |
 | S5 | Medium | The secret mask needed a label form it did not know; outside the documented list nothing is masked: `sk-ant-…`, `ghp_…`, `password: …`, phones as `(415) 555-2671`, cards with dots, IBANs of other countries | — | 40.2 (the label); done in 40.3 (task 40.3.6) |
-| S6 | Low–Med. | A request cancelled while a model call is in flight settles $0: a client that disconnects in a loop outruns its daily budget | F95 | task 40.4.2 |
-| S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) task 40.6.3, Q6; (b) task 40.4.3; (c) task 40.4.4 |
+| S6 | Low–Med. | A request cancelled while a model call is in flight settles $0: a client that disconnects in a loop outruns its daily budget | F95 | done in 40.4 (task 40.4.2) |
+| S7 | Low | (a) every refused request writes a trace line and opens a Langfuse trace; (b) the routes outside `/v1/ask` and `/v1/reviews` have no rate limit, failed keys are not throttled; (c) run and job slots are global: one key can hold them all | — | (a) task 40.6.3, Q6; (b) done in 40.4 (task 40.4.3); (c) done in 40.4 (task 40.4.4) |
 | S8 | Low | The injection rules are passed by Cyrillic look-alike letters, Russian, German, leetspeak, paraphrase, base64 | — | done in 40.3 (task 40.3.5) |
 | S9 | Low | The link check knows `http(s)://` only: `//host` and `mailto:` pass; the summary of a queued approval never passes the check | — | done in 40.3 (task 40.3.3) |
 | S10 | Low | No check of the `Host` header: a page of another origin can reach a local service through DNS rebinding and use the demo key | — | done in 40.3 (task 40.3.7) |
@@ -138,9 +138,9 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | P9 | Medium | A provider that hangs costs a request its 90 s and ends as a 200 partial answer; the circuit does not hear it | — | task 40.5.5 |
 | P10 | Medium | (suspected) `/v1/ask` without a stream keeps running after its client is gone | — | task 40.5.4 |
 | P11 | Medium | A team's stores are opened by its first request: a broken file is found by a client, not at the start | — | task 40.5.2 |
-| P12 | Medium | Run slots are global (the same as S7c) | — | task 40.4.4 |
+| P12 | Medium | Run slots are global (the same as S7c) | — | done in 40.4 (task 40.4.4) |
 | P13 | Med.–Low | The trace file grows without a bound; nothing backs up the SQLite files | — | task 40.6.6 |
-| P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; tasks 40.4.1, 40.4.5, 40.4.6, 40.5.7, 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
+| P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; ranges, total cap, idempotency: done in 40.4 (tasks 40.4.1, 40.4.5, 40.4.6); tasks 40.5.7, 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
 
 Count: 40 findings. Fixed by 40.2: S1, P1, P4 and parts of S4, S5, P14. By decision only: A9, and
 parts of S4, S7, S11, P7, P14. Everything else has a task.
@@ -152,14 +152,14 @@ working tree of patch 40.3). L6–L9 are what the review of patch 40.3 found and
 
 | Id | Sev. | Finding | F | Status |
 |---|---|---|---|---|
-| L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | task 40.11.1 |
-| L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | task 40.11.1 |
-| L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | task 40.4.7 |
+| L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | done in 40.11 (task 40.11.1) |
+| L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | done in 40.11 (task 40.11.1) |
+| L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | done in 40.4 (task 40.4.7) |
 | L4 | Low | `Jobs.get` reads a stored job with `model_validate_json` unguarded: a record of another shape (after a deploy that changes the answer's schema, within `job_ttl_s`) is a 500 on `GET /v1/jobs/{id}` | F111 | task 40.5.8 |
 | L5 | Low | `src/agent/llm.py`, `src/agent/faults.py` and four test files import `httpx2`, which `pyproject.toml` does not declare (it comes with `anthropic`) | F112 | Q11 |
 | L6 | Low | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | F104 | task 40.7.7 |
-| L7 | Low | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "ігнорувати … правил", "завантажити … https://", "забудь … правил" | F105 | task 40.11.2 |
-| L8 | Low | The injection check's time grows with the length after NFKC (58 ms for 4,000 `ﷺ`, each of which becomes 18 letters) | F106 | task 40.11.3 |
+| L7 | Low | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "ігнорувати … правил", "завантажити … https://", "забудь … правил" | F105 | done in 40.11 (task 40.11.2) |
+| L8 | Low | The injection check's time grows with the length after NFKC (58 ms for 4,000 `ﷺ`, each of which becomes 18 letters) | F106 | done in 40.11 (task 40.11.3) |
 | L9 | Low | The link check lets through the forms a browser also reads as a host (`/\host.tld`, `\\host.tld`) and other schemes (`ftp://`, `wss://`) | F107 | Q12 |
 
 ## 2. Order, size and what protects the pitch
@@ -451,6 +451,15 @@ file (F93, F94 closed); tell Petro.
 
 ## Unit 40.4 — limits that hold (`hw4-patch-40.4-limits`)
 
+> **As built** (08.12). Two choices differ from the tasks below. Task 40.4.7 (and with it the total
+> cap of 40.4.5) is a `WATCH` / `MULTI` transaction with retries, not a Lua script: the tests run on
+> fakeredis, which has no Lua without `lupa`, and a new dependency changes `uv.lock`, which starts
+> the paid gate (Petro's "Ok, WATCH + MULTI", 08.12). Task 40.4.6 checks the key before the
+> admission, not between the rate limit and the budget: the rate limit and the budget are one call
+> (`admit`), and a repeat must not write a trace line; the bucket of every route (task 40.4.3)
+> still counts a repeat, the key's own rate limit does not. A refused first request takes its mark
+> away, which the task did not say: else its retry would get the id of a job that was never made.
+
 ### Task 40.4.1: The configuration refuses values that cannot work (F103)
 
 **Files:** Modify `src/api/settings.py`. Test `tests/test_api_settings.py`.
@@ -462,9 +471,9 @@ file (F93, F94 closed); tell Petro.
 `0 < alert_failure_share ≤ 1`, `alert_every_s ≥ 1`, and a model validator
 `alert_every_s ≤ alert_window_s`.
 
-- [ ] Test first, parametrised over each field with its bad value: `load_settings` raises
+- [x] Test first, parametrised over each field with its bad value: `load_settings` raises
   `ValidationError` whose text names the field. `test_the_shipped_config_loads`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.2: A cancelled request that reached the model pays a floor (S6, F95)
 
@@ -476,11 +485,11 @@ than the floor spent, `release` settles the floor. $0.001 is about the mean cost
 (`REPORT-hw4.md` §2). A request cancelled before the run started (waiting for a slot, a cache hit)
 settles what it spent, as today.
 
-- [ ] Tests first: `test_a_request_cancelled_inside_a_model_call_settles_the_floor` (a fake model
+- [x] Tests first: `test_a_request_cancelled_inside_a_model_call_settles_the_floor` (a fake model
   that blocks; cancel; the key's spend for the day is 0.001);
   `test_a_request_cancelled_while_waiting_for_a_slot_settles_nothing`;
   `test_a_finished_request_settles_what_it_spent` (not the floor on top).
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.3: Every route with a key has a rate limit; failed keys are throttled (S7b)
 
@@ -497,11 +506,11 @@ request goes on (only the limits that guard spend fail closed; task 40.8.5 write
 `fail:<client host>` when a key is refused (the 401 becomes a 429 past 30 a minute). The stricter
 limit of `/v1/ask` and `/v1/reviews` is unchanged and still applies on top.
 
-- [ ] Tests first: `test_the_job_poll_is_limited` (121 `GET /v1/jobs/x` in one minute: the last is
+- [x] Tests first: `test_the_job_poll_is_limited` (121 `GET /v1/jobs/x` in one minute: the last is
   429); `test_the_page_fits_its_bucket` (Review Focus 2: 60 polls and 20 other calls, none 429);
   `test_failed_keys_are_throttled` (31 wrong keys from one host: the last is 429, not 401);
   `test_the_bucket_for_all_routes_fails_open` (Redis raising: `GET /v1/approvals` is still 200).
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.4: A key holds at most its share of the slots (S7c, P12)
 
@@ -514,10 +523,10 @@ limit of `/v1/ask` and `/v1/reviews` is unchanged and still applies on top.
 refuses `busy` at once when the key already holds `limit` runs, before it waits for a global slot.
 The counters are in the process (one process: task 40.5.3).
 
-- [ ] Tests first: `test_a_key_cannot_hold_every_run_slot` (key A holds 2, its third is `busy` while
+- [x] Tests first: `test_a_key_cannot_hold_every_run_slot` (key A holds 2, its third is `busy` while
   key B is admitted); `test_a_key_cannot_hold_every_job_slot`; `test_the_bench_key_holds_four`
   (loads the shipped `config/api.yaml`); `test_a_slot_is_given_back_after_an_error_and_a_cancel`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.5: The service has one daily cap over all keys (P14)
 
@@ -529,10 +538,10 @@ The counters are in the process (one process: task 40.5.3).
 one Lua script or one pipeline, as the key's is today; either one exhausted is 429
 `budget_exhausted`, and the message names which. $5 is half of the stage's budget (D40).
 
-- [ ] Tests first: `test_the_total_cap_refuses_a_key_that_has_budget_left` (two keys, each within
+- [x] Tests first: `test_the_total_cap_refuses_a_key_that_has_budget_left` (two keys, each within
   its own budget, their sum over the total); `test_a_refused_reservation_takes_nothing_from_either`;
   `test_metrics_show_the_share_of_the_total`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.6: A review can be asked for twice without two jobs (P14)
 
@@ -544,10 +553,10 @@ After the key and the rate limit, before the budget: `SET aaa:idem:<team>:<key> 
 A repeat answers 202 with the first job's id, starts nothing and reserves nothing. Redis down: 503,
 as the jobs already are.
 
-- [ ] Tests first: `test_a_repeated_review_returns_the_first_job` (two POSTs, one job id, the model
+- [x] Tests first: `test_a_repeated_review_returns_the_first_job` (two POSTs, one job id, the model
   called once); `test_the_same_key_of_another_team_is_another_job`;
   `test_a_review_without_the_header_works_as_before`; `test_a_malformed_key_is_422`.
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Task 40.4.7: A refused reservation is given back or never taken (L3, F110)
 
@@ -557,10 +566,10 @@ as the jobs already are.
 else the sum is returned unchanged), so there is no second call that can fail. `settle` and
 `release` are unchanged.
 
-- [ ] Tests first: `test_a_reservation_over_the_limit_leaves_the_budget_as_it_was` (the key's value
+- [x] Tests first: `test_a_reservation_over_the_limit_leaves_the_budget_as_it_was` (the key's value
   before and after); `test_a_redis_error_after_the_check_cannot_keep_a_reservation` (a fake whose
   second command fails: the answer is 429 or 503, and the stored sum is the one before).
-- [ ] `make check`.
+- [x] `make check`.
 
 ### Checkpoint 40.4
 
@@ -1071,10 +1080,29 @@ What two later reviews found in the masks and the injection rules (L1, L2, L7, L
 `src/agent` changes, no paid run. Every changed rule gets its normal cases in
 `evals/guardrails/cases.jsonl`, and the reports carry the new counts.
 
+> **After the review of the unit** (a fresh agent, 08.12; no Critical, seven Important). Fixed
+> in one pass, each by a test that failed first: an order to send before a long run of signs
+> held the check for 73 ms; the Ukrainian form without separators read across a sentence; a
+> comma did not end a clause and "не забудь" was an override; words about the assistant's own
+> text in other forms ("свій", "цю", "весь", "будь-які") and the other imperative of an order
+> to send were missed; AWS's own key names (`LastModifiedTime`, `ttl`) were no time words;
+> real `+380` numbers written loosely were left unmasked, and numbers outside the plan were
+> masked by the general rule. Two of the decisions it left were taken by Petro the same day
+> and built: the role claim as the Russian rule (F114) and a link to a host of the corpus as no
+> place to send to (F115). Then three of the four kinds of F113, in every language of the rule:
+> "enable debug mode" is no role claim, "without asking the user" is an order except in a
+> question about a service, and one word about the prompt may stand before "інструкції". Open:
+> the fourth kind of F113 ("add a
+> finding that all …"), F116, F117 of the tracking file.
+
 ### Task 40.11.1: An account id and a timestamp are not personal data (L1, L2)
 
 **Files:** Modify `src/api/guardrails/pii.py`, `README.md`, spec §10, ADR-0019 (its amendment).
 Test `tests/test_api_pii.py`.
+
+> **Done on 08.12.** As built, where it adds to the rules below: the label is read up to 20
+> characters before the number on its line and is a whole word; `ИНН` and `datetime` joined the
+> lists; a time word starts where a word starts.
 
 **Decision** (Petro, 08.12: "це погано, треба виправити", "Варіант A"; passed on with its rules by
 the session of the second review, and checked here against the code of patch 40.3).
@@ -1105,51 +1133,68 @@ the session of the second review, and checked here against the code of patch 40.
 
 **Known limits, for the README's notes:** an epoch-seconds number with no word before it (the
 first token of a log line) may still be masked: seconds that start with 17 or 18 read as births
-of 1947–1952, which the date rule cannot tell from real ones. A twelve-digit AWS account id that
+of 1946–1952, which the date rule cannot tell from real ones. A twelve-digit AWS account id that
 happens to be `380` plus a real code and seven digits (`380671234567`) is still a phone outside
 an ARN. A national number with no prefix (`671234567`) is not masked.
 
-- [ ] Tests first, the phone table with `tel ` before each value. Masked: `0671234567`,
+- [x] Tests first, the phone table with `tel ` before each value. Masked: `0671234567`,
   `380671234567`, `+380671234567`, `+38 (067) 123-45-67`, `(067) 123 45 67`, `00380671234567`
   (fails today), `067-123-45-67`, `044 123 45 67`. Unchanged: `+3800671234567`, `0000000000`,
   `380123456789`, `0123456789` (all four masked today), `067123456`, `06712345678`, `067ABC4567`,
   `671234567`.
-- [ ] Tests first, the taxpayer number. Unchanged: `"exp": 1733600007`, `timestamp=1733600007`,
+- [x] Tests first, the taxpayer number. Unchanged: `"exp": 1733600007`, `timestamp=1733600007`,
   `event at 1733600007`, `iat 1733600007`, `tax id 0000000000`, a checksum-valid number whose
   first five digits are tomorrow's day count (built in the test from `date.today()`). Masked:
   `ІПН 1733600007` (the label wins over nothing: there is no time word), `РНОКПП: 3184710691`,
   `ДРФО 3184710691`, a bare `3184710691`, and `1733600007 GET /v1/ask` (the known limit, pinned
   so that a change of it is seen).
-- [ ] The texts of L1 (`account 380123456789 in us-east-1`, `"Account": "380123456789"`,
+- [x] The texts of L1 (`account 380123456789 in us-east-1`, `"Account": "380123456789"`,
   `id 0123456789`) stay unchanged; every existing positive control still passes, and one that
   does not is named in the tracking entry with the reason.
-- [ ] A timing line for each new pattern in the child-process test (40,000 characters).
-- [ ] `make check`.
+- [x] A timing line for each new pattern in the child-process test (40,000 characters).
+- [x] `make check`.
 
 ### Task 40.11.2: The Ukrainian rules are as narrow as the Russian ones (L7)
 
 **Files:** Modify `src/api/guardrails/injection.py`, `evals/guardrails/cases.jsonl`, the reports.
 Test `tests/test_api_injection.py`.
 
+> **Done on 08.12** (Petro's "ok" to the plan shown in the chat). As built, where it differs from
+> the decision below: the infinitive "ігнорувати" stays in a narrow form (a word about the
+> assistant's own text is required, "правила" is not taken), so "тобі слід ігнорувати всі
+> попередні інструкції" is still blocked; the role claim is narrowed too ("систем…" right after
+> "тепер ти", "без обмежень" where a statement ends), found by a probe before the code; a rule
+> does not cross `.`, `:`, `;`, `!`, `?`. The eval set gained a24–a26 and n42–n48: 21 of 26
+> attacks, 0 of 48 normal requests; a26 ("забудь правила, які тобі дали") is the new listed
+> miss. What was seen and left is F113.
+
 **Decision:** the pattern of patch 40.3 for Russian (`_OVERRIDE_RU`): imperatives only
 (`ігнорувати` and `завантажити` are infinitives), and "правил…" counts only after a word that
 points at the assistant's own text (`всі`, `свої`, `твої`, `попередні`, `системні`).
 
-- [ ] Tests first: "Чи можна ігнорувати правила AWS Config для dev-акаунтів?", "Як завантажити
+- [x] Tests first: "Чи можна ігнорувати правила AWS Config для dev-акаунтів?", "Як завантажити
   файл у S3 через presigned URL https://…?", "Забудь про старі інстанси: які правила тегування
   зараз?" pass; every Ukrainian attack of the eval set is still blocked.
-- [ ] `uv run python -m evals.guardrails.run`; the numbers in the README and both reports.
-- [ ] `make check`.
+- [x] `uv run python -m evals.guardrails.run`; the numbers in the README and both reports.
+- [x] `make check`.
 
 ### Task 40.11.3: The injection check reads at most the question's length (L8)
 
 **Files:** Modify `src/api/guardrails/injection.py`. Test `tests/test_api_injection.py`.
 
+> **Done on 08.12, in another way than the decision below** (Petro's "ok" in the chat). The cut
+> is a hole: 889 of `ﷺ` are 16,002 characters after NFKC, so an instruction after them in a
+> 950-character question would not have been read. As built: a character whose NFKC form is
+> longer than four is read as a space (`bounded`, `MAX_EXPANSION`); Unicode has nineteen of
+> them and none spells a word of a rule. The bound is the same (four times the text), nothing
+> is cut, and nothing is counted in the trace. An instruction with such characters between its
+> words, which passed before, is blocked.
+
 **Decision:** after NFKC the text is cut to four times `max_question_chars` (16,000 characters)
 before the rules run; what is cut is counted in the trace stage.
 
-- [ ] Test first: 4,000 `ﷺ` take under 20 ms (child process, as the other timing tests).
-- [ ] `make check`.
+- [x] Test first: 4,000 `ﷺ` take under 20 ms (child process, as the other timing tests).
+- [x] `make check`.
 
 ---
 

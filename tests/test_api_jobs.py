@@ -3,11 +3,13 @@
 import asyncio
 import dataclasses
 import json
+import threading
 import time
 from datetime import UTC, datetime
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from src.api.auth import Caller
 from src.api.deps import get_llm
@@ -415,3 +417,199 @@ async def test_a_job_closed_before_its_task_started_still_calls_its_end_hook():
     )
     await js.close()
     assert len(ended) == 1
+
+
+# Task 40.4.4 (S7c, P12): a key holds at most its share of the jobs --------------------------------
+
+OTHER = Caller(name="other", team="payments", demo=False)
+
+
+async def test_a_key_cannot_hold_every_job_slot():
+    js, _ = jobs(max_running=2)
+    gate = asyncio.Event()
+
+    async def run():
+        await gate.wait()
+        return response()
+
+    first = await js.submit(PAY, "lakehouse-iceberg", run, job_id="a", key_limit=1)
+    with pytest.raises(ApiError) as caught:
+        await js.submit(PAY, "lakehouse-iceberg", run, job_id="b", key_limit=1)
+    assert (caught.value.status, caught.value.code) == (503, "busy")
+    assert caught.value.retry_after and "this key" in caught.value.message
+    assert await js.get("b", "payments") is None  # the refused job left no record
+    await js.submit(OTHER, "lakehouse-iceberg", run, job_id="c", key_limit=1)
+    assert js.held == {"pay-ci": 1, "other": 1}
+    gate.set()
+    await wait_for(lambda: js.held == {})
+    assert (await js.get(first.id, "payments")).status == "done"
+    await js.submit(
+        PAY, "lakehouse-iceberg", run, job_id="d", key_limit=1
+    )  # its turn again
+    await wait_for(lambda: js.held == {})
+    await js.close()
+
+
+async def test_a_job_is_given_back_after_an_error_a_cancel_and_a_failed_record():
+    js, _ = jobs(max_running=1)
+
+    async def bug():
+        raise RuntimeError("a bug")
+
+    await js.submit(PAY, "lakehouse-iceberg", bug, job_id="a", key_limit=1)
+    await wait_for(lambda: js.held == {})
+
+    async def forever():
+        await asyncio.sleep(10)
+        return response()
+
+    await js.submit(PAY, "lakehouse-iceberg", forever, job_id="b", key_limit=1)
+    await js.close()  # the shut-down cancels it
+    assert js.held == {}
+
+    class NoWrite:
+        def pipeline(self, *args, **kwargs):
+            raise RedisConnectionError("Redis went away")
+
+    broken = Jobs(NoWrite(), ttl_s=60, max_running=1)
+    with pytest.raises(RedisConnectionError):
+        await broken.submit(PAY, "lakehouse-iceberg", forever, job_id="c", key_limit=1)
+    assert broken.held == {}
+
+
+def test_a_second_review_of_a_key_is_busy_and_gives_its_reservation_back(tmp_path):
+    server = FakeServer()
+    gate = (
+        threading.Event()
+    )  # set from the test's thread; the app runs on the client's loop
+
+    class Waits(FakeLLM):
+        async def call(self, *args, **kwargs):
+            while not gate.is_set():
+                await asyncio.sleep(0.005)
+            return await super().call(*args, **kwargs)
+
+    with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, app):
+        app.dependency_overrides[get_llm] = lambda: Waits(*review_llm().turns)
+        first = c.post("/v1/reviews", json=REVIEW, headers=KEY)
+        r = FakeRedis(server=server)
+        before = {k: r.get(k) for k in r.keys("aaa:budget:*")}
+        second = c.post("/v1/reviews", json=REVIEW, headers=KEY)
+        after = {k: r.get(k) for k in r.keys("aaa:budget:*")}
+        gate.set()
+    assert first.status_code == 202
+    assert second.status_code == 503 and second.json()["error"]["code"] == "busy"
+    assert after == before  # the refused review reserved nothing in the end
+
+
+# Task 40.4.6 (P14): a review can be asked for twice without two jobs ------------------------------
+
+
+def _counting_llm(calls: list):
+    def factory():
+        llm = review_llm()
+        calls.append(llm)
+        return llm
+
+    return factory
+
+
+def test_a_repeated_review_returns_the_first_job(tmp_path):
+    llms: list = []
+    server = FakeServer()
+    with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, app):
+        app.dependency_overrides[get_llm] = _counting_llm(llms)
+        headers = {**KEY, "Idempotency-Key": "click-1"}
+        first = c.post("/v1/reviews", json=REVIEW, headers=headers)
+        poll(c, first.json()["job_id"])
+        budget = FakeRedis(server=server).get(f"aaa:budget:pay-ci:{_today()}")
+        again = c.post("/v1/reviews", json=REVIEW, headers=headers)
+        after = FakeRedis(server=server).get(f"aaa:budget:pay-ci:{_today()}")
+    assert first.status_code == again.status_code == 202
+    assert again.json() == {"job_id": first.json()["job_id"], "status": "done"}
+    assert sum(len(llm.requests) > 0 for llm in llms) == 1  # the model was asked once
+    assert after == budget  # the repeat reserved nothing
+
+
+def test_the_same_key_of_another_team_is_another_job(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        ours = c.post(
+            "/v1/reviews", json=REVIEW, headers={**KEY, "Idempotency-Key": "k"}
+        )
+        theirs = c.post(
+            "/v1/reviews", json=REVIEW, headers={**DEMO_KEY, "Idempotency-Key": "k"}
+        )
+        poll(c, ours.json()["job_id"])
+        poll(c, theirs.json()["job_id"], headers=DEMO_KEY)
+    assert ours.status_code == theirs.status_code == 202
+    assert ours.json()["job_id"] != theirs.json()["job_id"]
+
+
+def test_a_review_without_the_header_works_as_before(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        a = c.post("/v1/reviews", json=REVIEW, headers=KEY).json()["job_id"]
+        poll(c, a)
+        b = c.post("/v1/reviews", json=REVIEW, headers=KEY).json()["job_id"]
+        assert poll(c, b)["status"] == "done"
+    assert a != b
+
+
+@pytest.mark.parametrize(
+    "value", ["", "a" * 65, "has space", "ключ".encode(), "a/b", "a.b"]
+)
+def test_a_malformed_key_is_422(tmp_path, value):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        r = c.post(
+            "/v1/reviews", json=REVIEW, headers={**KEY, "Idempotency-Key": value}
+        )
+    assert r.status_code == 422
+
+
+def test_the_longest_key_is_accepted(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        r = c.post(
+            "/v1/reviews",
+            json=REVIEW,
+            headers={**KEY, "Idempotency-Key": "A-z_9" + "x" * 59},
+        )
+        poll(c, r.json()["job_id"])
+    assert r.status_code == 202
+
+
+def test_a_refused_first_review_takes_its_mark_away(tmp_path):
+    # the budget is spent: the first is refused; a retry with the same key is admitted, not
+    # pointed at a job that was never made
+    server = FakeServer()
+    r = FakeRedis(server=server)
+    r.set(f"aaa:budget:pay-ci:{_today()}", 10**9)
+    headers = {**KEY, "Idempotency-Key": "retry-me"}
+    with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        refused = c.post("/v1/reviews", json=REVIEW, headers=headers)
+        assert r.get("aaa:idem:payments:retry-me") is None
+        r.delete(f"aaa:budget:pay-ci:{_today()}")
+        retried = c.post("/v1/reviews", json=REVIEW, headers=headers)
+        poll(c, retried.json()["job_id"])
+    assert refused.status_code == 429
+    assert retried.status_code == 202
+    assert r.get("aaa:idem:payments:retry-me").decode() == retried.json()["job_id"]
+
+
+def test_redis_down_at_the_mark_is_503(tmp_path):
+    class NoMark(FakeAsyncRedis):
+        async def set(self, *args, **kwargs):
+            raise RedisConnectionError("Redis went away")
+
+    with app_client(tmp_path, redis=NoMark()) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        r = c.post("/v1/reviews", json=REVIEW, headers={**KEY, "Idempotency-Key": "k"})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "not_ready"
+    assert r.headers["Retry-After"]
+
+
+def _today() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%d")

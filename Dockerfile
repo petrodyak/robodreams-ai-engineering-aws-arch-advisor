@@ -45,4 +45,4 @@ EXPOSE 8000
 # default with no limit. 110 s is over the longest question: run_wait_s (5) for a slot,
 # ask_max_seconds (90), and a tool call that began just before the time ran out (tool_timeout_s,
 # 10). compose.yaml gives the container 130 s before the kill, so the shutdown runs (patch 40.2).
-CMD ["uvicorn", "src.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "110"]
+CMD ["uvicorn", "src.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "110", "--no-proxy-headers"]

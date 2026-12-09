@@ -8,8 +8,14 @@ its own values back (`unmask`, and `Unmasker` for the stream).
   a looser one): an API token by its prefix (Anthropic `sk-ant-`, GitHub `ghp_` and its kin), a
   secret after its label, a password after its label, an AWS access key id, an e-mail address, an
   IBAN (a Ukrainian one by its form, any other by its check digits), a payment card (Luhn), a
-  phone (the Ukrainian forms, a general `+<digits>` form, the `(415) 555-2671` form), the
-  Ukrainian taxpayer number (checksum).
+  phone (the Ukrainian forms with a code of the numbering plan, `UA_CODE`; a general `+<digits>`
+  form; the `(415) 555-2671` form), the Ukrainian taxpayer number.
+- **A taxpayer number** (РНОКПП, ІПН) is ten digits whose checksum holds, not ten equal digits,
+  whose first five digits (the day of birth) are not after today. After its label (`ІПН`, `ІНН`,
+  `ИНН`, `РНОКПП`, `ДРФО`, `tax id`, `taxpayer`) it is always masked; right after a time word
+  (`timestamp`, `exp`, `created_at`, `ttl`, `LastModifiedTime`, `at` …; the list is
+  `_TIME_WORD`) it is seconds since 1970 and is left, and so is one side of a decimal point;
+  with neither it is masked: a real number missed is worse than a number masked (patch 40.11).
 - **A password** is a literal that follows `password`, `passwd`, `pwd` or `пароль` (a word of its
   own or the end of a name: `MasterUserPassword`, `DB_PASSWORD`) and a `:` or `=`: anything in
   quotes; without quotes, a value with a digit or a sign in it, up to white space, `;` or `&`; one
@@ -25,6 +31,7 @@ its own values back (`unmask`, and `Unmasker` for the stream).
 
 import re
 from collections.abc import Callable, Iterable
+from datetime import date, timedelta
 
 KINDS = (
     "EMAIL",
@@ -49,11 +56,54 @@ _HOLD = re.compile(rf"<[A-Z0-9_]{{0,{HOLD_MAX - 1}}}$")
 TAX_ID_WEIGHTS = (-1, 5, 7, 9, 4, 6, 10, 5, 7)
 
 
+# The number's first five digits are the day of birth, counted from this day (1 is 01.01.1900).
+TAX_ID_DAY_ZERO = date(1899, 12, 31)
+
+
 def tax_id_ok(digits: str) -> bool:
+    """The checksum only; `Masker` also asks `tax_id_possible` and reads the words before it."""
     if len(digits) != 10 or not digits.isdigit():
         return False
     total = sum(int(d) * w for d, w in zip(digits[:9], TAX_ID_WEIGHTS, strict=True))
     return total % 11 % 10 == int(digits[9])
+
+
+def tax_id_possible(digits: str, *, today: date | None = None) -> bool:
+    """Not one digit ten times (`0000000000` passes the checksum), and not a birth after today."""
+    if len(set(digits)) == 1:
+        return False
+    born = TAX_ID_DAY_ZERO + timedelta(days=int(digits[:5]))
+    return born <= (today or date.today())
+
+
+# The two digits after the 0 of a Ukrainian number: the mobile codes 50, 63, 66, 67, 68, 73, 75,
+# 77, 91–99 and the geographic codes, whose first digit is 3–6 (44 is Kyiv). Source: the national
+# numbering plan (Національний план нумерації України, kept by the regulator, НКЕК). The list
+# changes when the plan does: a new code is added here and in the README.
+UA_CODE = r"(?:[3-6]\d|7[357]|9[1-9])"
+
+
+def _plus_phone_ok(text: str) -> bool:
+    """A number written as `+<digits>` is a phone: any country's, but a Ukrainian one (`+380…`)
+    only with a code of the numbering plan and nine digits after 380, however it is grouped.
+
+    `+1111111111` is nobody's number. `+380 (0)67 123 45 67` and `+380(067)1234567` write the
+    trunk zero a second time, in brackets; `+3800671234567`, with no bracket, is a digit long
+    (review of patch 40.11: the strict Ukrainian rule alone left such real numbers unmasked).
+    """
+    digits = _digits(text)
+    if len(set(digits)) == 1:
+        return False
+    if not digits.startswith("380"):
+        return True
+    national = digits[3:]
+    if "(0" in text and national.startswith("0"):
+        national = national[1:]
+    return len(national) == 9 and re.fullmatch(UA_CODE, national[:2]) is not None
+
+
+def _digits(text: str) -> str:
+    return re.sub(r"\D", "", text)
 
 
 def luhn_ok(digits: str) -> bool:
@@ -74,10 +124,6 @@ def iban_ok(text: str) -> bool:
         return False
     moved = iban[4:] + iban[:4]
     return int("".join(str(int(ch, 36)) for ch in moved)) % 97 == 1
-
-
-def _digits(text: str) -> str:
-    return re.sub(r"\D", "", text)
 
 
 # a password's label: a word of its own or the end of a longer name (`MasterUserPassword`,
@@ -204,16 +250,27 @@ RULES: tuple[_Rule, ...] = (
     ),
     (
         "PHONE",
-        # +380 / 380 / 38 / none, then 0 and the operator code (in brackets or not, with a space
-        # or a dash between them or not), then the seven digits of the number in any grouping
+        # +380 / 00380 / 380 / 38 / none, then 0 and a code of the numbering plan (in brackets or
+        # not, with a space or a dash between them or not), then the seven digits of the number
+        # in any grouping
         re.compile(
-            r"(?<![\w+])(?:\+?38[ -]?)?(?:0[ -]?\(\d{2}\)|\(0\d{2}\)|0[ -]?\d{2})"
+            r"(?<![\w+])(?:(?:\+|00)?38[ -]?)?"
+            rf"(?:0[ -]?\({UA_CODE}\)|\(0{UA_CODE}\)|0[ -]?{UA_CODE})"
             r"[ -]?\d(?:[ -]?\d){6}(?!\d)"
         ),
         0,
         None,
     ),
-    ("PHONE", re.compile(r"(?<![\w+])\+\d(?:[ \-()]{0,2}\d){6,14}(?!\d)"), 0, None),
+    # `+<digits>` in any grouping: another country's number, and a Ukrainian one written more
+    # loosely than the rule above reads ("+380 (0)67 …", two spaces, " - "). `_plus_phone_ok`
+    # holds a number that starts with 380 to the numbering plan, so "+3800671234567" and
+    # "+38 (071) 123-45-67" are not phones here either.
+    (
+        "PHONE",
+        re.compile(r"(?<![\w+])\+\d(?:[ \-()]{0,3}\d){6,14}(?!\d)"),
+        0,
+        _plus_phone_ok,
+    ),
     # the North American way of writing one, with the area code in brackets (patch 40.3)
     (
         "PHONE",
@@ -221,7 +278,7 @@ RULES: tuple[_Rule, ...] = (
         0,
         None,
     ),
-    ("TAX_ID", re.compile(r"(?<!\w)\d{10}(?!\w)"), 0, tax_id_ok),
+    ("TAX_ID", re.compile(r"(?<!\w)\d{10}(?!\w)"), 0, tax_id_ok),  # and `_tax_id_here`
 )
 
 
@@ -256,6 +313,44 @@ def last_masks(texts: Iterable[str]) -> dict[str, int]:
             kind, number = found.group(1), int(found.group(2))
             last[kind] = max(last.get(kind, 0), number)
     return last
+
+
+# how far back from a ten-digit number its words are read
+_TAX_ID_WINDOW = 40
+# a label up to 20 characters before the number, on its line: with it the number is always masked
+_TAX_ID_LABEL = re.compile(
+    r"(?i)(?<![^\W\d_])(?:(?:іпн|інн|инн|рнокпп|дрфо)(?![^\W\d_])|tax[ _-]?id|taxpayer)"
+    r"[^\n]{0,20}$"
+)
+# a time word right before the number, as a word or as a key (`"exp": …`, `timestamp=…`,
+# `created_at: …`, `updatedAt`): such a number is seconds since 1970. The word starts where a
+# word starts ("update" and "format" are not time words), or ends a camel-case name with its
+# capital: `LastModifiedTime`, `CreationDate`, `expiresAt` are the keys AWS itself prints
+# (review of patch 40.11).
+_TIME_WORD = re.compile(
+    r"(?:(?i:(?<![^\W\d_])(?:timestamp|datetime|unixtime|mtime|ctime|atime|time|epoch|ts|ttl|"
+    r"date|created|updated|modified|expires|expiration|expiry|exp|iat|nbf|since|until|at))|"
+    r"(?<=[a-z])(?:At|Time|Timestamp|Date|Created|Updated|Modified|Expires|Expiration|Expiry))"
+    r"[\"']?\s*[:=]?\s*[\"']?$"
+)
+# the ten digits are one side of a decimal point: seconds with a fraction (`1733600007.123456`),
+# a fraction, a version. A full stop after a number in prose is followed by a space or the end.
+_DECIMAL_BEFORE = re.compile(r"\d\.$")
+_DECIMAL_AFTER = re.compile(r"\.\d")
+
+
+def _tax_id_here(m: re.Match[str]) -> bool:
+    """A checksum-valid ten-digit number is a taxpayer number where it stands: always after its
+    label, never right after a time word, and otherwise yes (a real one missed is worse than a
+    number masked). Ten equal digits and a birth after today never are (Petro, 08.12)."""
+    if not tax_id_possible(m.group(0)):
+        return False
+    before = m.string[max(0, m.start() - _TAX_ID_WINDOW) : m.start()]
+    if _DECIMAL_BEFORE.search(before) or _DECIMAL_AFTER.match(m.string, m.end()):
+        return False
+    if _TAX_ID_LABEL.search(before):
+        return True
+    return _TIME_WORD.search(before) is None
 
 
 class Masker:
@@ -313,6 +408,8 @@ class Masker:
                     return self._mask_for(kind, head) + value[len(head) :]
             return m.group(0)
         if kind == "PHONE" and _between_colons(m):
+            return m.group(0)
+        if kind == "TAX_ID" and not _tax_id_here(m):
             return m.group(0)
         if kind in _DIGIT_KINDS and _glued_to_a_letter(m):
             return m.group(0)

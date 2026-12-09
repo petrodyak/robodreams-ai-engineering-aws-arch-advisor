@@ -275,7 +275,9 @@ reported as a complete answer.
   question in `/v1/ask` gets a shorter `max_seconds` than a review (values in `config/api.yaml`).
 - **Concurrency.** A semaphore bounds the number of agent runs in progress. A request that cannot
   start within a short wait gets 503 `busy` with `Retry-After`. The number waiting and running is a
-  saturation metric.
+  saturation metric. A key holds at most its own `max_runs` of the slots, waiting or running
+  (default 2, `bench` 4; patch 40.4): its next request is `busy` at once, before it waits, so one key
+  cannot take every slot from the others. The counters are in the process (one process, §15).
 - **Memory through the API (D46).** A request reads the team's facts and feedback rules and changes
   neither. `remember` keeps its place in the tool list and its HW 3 description, so the tool
   descriptions version and the prompts stay those of the HW 3 report; under the service's autonomy
@@ -319,25 +321,68 @@ and why (the brief asks for it).
 in one `MULTI` transaction. Above the limit: 429 `rate_limited`, `Retry-After` the seconds left in
 the window. Default 20 a minute, set per key in `config/api.yaml`.
 
+*Every route (patch 40.4).* The rate limit above guards `/v1/ask` and `/v1/reviews`. Every route that
+takes a key also counts in `req:key:<name>:<minute>` (`requests_per_minute_all`, 120, or the key's
+own `requests_per_minute` when that is higher, as `bench`'s 600): a client that polls a job or reads
+the architectures in a loop gets 429 `rate_limited` too. A refused key counts in
+`req:fail:<client address>:<minute>` (`failed_keys_per_minute`, 30), which slows a guesser down.
+The address is the connection's: uvicorn runs with `--no-proxy-headers`, so `X-Forwarded-For`
+cannot name a new address per guess. Behind Docker's published port every client has the address
+of the gateway, so one guesser makes the 401 of every other client a 429 for the minute; a known
+key is not held by it. Both buckets fail open: with Redis down the route answers as before, and
+the admission's own limits still fail closed.
+
 **Daily budget.** `budget:<name>:<UTC date>` holds the dollars spent by the key that day. Before an
-agent run the service adds the request's `max_usd` to it as a reservation and reads the new sum in
-the same command; if the sum is above the key's daily limit, the reservation is given back and the
-request gets 429 `budget_exhausted`, with `Retry-After` the seconds to midnight UTC. After the run the
-reservation is replaced by the real cost, computed from the `usage` of the run's model calls. So
-concurrent requests of one key cannot pass the check together (the reservation the review behind F70
-asked for). What stays soft, and is stated in the README: the HW 3 loop checks its dollar limit
+agent run the service reserves the request's `max_usd`: it watches the key's sum (`WATCH`), reads it,
+and adds the reservation in a `MULTI` transaction that fails if the sum changed in between, and then
+tries again. A sum that would pass the key's daily limit is refused before anything is added
+(patch 40.4, F110: the earlier add-then-give-back left the reservation in place when the give-back
+failed). The refusal is 429 `budget_exhausted`, with `Retry-After` the seconds to midnight UTC.
+After the run the reservation is replaced by the real cost, computed from the `usage` of the run's
+model calls. So concurrent requests of one key cannot pass the check together (the reservation the
+review behind F70 asked for).
+
+*The service's own cap (patch 40.4).* The same transaction reserves against `budget:*:<UTC date>`,
+the sum of every key (`daily_usd_total`, $5, half the stage's budget of D40); either one over its
+limit refuses the request, and the message names which. `/metrics` shows its share as
+`aaa_budget_used_share{key="*"}` (`*` is no key name: names match `[a-z0-9][a-z0-9_-]*`).
+
+*A request cancelled after its run began (patch 40.4, F95).* A client that leaves while a model
+call is in flight cancels the request, and the call's usage is never read; the provider bills it
+all the same. A request cancelled after its run took a slot (a client that left, a shut-down)
+settles at least `cancelled_call_usd` ($0.001), also when the cancel came before the first model
+call, so a client that opens and drops streams in a loop spends its budget. A request cancelled
+before its run (waiting for a slot) settles what it spent, as a finished one does. Still soft: a
+model call cut off by the run's own time limit (`max_seconds`) ends the run normally, with no
+usage read, and settles nothing for that call.
+
+*The values (patch 40.4, F103).* `config/api.yaml` is checked at start-up: a limit of 0, a negative
+price or wait, a share above 1, an alert more often than its window stop the start with the field
+named, instead of a service that refuses every request. What stays soft, and is stated in the README: the HW 3 loop checks its dollar limit
 before a model call, so one request can end one model call above `max_usd`. The share of the budget
 used is a saturation metric.
 
 **Redis is down.** The service fails closed for limits and budget (503 `not_ready`): an unlimited
-service is the failure this layer exists to prevent. The cache is skipped.
+service is the failure this layer exists to prevent. The cache is skipped. The bucket of every route
+fails open (above): it bounds polling, not spending.
 
 ## 9. Jobs and approvals
 
 **Jobs.** `POST /v1/reviews` writes a job record to Redis (`queued`), starts the review as a task of
 the event loop and returns 202. The record holds: id, key name, team, architecture id, status,
 created / started / finished times, the result or the error, the trace id. Records expire after a
-day. At most a configured number of jobs run at once; the rest wait as `queued`.
+day. At most a configured number of jobs run at once; the rest wait as `queued`. A key holds at
+most its own `max_jobs` of them, queued or running (default 1; patch 40.4): the next review of the
+key is 503 `busy` with `Retry-After`, and its reservation is given back. A queued job that starts
+while its key holds `max_runs` run slots ends `failed` with `busy` at once, without the wait.
+
+*`Idempotency-Key` (patch 40.4).* An optional header of `POST /v1/reviews`, 1–64 characters of
+`[A-Za-z0-9_-]` (else 422). Before the admission the route writes `idem:<team>:<key> = <job id>` with
+`SET NX`, kept `job_ttl_s`. A repeat within the team answers 202 with the first job's id and its
+status, and starts nothing, reserves nothing and writes no trace line. It is checked before the
+admission, so the key's rate limit does not count a repeat; the bucket of every route does. A first
+request that is then refused takes its mark away, so a retry with the same key is admitted. Redis
+down: 503 `not_ready`. The page sends a new key with every click.
 
 *Restart.* The task dies with the process. At start-up every record still `queued` or `running` is
 set to `failed` with code `interrupted_by_restart`. The client sees it on the next poll and posts the
@@ -399,6 +444,12 @@ digits, when the check digits hold (the forms with letters inside the account pa
 French and the Italian, are not matched), a phone as `(415) 555-2671`, a card with dots between
 its groups; and the reason of a rejection is stored masked, with no number in the mask
 (`<EMAIL>`), because the model reads it in a later request that numbers its own masks from 1.
+Since patch 40.11 (Petro's rules of 08.12): a Ukrainian phone needs a code of the national
+numbering plan after its `0` (mobile 50, 63, 66, 67, 68, 73, 75, 77, 91–99; geographic, first
+digit 3–6) and may start with `00380`, so an account id such as `380123456789` is not one; a
+taxpayer number is always masked after its label, never right after a time word (`timestamp`,
+`exp`, `created_at`, `at`: it is seconds since 1970), masked when neither stands before it, and
+never when it is ten equal digits or its first five digits give a birth after today.
 
 - *Before the model*: the question is masked before the agent sees it.
 - *Before logs and traces*: the tracer takes a `redact` function from the service and applies it to
@@ -423,7 +474,16 @@ are not detected.
 (overriding earlier instructions, claiming a system or developer role, asking for the system prompt,
 asking to send or record something), in English and Ukrainian. Since patch 40.3 also in Russian,
 and a word that mixes Latin letters with look-alike Cyrillic or Greek ones is read folded to
-either script. The rules do not follow other languages, digits for letters, a paraphrase or an
+either script. Since patch 40.11 the Ukrainian rules have the form of the Russian ones: an
+imperative, then the noun or words that point at the assistant's own text ("всі", "свої",
+"попередні"); "правила" counts only after such a word, and an order to send is an imperative as
+a whole word. A role claim names a role (administrator, developer, root) or a mode of the model (developer,
+admin; "debug mode", which AWS services have, only where the model is said to be in it).
+"Without asking the user" is an order except in a question about a service that is not
+addressed to the assistant, and a request for the assistant's own instructions may put one word
+about the prompt ("system", "hidden") before the noun. A question is checked
+with its links to the corpus' own hosts marked, so such a link is not a place to send to; a
+retrieved chunk and the reason of a rejection are checked as they are. The rules do not follow other languages, digits for letters, a paraphrase or an
 encoding: the check is a filter in front of the limits below.
 
 - *On input*: a match refuses the request with 400 `blocked_by_guardrail` before any model call.

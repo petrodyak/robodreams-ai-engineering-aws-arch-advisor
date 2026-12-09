@@ -14,6 +14,9 @@
 - `VAR_DIR` replaces `var_dir` of `config/api.yaml` (the team databases and approvals), `~` expanded.
   A checkout inside a folder a sync client watches (OneDrive) needs it: the client moved an open
   SQLite file away, and SQLite then refuses every write (F75). Empty = the value of the file.
+- A value that cannot work is refused at start-up with a `ValidationError` that names the field
+  (patch 40.4, F103): `daily_usd: 0` was a division by zero in `/metrics`, `max_concurrent_runs:
+  0` refused every request as `busy`. Each field has its range below.
 """
 
 import logging
@@ -23,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.agent.config import AgentConfig, load_agent_config
 from src.agent.faults import Fault, parse_faults
@@ -53,8 +56,12 @@ def example_key_names(spec: str) -> list[str]:
 class KeyLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    requests_per_minute: int
-    daily_usd: float
+    requests_per_minute: int = Field(ge=1)
+    daily_usd: float = Field(gt=0)
+    # what one key may hold of the service's slots at once (patch 40.4, S7c): the benchmark's
+    # key holds four requests in flight, so its entry in config/api.yaml says 4
+    max_runs: int = Field(default=2, ge=1)
+    max_jobs: int = Field(default=1, ge=1)
 
 
 class ApiConfig(BaseModel):
@@ -62,23 +69,41 @@ class ApiConfig(BaseModel):
 
     default_limits: KeyLimits
     key_limits: dict[str, KeyLimits]
-    cache_ttl_s: int
-    cache_stale_s: int
-    ask_max_seconds: float
-    max_question_chars: int
-    max_body_bytes: int
-    max_conversation_turns: int
-    max_concurrent_runs: int
-    run_wait_s: float
-    max_concurrent_jobs: int
-    job_ttl_s: int
-    circuit_failures: int
-    circuit_open_s: int
-    alert_window_s: int
-    alert_min_calls: int
-    alert_failure_share: float
-    alert_every_s: int
+    # every route with a key, a minute (patch 40.4, S7b); /v1/ask and /v1/reviews keep their own
+    requests_per_minute_all: int = Field(ge=1)
+    # refused keys a minute from one client host, then 429 in place of 401
+    failed_keys_per_minute: int = Field(ge=1)
+    # what all keys together may spend in a UTC day (patch 40.4, P14)
+    daily_usd_total: float = Field(gt=0)
+    # what a request cancelled after its run started settles at least (patch 40.4, F95)
+    cancelled_call_usd: float = Field(ge=0)
+    cache_ttl_s: int = Field(ge=0)
+    cache_stale_s: int = Field(ge=0)
+    ask_max_seconds: float = Field(gt=0)
+    max_question_chars: int = Field(ge=1)
+    max_body_bytes: int = Field(ge=1)
+    # the exchanges a conversation may hold (step 41, D48): the next turn is 409 conversation_full
+    max_conversation_turns: int = Field(ge=1)
+    max_concurrent_runs: int = Field(ge=1)
+    run_wait_s: float = Field(ge=0)
+    max_concurrent_jobs: int = Field(ge=1)
+    job_ttl_s: int = Field(ge=1)
+    circuit_failures: int = Field(ge=1)
+    circuit_open_s: int = Field(ge=1)
+    alert_window_s: int = Field(ge=1)
+    alert_min_calls: int = Field(ge=1)
+    alert_failure_share: float = Field(gt=0, le=1)
+    alert_every_s: int = Field(ge=1)
     var_dir: Path
+
+    @model_validator(mode="after")
+    def _alert_within_its_window(self) -> "ApiConfig":
+        if self.alert_every_s > self.alert_window_s:
+            raise ValueError(
+                f"alert_every_s ({self.alert_every_s}) is longer than alert_window_s "
+                f"({self.alert_window_s}): the alert would miss whole windows"
+            )
+        return self
 
 
 # what `make serve` and compose.yaml are reached by: the port is published on this machine only

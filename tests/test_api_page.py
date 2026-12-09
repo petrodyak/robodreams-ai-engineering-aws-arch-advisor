@@ -157,3 +157,14 @@ def test_the_page_still_writes_no_html_from_the_service():
     html = PAGE.read_text(encoding="utf-8")
     assert "innerHTML" not in html and "insertAdjacentHTML" not in html
     assert " onclick=" not in html and "<script src" not in html
+
+
+def test_a_review_click_sends_a_new_idempotency_key():
+    # patch 40.4 (task 40.4.6): a fresh key per click, from random bytes (crypto.randomUUID needs
+    # a secure context, and a host of ALLOWED_HOSTS may be served over plain http)
+    html = PAGE.read_text(encoding="utf-8")
+    review = html[html.index("async function review()") :]
+    review = review[: review.index("\n}\n")]
+    assert '"Idempotency-Key": idempotencyKey()' in review
+    assert "crypto.getRandomValues(new Uint8Array(16))" in html
+    assert "randomUUID(" not in html  # no call of it; the comment names it

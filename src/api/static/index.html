@@ -324,13 +324,24 @@ async function poll(id) {
   }
 }
 
+// one key per click (Idempotency-Key, patch 40.4): the same click sent twice is one job. Random
+// bytes, not crypto.randomUUID: that one exists only on https or localhost
+function idempotencyKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function review() {
   const architecture_id = $("architecture").value;
   if (!architecture_id || running) return;
   clearResult();
   busy(true);
   try {
-    const job = await call("/v1/reviews", { method: "POST", body: JSON.stringify({ architecture_id }) });
+    const job = await call("/v1/reviews", {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey() },
+      body: JSON.stringify({ architecture_id }),
+    });
     const label = `review of ${architecture_id}: job ${job.job_id.slice(0, 8)}…`;
     step(`${label} ${job.status}`);
     let polls = 0;
