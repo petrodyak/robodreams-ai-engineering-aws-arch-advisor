@@ -100,7 +100,7 @@ the plan under the same number.
 | 41 | A conversation over the API (D48, replacing D28): `new_conversation` / `conversation_id`, the history, the labels and the architectures read kept in the team's database, a follow-up box on the page; closes F42 | `hw4-step-41-conversation` | — | 10.12 | ✅ PR #85 (bef282f) |
 | 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | 🔄 PR #86 |
 | 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | 🔄 PR #87 |
-| 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | 🔄 `hw4-patch-40.14-tools-per-turn` |
+| 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | 🔄 PR #88 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1544,7 +1544,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 ### Patch 40.14 — the tools of each turn stay on the page
 
-- **Branch:** `hw4-patch-40.14-tools-per-turn`, cut from `hw4` at 4745f98 (the merge of PR #87).
+- **Branch:** `hw4-patch-40.14-tools-per-turn`, cut from `hw4` at 4745f98 (the merge of PR #87); PR #88.
   The number 40.13 is taken by the plan of another unit (`hw4-patch-40.13-edit-architecture`).
 - **Why:** Petro tested the page of `hw4` on 09.12 and could not tell which tools a question had
   used. The page wrote `▸ search_corpus` to one shared line under all turns, with no word that
