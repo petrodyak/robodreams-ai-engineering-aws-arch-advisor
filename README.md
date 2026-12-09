@@ -695,9 +695,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
   The limits: a follow-up is never cached and never read from the cache, so an outage is a 503 for
   it; only a first turn uses the cache, and its answer starts a conversation also on a hit; a
   mask of an earlier turn stays a mask in the answer (the value was never stored); a follow-up
-  that fails after its run (a 503 or a 500) leaves no turn in the conversation, and a partial
-  answer that is served is stored as served, without the failed call's text; a review job starts
-  no conversation and cannot be continued.
+  that fails after its run (a 503 or a 500) or is cancelled after it leaves no turn in the
+  conversation, and a partial answer that is served is stored as served, without the failed
+  call's text; a review job starts no conversation and cannot be continued.
 - **The answer cache.** A complete answer is kept in Redis for an hour (`cache_ttl_s`); the same
   question of the same team (case and spaces do not count) is then answered from it, with
   `cached: true`, no model call and no cost; it still counts against the rate limit, but not against

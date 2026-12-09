@@ -130,10 +130,10 @@ stored answer, so an outage is a 503.
 A first turn answered in the degraded mode (a stored answer served during an outage, spec §12)
 starts no conversation: its `conversation_id` is `null`.
 
-The history holds what the client got: a follow-up that fails after its run (a 503 or a 500)
-leaves no turn in the conversation, and a partial answer that is served is stored as served (the
-failed call's text replaced, patch 40.3); the labels and architecture rows of the failed run stay,
-and the rows are verified again before the next follow-up.
+The history holds what the client got: a follow-up that fails after its run (a 503 or a 500) or
+is cancelled after it leaves no turn in the conversation, and a partial answer that is served is
+stored as served (the failed call's text replaced, patch 40.3); the labels and architecture rows
+of the failed run stay, and the rows are verified again before the next follow-up.
 
 Then the run resumes the session: the HW 3 context builder gives the model the memory block, the
 summary of the dropped history, the recent history and the question (`history_budget_tokens`). The

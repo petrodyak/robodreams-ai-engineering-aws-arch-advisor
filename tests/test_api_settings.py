@@ -193,6 +193,7 @@ BAD_VALUES = [
     ("cancelled_call_usd", -0.001),
     ("requests_per_minute_all", 0),
     ("failed_keys_per_minute", 0),
+    ("max_conversation_turns", 0),
 ]
 
 

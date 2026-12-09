@@ -16,8 +16,8 @@
   cache has no run: `seeded` writes what the run would have left (`seed`), then binds (§5.3).
 - **The history holds what the client got.** The HW 3 session stores every exchange it runs, a
   failed model call's partial answer too, with the exception's text in it. A follow-up that ends
-  without its answer (a 503, a 500) takes its exchange back (`forget_turn`): it never counts toward
-  the cap, and the next turn's model never reads it. An answer served with a failed call is
+  without its answer (a 503, a 500, a cancel after its run) takes its exchange back
+  (`forget_turn`): it never counts toward the cap, and the next turn's model never reads it. An answer served with a failed call is
   stored with the exception's text replaced, as in the response (`store_answer`).
 """
 

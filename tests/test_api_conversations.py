@@ -11,6 +11,7 @@ import dataclasses
 import json
 import re
 import sqlite3
+from datetime import UTC, datetime
 
 import anthropic
 import httpx
@@ -22,8 +23,9 @@ from src.api.approvals import registry_busy
 from src.api.conversations import Conversation, Taken, new_token, verified
 from src.api.deps import get_llm
 from src.api.errors import ApiError
+from src.api.limits import TOTAL, _budget_key
 from src.api.main import create_app
-from src.api.runs import FAILED_CALL, TeamRuntime, Teams, admit
+from src.api.runs import FAILED_CALL, TeamRuntime, Teams, admit, handle_ask
 from src.api.seed import rebuild_sandbox
 from tests.agent_fixtures import LAKEHOUSE, FakeLLM, FakeMcpClient, turn
 from tests.api_fixtures import (
@@ -1074,3 +1076,76 @@ def test_the_token_is_in_no_trace_and_no_log(client, tmp_path, caplog):
 def test_the_token_is_not_in_the_repr_of_a_conversation():
     token = new_token()
     assert token not in repr(Conversation(3, token))
+
+
+# a follow-up that ends without its answer frees its conversation and leaves no turn (patch 40.4) --
+
+
+async def spent(res, name: str) -> int:
+    raw = await res.redis.get(_budget_key(name, datetime.now(UTC)))
+    return int(raw or 0)
+
+
+async def test_a_follow_up_refused_by_the_key_slot_bound_is_freed_without_a_turn(
+    tmp_path,
+):
+    res = resources(tmp_path, llm=object())
+    token = await first_turn(res)
+    store = (await res.teams.get("payments")).store
+    sid = store.conversation_session(token)
+    before = await spent(res, "pay-ci")
+    res.slots.held["pay-ci"] = res.settings.limits_for("pay-ci").max_runs
+    adm = await admit(
+        FOLLOW_UP, PAY, res=res, endpoint="/v1/ask", conversation_id=token
+    )
+    with pytest.raises(ApiError) as caught:
+        await handle_ask(adm, res=res, llm=Scripted(ANSWER))
+    assert (caught.value.status, caught.value.code) == (503, "busy")
+    assert adm.run_started is False
+    assert res.taken.take("payments", sid) is True  # freed
+    assert store.exchanges(sid) == 1  # no turn
+    assert await spent(res, "pay-ci") == before  # the reservation went back whole
+    assert await spent(res, TOTAL) == before
+    await res.teams.close()
+
+
+class HangsOnFollowUp(Scripted):
+    """Answers the first turn, then waits for ever in the follow-up's first call."""
+
+    def __init__(self, *scripts):
+        super().__init__(*scripts)
+        self.entered = asyncio.Event()
+
+    async def call(self, system, tools, messages, **kwargs):
+        last = messages[-1]
+        if last["role"] == "user" and last["content"] == FOLLOW_UP:
+            self.entered.set()
+            await asyncio.Event().wait()
+        return await super().call(system, tools, messages, **kwargs)
+
+
+async def test_a_follow_up_cancelled_after_its_run_started_pays_the_floor_and_is_freed(
+    tmp_path,
+):
+    res = resources(tmp_path, llm=object())
+    llm = HangsOnFollowUp(ANSWER)
+    adm0 = await admit(
+        QUESTION_TEXT, PAY, res=res, endpoint="/v1/ask", new_conversation=True
+    )
+    token = (await handle_ask(adm0, res=res, llm=llm)).conversation_id
+    store = (await res.teams.get("payments")).store
+    sid = store.conversation_session(token)
+    before = await spent(res, "pay-ci")
+    adm = await admit(
+        FOLLOW_UP, PAY, res=res, endpoint="/v1/ask", conversation_id=token
+    )
+    task = asyncio.create_task(handle_ask(adm, res=res, llm=llm))
+    await asyncio.wait_for(llm.entered.wait(), 5)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert adm.run_started
+    floor = round(res.settings.api.cancelled_call_usd * 1_000_000)
+    assert await spent(res, "pay-ci") == before + floor
+    assert store.exchanges(sid) == 1  # no turn
+    assert res.taken.take("payments", sid) is True  # freed
+    await res.teams.close()
