@@ -634,6 +634,7 @@ curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
 curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json' \
      -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE: step, token, retry, done | error
 curl localhost:8000/v1/architectures                              # the team's architectures
+curl localhost:8000/v1/architectures/lakehouse-iceberg            # one architecture, as the model reads it
 curl -X POST localhost:8000/v1/reviews -H 'Content-Type: application/json' \
      -H 'Idempotency-Key: my-review-1' \
      -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id; the same key again: the same job
@@ -737,7 +738,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
   request body over 64 KB (`max_body_bytes` in `config/api.yaml`) is refused with 413
   `payload_too_large` before the key is read.
 - **A clean clone** starts from `.env.example`: demo mode on, example keys for both teams, no
-  model key. `/healthz`, `/docs`, `/metrics`, the page and `/v1/architectures` work; `/v1/ask`
+  model key. `/healthz`, `/docs`, `/metrics`, the page, `/v1/architectures` and
+  `/v1/architectures/{id}` work; `/v1/ask`
   answers 503 `not_configured` until `ANTHROPIC_API_KEY` is in `.env`. `scripts/smoke_service.py`
   checks exactly that (standard library only, any Python 3).
 - **Memory through the API** is read-only: the team's facts and feedback rules come from its seed
@@ -761,7 +763,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
   answers 202 with a `job_id`; `GET /v1/jobs/{id}` says `queued`, `running`, `done` (with the
   fields of `/v1/ask`) or `failed` (with an error code). The key, the rate limit and the budget are
   checked when the review is posted, so a refusal is an HTTP error, never a failed job. At most
-  `max_concurrent_jobs` run at once. `GET /v1/architectures` lists the team's architectures.
+  `max_concurrent_jobs` run at once. `GET /v1/architectures` lists the team's architectures;
+  `GET /v1/architectures/{id}` returns one of them (the page's `View` button), and 404 for an id
+  that is not the team's.
   **`Idempotency-Key`** (optional, 1–64 characters of `A–Z a–z 0–9 _ -`, else 422): the same key
   posted again by the same team within a day answers 202 with the first job's id and status, and
   starts, reserves and bills nothing; a first request that was refused does not keep its key, so a
@@ -774,8 +778,11 @@ FastAPI's own 422 (`{"detail": [...]}`).
   `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`,
   and so it does at once when its key already holds its `max_runs` of them.
 - **The page** (spec §14): with `UI_ENABLED=1`, `http://localhost:8000/` is one static file that
-  asks a question (the answer streams in), runs a review of a team architecture (the job is polled
-  every two seconds), shows the sources, the cost, the steps and the trace id, and lists the
+  asks a question (the answer streams in), shows the text of a team architecture (`View`: its
+  components, settings and NFR, in a panel that stays open during a run), runs a review of it
+  (the job is polled every two seconds), shows the sources, the cost, the number of model calls and
+  the trace id, keeps under every question of a conversation the tools it called
+  (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
   pending approvals with Approve and Reject (a reject needs a reason). It holds no key: its calls
   are demo-mode calls, so it works only with `DEMO_KEY_NAME` set, and it acts for the demo key's
   team. Everything the service returns is written as text, never as HTML, and the page is served
@@ -954,7 +961,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
   - *Log.* One JSON line per request on standard output (logger `api.request`), on every route.
     A question, stream and review job: trace id, key name, endpoint, status, duration, cost, stop
     reason; no question and no answer. Any other request (a job's status, the approvals, the list
-    of architectures, a refused key, a 429 `rate_limited`, a 404, `/metrics`) writes a shorter line from the outermost
+    of architectures and one architecture, a refused key, a 429 `rate_limited`, a 404, `/metrics`) writes a shorter line from the outermost
     middleware: trace id, method (GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS, else `other`), route template (or `unmatched`), status, `ms`, and `key` when a
     key resolved. These write no trace line.
   - *Metrics.* `GET /metrics` (no key) in the Prometheus text format, by the four signals:

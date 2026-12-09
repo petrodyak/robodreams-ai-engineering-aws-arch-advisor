@@ -100,6 +100,8 @@ the plan under the same number.
 | 41 | A conversation over the API (D48, replacing D28): `new_conversation` / `conversation_id`, the history, the labels and the architectures read kept in the team's database, a follow-up box on the page; closes F42 | `hw4-step-41-conversation` | — | 10.12 | ✅ PR #85 (bef282f) |
 | 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | ✅ PR #86 (bfe16b9) |
 | 40.6 | Patch: seen from outside, unit 40.6 of the plan after the review. The service's log lines have a time and a level (F98); every request writes one JSON log line and is counted by route (F99); a rate-limited request writes no trace line (Q6); cache hits and degraded answers are counted; a second alert for the service's own failures, the provider alert held while the circuit is open, the webhook tried three times (F96); a trace file per day and `make backup` | `hw4-patch-40.6-observability` | — | 10.12 | 🔄 PR #89 |
+| 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | 🔄 PR #87 |
+| 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | 🔄 PR #88 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1523,6 +1525,168 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   one more key (no expected value changed). Three tests written in this unit for task 40.6.5
   changed in the review's fixes, for the window and `not_ready` rules above. No paid run.
 
+### Patch 40.12 — view an architecture on the page
+
+- **Branch:** `hw4-patch-40.12-view-architecture`, cut from `hw4` at bfe16b9 (the merge of PR #86); PR #87.
+- **Why:** the page let a user pick an architecture and run a review of it, and showed nothing of
+  what the architecture says; its text could only be read in `architectures/<team>/<id>.json`
+  (Petro, 09.12: "я хочу переглядати на UI текст архітектури, а не тільки вибирати її із списку").
+- **Plan:** `docs/superpowers/plans/2026-12-09-hw4-view-architecture.md`; Petro's "ok" on the
+  approach (09.12, option 1 of three) and on the plan (09.12, "Так, виконуй"). Of the three
+  approaches the route over MCP `get_architecture` was chosen; the full documents inside the list
+  (N MCP calls on every page load, a changed shape of an existing answer) and a route that reads
+  the file itself (it goes around the registry's checks, against ADR-0009) were rejected.
+- **Task 1, the route.** `GET /v1/architectures/{architecture_id}` (`src/api/routes/reviews.py`)
+  returns the registry's document, read through the team's MCP server as the agent reads it. An
+  id outside the registry's pattern is a 422. An id that is not the team's is a 404 `not_found`
+  with one message whatever the reason (not there, another team's, a file that is no valid
+  architecture, another document than the one asked for), as `approvals.current_hash` reads the
+  same outcomes: the answer never says that an id exists in another team, and the tool's error
+  text stays inside (F104). A registry that does not answer is a 503 `busy` with `Retry-After`.
+  No admission and no model call: the key and the bucket of every route (patch 40.4).
+- **Task 2, the page.** A `View` button between the list and `Run a review`, and a panel under
+  the row: the name, the Region and the date, the description, every component with its settings
+  and the NFR, all as text nodes. The settings are printed from the document's own keys, so the
+  page names none of them and `false` and `0` are printed. A second click hides the panel (the
+  button reads `Hide`); an open panel follows the selection and shows `loading <id>…` until the
+  answer comes; each request has a number, and only the answer to the last one is shown (a Hide
+  drops the answer on its way). A failed `View` writes to its own line under the row
+  (`#arch-error`), cleared by the next click. `busy` and `clearResult` leave the panel alone, so it
+  can be read during a review and next to its findings.
+- **Calls made by the coding agent** (Petro can change them): a readable text view, not raw JSON;
+  a panel, not a dialog; `registry_busy()` takes what the caller is told to do, because its text
+  said "the approval stays pending" to a caller of a read, and the list route's message is
+  corrected with it (its code, status and `Retry-After` are unchanged).
+- **Found in the browser check and fixed:** at 375 px the `select` kept the width of its longest
+  option and pushed the buttons of its row off the screen (it did so before this unit, with one
+  button; with two the `View` button could not be reached). `min-width: 0` on the row's inputs
+  and `white-space: nowrap` on buttons. That left the list 55 px at 375 px (the review's finding
+  5), so the architecture row wraps: `flex-wrap` and `flex: 1 1 12em` on its list. Measured at
+  375 px: the list 246 px, `View` and `Run a review` on a second line, no horizontal scroll; at
+  711 px the row is one line.
+- **The browser check** (the service on port 8001 with its own Redis database and state folder,
+  next to Petro's on 8000): the panel of `lakehouse-iceberg` holds all 40 values of the document
+  (name, Region, date, description, 4 components with their settings, the NFR); Hide empties and
+  hides it; with the panel open a change of the selection shows `streaming-ingest`, with
+  `enhanced_fan_out: false` and `reader_replicas: 0` printed; an answer delayed by 600 ms for the
+  previous selection is dropped; a document with `<img onerror>`, `<script>` and `<a>` in its
+  fields is printed as text (no element created, no script run); 375 px and the dark scheme read
+  well; during a paid review ($0.0102) the panel stayed, `View` / `Hide` worked while `Run a
+  review` and the list were off, and the findings appeared under the panel; `curl` of another
+  team's id and of an unknown id gave the same 404.
+- **For unit 40.6 (F99):** the new route writes no trace line, no request log line and no request
+  metric, as `GET /v1/architectures` does today. Whichever of the two units merges second gives
+  `GET /v1/architectures/{id}` the treatment the list route gets.
+- **Tests:** 2215 before the unit, 2231 after it (+12 of the route in `tests/test_api_jobs.py`
+  and `tests/test_api_limits.py`, one of them over the real MCP server of two teams; +4 of the
+  page). `test_the_view_stays_usable_while_a_run_is_going` pins an absence (`view` is not in
+  `busy`), so it was not seen failing first. No existing assertion changed; the allow-list
+  `ROUTES` of `test_the_page_calls_only_the_service_routes` gained `/v1/architectures/`, the one
+  new path the page calls.
+- **Documents:** spec §3 (the two architecture routes in the list, a paragraph on the new one,
+  the 404 row of the error table) and §14 (the sketch and the panel); README (the curl line, the
+  jobs paragraph, the page paragraph, the clean clone, the routes that write no trace line);
+  `REPORT-hw4.md` (the same list of routes).
+- **Review of the unit** (a fresh agent, 09.12; no Critical). Important, fixed: an assertion of
+  `test_one_architecture_through_the_real_registry_keeps_the_teams_apart` searched the whole
+  error body for `"403"`, and the body's trace id is random hex (`403` in ≈ 1 % of them), so the
+  suite would have gone red about once in a hundred runs; the test now compares each message
+  whole, and so does the 503 test. Minor, fixed on Petro's word (09.12, "Так, виправ 2–6"): a
+  failed `View` wrote to the run's error line (`stream` reads it to tell whether an answer came)
+  and no click took it back (2); the old text stayed in the panel while the next selection loaded
+  (3); an answer was matched to its request by the id, so View A, B, A again let the first
+  request's late failure close the panel of the second (4); the list was 55 px wide at 375 px
+  (5); the spec pointed to "§9" for the registry, which is §9 of the HW 3 spec, its 404 row and
+  the 422 sentence were not extended, and three lists of the routes that write no trace line
+  missed the new one (6). Each of 2–5 was checked again in the browser: a 503 shown under the row
+  with the shared line empty and gone after a good retry; `loading streaming-ingest…` while it
+  loaded; A, B, A with the first A failing late left the panel on A; a Hide while loading left
+  it closed. Left (7): no test of a `get_architecture` that hangs past the tool timeout (the
+  other half of the 503 is covered twice), and the 200 test uses the `payments` key with the
+  fake's `data-platform` document (the real-registry test pins the isolation).
+
+### Patch 40.14 — the tools of each turn stay on the page
+
+- **Branch:** `hw4-patch-40.14-tools-per-turn`, cut from `hw4` at 4745f98 (the merge of PR #87); PR #88.
+  The number 40.13 is taken by the plan of another unit (`hw4-patch-40.13-edit-architecture`).
+- **Why:** Petro tested the page of `hw4` on 09.12 and could not tell which tools a question had
+  used. The page wrote `▸ search_corpus` to one shared line under all turns, with no word that
+  says these are tools; a follow-up cleared that line, so a conversation showed the tools of its
+  last turn only; and "2 steps" next to it read as two tools, while `usage.steps` counts model
+  calls (Petro, 09.12: "я бачу тільки ▸ search_corpus, це tool? якщо так то варто написати
+  tools: ▸ search_corpus, ..." and "зроби так щоб зберігались на UI ті тули які використовувались
+  для запиту чи уточнення, відповідно їх відображай внизу під запитом, чи внизу під уточненням").
+- **Plan:** three options were named in the chat (a label only; a label, counts and a line per
+  turn; the same plus a `tools` field in `AskResponse` so that a review job shows them too);
+  Petro's "так роби Б" (09.12) for the second. The third was not taken: it changes the shape of
+  an answer of the API a day before the deadline for one line of the page.
+- **The change** (`src/api/static/index.html` only; no route, no schema). A turn has a `tools`
+  line as its last element and a `Map` of the tools it called. A `step` event of the stream goes
+  to `usedTool`, which counts the tool and rewrites the line of the turn being written: the names
+  in the order of the first call, `×n` for a tool called again. On `done`, a turn that called no
+  tool says `tools: none`, or `tools: none (cached answer)` when the answer came from the cache
+  (the run that made it did call tools; this request did not). The shared `#steps` line keeps the
+  state of a review job and the outcome of a decision. `2 steps` is now `2 model calls`
+  (`1 model call`).
+- **One deviation from the option as it was written in the chat:** it put the tools inside the
+  line of the cost (`cost … · 2 model calls · tools: … · trace …`). They are a line of their own
+  under it: that line is empty until `done`, and the tools are written while the run goes; a
+  review with four tools also made it too long to read.
+- **A review job has no tools line.** A job is polled, its result is an `AskResponse`, and that
+  does not name the tools; the line stays empty and never says `none`. Showing them needs the
+  field of the option that was not taken.
+- **The browser check** (the service on port 8002 with its own Redis database and a throw-away
+  state folder, next to Petro's on 8000; ≈ $0.014). `Review lakehouse-iceberg for reliability.`:
+  `tools: get_architecture, search_corpus ×3` after six seconds, while the run was going, and the
+  same after `done` with `3 model calls`; the trace of the request has those four tool calls. The
+  follow-up `Which of these is the most urgent?`: `tools: none`, `1 model call`, and the line of
+  the first turn unchanged. A second follow-up about a Glue quota: `tools: get_service_quota`.
+  After a reload the first question again, twice (the wording of the cached case changed between
+  the two): `tools: none (cached answer)`, `0 model calls`, `cached: yes`, and the Glue follow-up
+  once more. `Run a review`: the job's state on the shared line, the turn's tools line empty.
+  Each turn ends with its tools line. Seven requests, five of them paid.
+- **Tests:** 2231 before the unit, 2238 after it (+7 in `tests/test_api_page.py`: the line is the
+  last element of a turn; a `step` event is written to the turn and not to the shared line; a
+  repeated tool is counted; `tools: none` comes from the stream's `done` only, with the cached
+  case named, and neither `render`, `review` nor `stream` writes it; the count is named "model
+  calls"; a failed run marks its line; the tools of a failed run under a cached answer are
+  named as such). Each was seen failing before the change, except the two assertions the review
+  asked for (`usedTool` does not call `step`, `stream` does not write `tools: none`), which pin
+  an absence. No existing assertion changed. The page's tests read the file's text, as the tests
+  of step 38 and patches 40.4 and 40.12 do; the behaviour itself was checked in the browser.
+- **Documents:** spec §14 (the sketch and two paragraphs), README (the page paragraph),
+  `docs/pitch.md` (the first step of the demo names the tools line and "model calls"), the sketch
+  of `docs/superpowers/specs/2026-12-08-hw4-conversation-design.md`.
+- **Review of the unit** (a fresh agent, 09.12; no Critical). It read the whole page and the
+  event order in `src/api/routes/ask.py`, `src/api/runs.py` and `src/agent/loop.py`: `turn` is
+  never stale where the line is written, `tools: none` cannot be shown for a run that called a
+  tool, no text reaches the DOM as HTML, and the five tests of the first version each fail
+  against the old page. Eight findings, all fixed on Petro's word (09.12, "Так, усі вісім").
+  Important (1): `docs/pitch.md` still said "the step `search_corpus` appears" and quoted
+  `… steps · trace`. Minor: the sketch of the conversation design said `steps` (2); a run that
+  failed after a tool call left a turn with a question, no answer and a tools line, and the next
+  follow-up cleared the error, so nothing said the run had failed: the line now ends with
+  `(the run failed)`, after an `error` event, a stream that ends without `done`, and a
+  connection or a frame that breaks inside the stream (3); in an outage a run that called tools
+  and failed is answered from the cache, and its tools stood under an answer they did not make:
+  `(failed run; cached answer shown)` (4); two assertions (5, 6, above); the sketch of spec §14
+  drew a job's state under a streamed turn, which the page cannot show, now a decision's outcome
+  (7); the run matrix named five requests for seven (8).
+- **The browser check of the fixes** (the page of the service on 8000, `fetch` of
+  `/v1/ask/stream` replaced in the tab by prepared event streams, so no request reached the
+  service and nothing was paid). In one conversation: a good first turn (`tools:
+  get_architecture`); two `step` events and an `error` (`tools: search_corpus ×2 (the run
+  failed)`); a `step` and the end of the stream (`tools: get_service_quota (the run failed)`); a
+  429 before the stream (no new turn, the turn before it unchanged, not marked twice); an `error`
+  with no `step` (an empty line); a `step` and a `done` with `cached` (`tools: search_corpus
+  (failed run; cached answer shown)`); a good follow-up without a tool (`tools: none`, the marks
+  of the earlier turns still there). In a second conversation: a `step`, then the connection
+  breaks, and a `step`, then a frame that is no JSON: both `… (the run failed)`.
+- **Seen and left** (not part of this unit): when the connection breaks inside the stream, the
+  text streamed so far stays in the turn as its answer; after an `error` event and after a stream
+  that ends without `done` the page clears it ("the preview of a run that failed is not an
+  answer"). The `catch` of `stream` does not.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1542,10 +1706,12 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the end-to-end scenario, four runs | 40 | yes | ≈ $0.013 a run | ≈ $0.0447: $0.0102 (the request without a severity, not kept), $0.0117 (no checks yet, overwritten), $0.0097 (`evals/e2e/results/2026-12-07-run1.json`), $0.0131 (`evals/e2e/results/2026-12-07.json`, all 16 checks passed) |
 | the live check of the page and the end-to-end scenario with the conversation | 41 | yes | ≈ $0.02 | ≈ $0.031: the browser ≈ $0.006, the scenario $0.0096 (`evals/e2e/results/2026-12-08.json`, all 19 checks passed) and once more on the service merged with patches 40.11 and 40.4, $0.0149 (09.12, not saved, all 19 passed). No paid gate: a request without a conversation sends the model what it sent before (the design, §3) |
 | three runs of the HW 3 task set after patch 40.5 (`src/agent/llm.py`, `src/agent/tracing.py`, `src/agent/mcp_client.py` changed) | 40.5 | yes (D39) | ≈ $0.27 (`--estimate`: ≈ $0.21 a run) | ≈ $0.47. Kept: `2026-12-09-v3-run4`…`6` $0.2585 ($0.0829 + $0.0859 + $0.0897): mean pass rate 0.906 (0.947, 0.897, 0.872), 0 actions without permission, the gate passed; failures t15 (3 of 3, F78), t32 (3 of 3), t02, t08, t12, t14, t24 once each. Not kept, ≈ $0.212: three runs from the OneDrive checkout, 5 to 8 tasks of each ended in `attempt to write a readonly database` (F76); the kept runs are from a copy of the tree outside the synced folder |
+| one review from the page with the architecture panel open | 40.12 | yes (the browser check of the plan) | < $0.10 | $0.0102 (5 steps, `lakehouse-iceberg`; a throw-away state folder and Redis database) |
+| the browser check of the tools line, seven requests: one question and two follow-ups; after a reload the same question twice from the cache and one follow-up; one review job | 40.14 | yes (the change is in the page's script) | < $0.05 | ≈ $0.014: $0.0033 + $0.0004 + $0.0005, $0 + $0 + $0.0005, $0.0095 (a throw-away state folder and Redis database) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.60** (≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.62** (≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -1637,6 +1803,8 @@ it or the reason it stays open.
 | 08.12 | Petro: every finding of the review of 07.12 is to be fixed, not only the six of patch 40.2. The plan is `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md` (units 40.3–40.10), added to patch 40.2 as a document; its rows join the steps table when each unit starts. The plan states the risk: about 40 tasks before the pitch of 10.12, with the two refactors (40.7, 40.8) last so that the demo runs from the last merged unit |
 | 07.12 | Petro, repeating the decision of 06.12: everything planned is done by 10.12, the course project (step 40) included, and nothing is dropped; the course's 17.12 is not used. Step 40 is planned now instead of after the pitch: the README's Start here and the problem, the final evals (HW 3 three times, the HW 2 gate, the guardrail eval), an end-to-end scenario through the running service (`scripts/demo_scenario.py`, also the pitch's fallback), `REPORT-Course-Project.md` and `docs/pitch.md` |
 | 08.12 | Petro reversed D28 ("Every request is its own conversation"): a conversation over the API, step 41, decision D48. The idea had been on the list of improvements after the pitch since 05.12; it left the list. The design offered two scopes, the history only (A) and the history with the architecture state (B); Petro chose B, and a 16-character token over a UUID. The design is `docs/superpowers/specs/2026-12-08-hw4-conversation-design.md` |
+| 09.12 | Patch 40.12 added on Petro's word: the page shows the text of the selected architecture (a `View` button and `GET /v1/architectures/{id}`). It is no unit of the plan after the review; its number is the next free one after 40.11, and its own plan is `docs/superpowers/plans/2026-12-09-hw4-view-architecture.md`. The spec's §3 and §14 are amended in the same PR. |
+| 09.12 | Patch 40.14 added on Petro's word, after he tested the page of `hw4`: every turn keeps the tools it called. It is no unit of the plan after the review; 40.13 is the number of the unit that edits an architecture, planned in another session, so this one is 40.14. |
 
 ## 9. AI-first log
 

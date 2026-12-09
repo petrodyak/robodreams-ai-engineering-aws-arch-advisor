@@ -88,6 +88,8 @@ POST /v1/ask             → 200 JSON    a question about an architecture or abo
 POST /v1/ask/stream      → SSE         the same, streamed
 POST /v1/reviews         → 202 JSON    a six-pillar review of one architecture, as a job
 GET  /v1/jobs/{id}       → 200 JSON    queued | running | done | failed
+GET  /v1/architectures   → 200 JSON    the architectures of the caller's team (id, name, updated)
+GET  /v1/architectures/{id} → 200 JSON one architecture of the caller's team (patch 40.12)
 GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team
 POST /v1/approvals/{id}  → 200 JSON    {"decision": "approve" | "reject", "reason": "…"}
 GET  /healthz            → 200 | 503   ready, or still loading the index
@@ -139,6 +141,16 @@ is closed, so no more tokens are paid for.
 same fields as `/v1/ask`. A job is visible only to keys of the team that created it; another team
 gets 404.
 
+**`GET /v1/architectures/{id}`** (patch 40.12) — the registry's document of one architecture (the
+registry of the HW 3 spec, §9):
+`id`, `team`, `name`, `description`, `region`, `updated`, `components` (`service`, `purpose`,
+`settings`) and `nfr`. It is read through the team's MCP server (`get_architecture`), so a client
+sees the document the model sees. An id that is not the team's gets 404 `not_found` whatever the
+reason (not there, another team's, a file that is no valid architecture): the answer never says
+that an id exists in another team. An id outside the registry's pattern
+(`^[a-z0-9][a-z0-9-]{2,39}$`) is 422. A registry that does not answer is 503 `busy` with
+`Retry-After`. No model call and no budget: only the key and the rate limit of every route.
+
 **Errors.** One body shape everywhere: `{"error": {"code": "…", "message": "…", "trace_id": "…"}}`.
 
 | Status | Code | When |
@@ -147,7 +159,7 @@ gets 404.
 | 400 | `invalid_host` | the `Host` header names a host outside `ALLOWED_HOSTS` (since patch 40.3; checked before anything else, §10) |
 | 413 | `payload_too_large` | the body is larger than `max_body_bytes` (since patch 40.3; checked before the key, §10) |
 | 401 | `missing_key`, `unknown_key` | no key, or a key not in the list |
-| 404 | `not_found` | a job or an approval of another team, or one that does not exist |
+| 404 | `not_found` | a job or an approval of another team, or one that does not exist; an architecture that is not the caller's team's, for any reason (since patch 40.12) |
 | 409 | `stale_approval` | the architecture changed after the finding was proposed (§9) |
 | 404 | `conversation_not_found` | the token is unknown in the caller's team, or its session was purged or rebuilt (D48; design doc §5.1) |
 | 409 | `conversation_busy` | another request of the same conversation is still running (D48; design doc §5.1) |
@@ -674,12 +686,15 @@ It is served only when `UI_ENABLED` is on.
 ┌─────────────────────────────────────────────────────────────┐
 │ AWS Architecture Advisor                    team: data-platform │
 │ [ question…                                          ] [Ask]   │
-│ Architecture: [lakehouse-iceberg ▾]            [Run a review]  │
+│ Architecture: [lakehouse-iceberg ▾]     [View] [Run a review]  │
+│ (the text of the selected architecture, when View is on)       │
 │ ─────────────────────────────────────────────────────────── │
-│ ▸ search_corpus … ▸ get_architecture …        (steps, live)   │
+│ Review lakehouse-iceberg                      (the question)   │
 │ The architecture has…[S1]                     (answer, live)   │
 │ Sources: S1 Reliability Pillar › REL09-BP01                    │
-│ cost $0.004 · 3 steps · trace 7f3a… · cached: no               │
+│ cost $0.004 · 3 model calls · trace 7f3a… · cached: no         │
+│ tools: get_architecture, search_corpus ×3     (live)           │
+│ ▸ approval #3: approved (recorded)                (a decision) │
 │ ─────────────────────────────────────────────────────────── │
 │ Pending approvals: REL09-BP01 high "…"   [Approve] [Reject]    │
 └─────────────────────────────────────────────────────────────┘
@@ -688,6 +703,23 @@ It is served only when `UI_ENABLED` is on.
 It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
 written with `textContent`, never as HTML. The list of architectures comes from an endpoint that
 returns the caller's team's architectures (`GET /v1/architectures`, the MCP `list_architectures`).
+`View` (patch 40.12) shows the selected architecture from `GET /v1/architectures/{id}` in a panel
+under the row: its name, Region, description, every component with its settings, and the NFR. The
+panel follows the selection, and it stays open and usable during a run, so a review's findings can
+be read next to the architecture. A failed `View` writes to its own error line under the row, not
+to the run's.
+Every question of a conversation keeps the tools it called as the last line of its turn (patch
+40.14): the names in the order of the first call, a tool called again with its count
+(`search_corpus ×3`), written while the answer streams and left there when the next follow-up
+comes. A streamed answer that called no tool says `tools: none`, and `tools: none (cached answer)`
+when it came from the cache. A review job has no such line: a job is polled, not streamed, and its
+result does not name the tools. The number next to the cost is `usage.steps`, shown as "model
+calls", which is what it counts. A run that ends without an answer after it called tools (an
+`error` event, a stream that breaks off) adds `(the run failed)` to the line, because the next
+follow-up clears the error line; in an outage, when such a run is answered from the cache, the
+line says `(failed run; cached answer shown)`. The shared line under the turns holds the state of
+a review job (`▸ review of <id>: job … done`; a review clears the turns first) or the outcome of a
+decision; a new question clears it.
 The README states the limit honestly: with demo mode on, anyone who can reach the page can spend the
 demo key's daily budget and approve or reject findings of the sandbox team. The damage is bounded:
 the budget is a daily one, the team's memory cannot be changed over the API (D46), and a restart

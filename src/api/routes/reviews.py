@@ -1,4 +1,5 @@
-"""`POST /v1/reviews`, `GET /v1/jobs/{id}`, `GET /v1/architectures` (spec §3, §9).
+"""`POST /v1/reviews`, `GET /v1/jobs/{id}`, `GET /v1/architectures`, `GET /v1/architectures/{id}`
+(spec §3, §9).
 
 A review is admitted like a question: the key, the rate limit and the budget reservation are checked
 in the request, so a refusal is an HTTP error and never a failed job. Its run is a job (`Jobs`): it
@@ -14,6 +15,13 @@ no trace line; the bucket of every route (`get_caller`) still counts it, the key
 not (it is in the admission). A first request that is then refused (rate limit, budget, busy, a
 record not written) takes its mark away, so the client's retry with the same key is admitted, not
 pointed at a job that does not exist. Redis down: 503 `not_ready`, as the jobs already are.
+
+**`GET /v1/architectures/{id}`** (patch 40.12): one architecture of the caller's team, for the
+page's `View` button. It is read through the team's MCP server (`get_architecture`), as the agent
+reads it, so the client sees the document the model sees and the registry's checks stay in one
+place (ADR-0009). An id that is not the team's is a 404 whatever the reason (not there, another
+team's, a file that is no valid architecture): the answer never says that an id exists elsewhere,
+and the tool's own error text stays inside (F104). No admission and no model call.
 """
 
 import json
@@ -21,12 +29,12 @@ import logging
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Path, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
 from src.agent.tools import execute
-from src.api.approvals import registry_busy
+from src.api.approvals import NO_ANSWER, registry_busy
 from src.api.auth import Caller
 from src.api.deps import CallerDep, LlmDep, ResourcesDep, trace_id_of
 from src.api.errors import ApiError
@@ -34,11 +42,13 @@ from src.api.jobs import REVIEW_QUESTION, Job
 from src.api.limits import PREFIX
 from src.api.runs import NOT_READY_RETRY_S, Resources, abandon, admit, handle_ask
 from src.api.schemas import ReviewRequest
+from src.mcp_server.registry import ARCH_ID, Architecture
 
 router = APIRouter()
 log = logging.getLogger("src.api")
 
 IDEMPOTENCY_KEY = r"^[A-Za-z0-9_-]{1,64}$"
+TRY_AGAIN = "try again"  # a read of the registry: no approval waits on it
 IdempotencyKey = Annotated[
     str | None, Header(alias="Idempotency-Key", pattern=IDEMPOTENCY_KEY)
 ]
@@ -167,11 +177,39 @@ async def architectures(caller: CallerDep, res: ResourcesDep) -> dict:
     """The caller's team's architectures, from its MCP server (which reads only that team's folder)."""
     team = await res.teams.get(caller.team)
     if team.mcp is None:
-        raise registry_busy()
+        raise registry_busy(TRY_AGAIN)
     timeout = res.settings.agent.limits.tool_timeout_s
     entries = team.mcp.entries([], arch_hashes={}, timeout=timeout)
     outcome = await execute("list_architectures", {}, entries, timeout=timeout)
     if outcome.is_error:
         # no answer, or an error of the server itself (its team folder is unreadable)
-        raise registry_busy()
+        raise registry_busy(TRY_AGAIN)
     return json.loads(outcome.text)
+
+
+@router.get("/architectures/{architecture_id}")
+async def architecture(
+    architecture_id: Annotated[str, Path(pattern=ARCH_ID)],
+    caller: CallerDep,
+    res: ResourcesDep,
+) -> Architecture:
+    """One architecture of the caller's team, as its MCP server returns it to the agent."""
+    team = await res.teams.get(caller.team)
+    if team.mcp is None:
+        raise registry_busy(TRY_AGAIN)
+    timeout = res.settings.agent.limits.tool_timeout_s
+    # no `on_architecture`: the text of a success is the document alone, with no note for the model
+    entries = team.mcp.entries([], arch_hashes={}, timeout=timeout)
+    outcome = await execute(
+        "get_architecture",
+        {"architecture_id": architecture_id},
+        entries,
+        timeout=timeout,
+    )
+    if not outcome.is_error:
+        return json.loads(outcome.text)
+    if outcome.text.startswith(NO_ANSWER):
+        raise registry_busy(TRY_AGAIN)
+    # not found, another team's, no valid architecture, or another document than the one asked
+    # for: one answer for all four, as `approvals.current_hash` reads them
+    raise ApiError(404, "not_found", f"no architecture {architecture_id} for your team")

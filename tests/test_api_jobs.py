@@ -1,4 +1,7 @@
-"""Reviews as jobs: `POST /v1/reviews`, `GET /v1/jobs/{id}`, `GET /v1/architectures` (spec §3, §9, Task 33.3)."""
+"""Reviews as jobs: `POST /v1/reviews`, `GET /v1/jobs/{id}`, `GET /v1/architectures` (spec §3, §9, Task 33.3).
+
+`GET /v1/architectures/{id}` (patch 40.12): one architecture of the caller's team.
+"""
 
 import asyncio
 import dataclasses
@@ -17,7 +20,7 @@ from src.api.errors import ApiError
 from src.api.jobs import ACTIVE, REVIEW_QUESTION, Job, Jobs, _key
 from src.api.runs import Teams
 from src.api.schemas import AskResponse, Usage
-from tests.agent_fixtures import FakeLLM, FakeMcpClient, turn
+from tests.agent_fixtures import LAKEHOUSE, FakeLLM, FakeMcpClient, turn
 from tests.api_fixtures import KEY, PAY, app_client, fake_mcp, search_turn, settings
 
 DEMO_KEY = {"X-API-Key": "k-demo-0123456789"}
@@ -221,6 +224,72 @@ def test_architectures_with_a_dead_registry_is_503(tmp_path):
     with app_client(tmp_path, teams=dead) as (c, _a):
         r = c.get("/v1/architectures", headers=KEY)
     assert r.status_code == 503 and r.json()["error"]["code"] == "busy"
+
+
+# one architecture (patch 40.12): the fake MCP answers `get_architecture` with LAKEHOUSE for every
+# id but `payments-core`, which is its 403
+
+
+def test_one_architecture_is_the_registrys_document(tmp_path):
+    with app_client(tmp_path, llm=None) as (c, _a):  # no model key is needed
+        r = c.get("/v1/architectures/lakehouse-iceberg", headers=KEY)
+    assert r.status_code == 200 and r.json() == LAKEHOUSE
+
+
+@pytest.mark.parametrize("arch_id", ["payments-core", "streaming-ingest"])
+def test_an_architecture_the_team_cannot_read_is_404(tmp_path, arch_id):
+    # payments-core: the server's 403; streaming-ingest: the fake answers with another document
+    with app_client(tmp_path) as (c, _a):
+        r = c.get(f"/v1/architectures/{arch_id}", headers=KEY)
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+    assert r.json()["error"]["message"] == f"no architecture {arch_id} for your team"
+
+
+@pytest.mark.parametrize("arch_id", ["A", "ab", "Lakehouse", "a" * 41, "a_b_c"])
+def test_a_bad_architecture_id_in_the_path_is_422(tmp_path, arch_id):
+    with app_client(tmp_path) as (c, _a):
+        assert c.get(f"/v1/architectures/{arch_id}", headers=KEY).status_code == 422
+
+
+@pytest.mark.parametrize("client", [{"die_after": 0}, {"fail_start": True}])
+def test_one_architecture_with_a_dead_registry_is_503(tmp_path, client):
+    dead = Teams(
+        settings(tmp_path),
+        mcp_factory=lambda t: fake_mcp(t, FakeMcpClient(**client)),
+    )
+    with app_client(tmp_path, teams=dead) as (c, _a):
+        r = c.get("/v1/architectures/lakehouse-iceberg", headers=KEY)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "busy"
+    assert r.headers["Retry-After"] == "5"
+    # the whole message: the tool's own text ("MCP server unavailable") stays inside, and no
+    # approval is part of this call
+    assert (
+        r.json()["error"]["message"]
+        == "the architecture registry does not answer; try again"
+    )
+
+
+def test_one_architecture_through_the_real_registry_keeps_the_teams_apart(tmp_path):
+    # the real MCP server of each team (a process per team), over the repository's registry
+    with app_client(tmp_path, teams=Teams(settings(tmp_path))) as (c, _a):
+        own = c.get("/v1/architectures/lakehouse-iceberg", headers=DEMO_KEY)
+        foreign = c.get("/v1/architectures/payments-core", headers=DEMO_KEY)
+        missing = c.get("/v1/architectures/no-such-arch", headers=DEMO_KEY)
+        other_team = c.get("/v1/architectures/lakehouse-iceberg", headers=KEY)
+    assert own.status_code == 200 and own.json() == LAKEHOUSE
+    # one answer whatever the reason: the message is compared whole, so no word of the tool's own
+    # text ("access denied (403)", "not found in the registry of team …") can ride along. The body
+    # is not searched as text: its trace id is random hex, and "403" is in one of a hundred.
+    for r, arch_id in (
+        (foreign, "payments-core"),
+        (missing, "no-such-arch"),
+        (other_team, "lakehouse-iceberg"),
+    ):
+        assert r.status_code == 404
+        error = r.json()["error"]
+        assert error["code"] == "not_found"
+        assert error["message"] == f"no architecture {arch_id} for your team"
 
 
 def test_a_restart_with_a_job_running_marks_it_failed(tmp_path):  # §16
