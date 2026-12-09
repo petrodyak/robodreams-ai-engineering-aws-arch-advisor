@@ -99,7 +99,7 @@ the plan under the same number.
 | 40.4 | Patch: limits that hold, unit 40.4 of the plan after the review. A request cancelled during a model call settles at least $0.001 (F95); every route with a key and every refused key is rate-limited; a key holds at most its share of the run and job slots; all keys together spend at most $5 a day; `Idempotency-Key` on `POST /v1/reviews`; `config/api.yaml` refuses values that cannot work (F103); a reservation over the limit adds nothing (F110) | `hw4-patch-40.4-limits` | — | 10.12 | ✅ PR #84 (643ec2d) |
 | 41 | A conversation over the API (D48, replacing D28): `new_conversation` / `conversation_id`, the history, the labels and the architectures read kept in the team's database, a follow-up box on the page; closes F42 | `hw4-step-41-conversation` | — | 10.12 | ✅ PR #85 (bef282f) |
 | 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | 🔄 PR #86 |
-| 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | 🔄 in progress (branch `hw4-patch-40.12-view-architecture`) |
+| 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | 🔄 PR #87 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1463,7 +1463,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 ### Patch 40.12 — view an architecture on the page
 
-- **Branch:** `hw4-patch-40.12-view-architecture`, cut from `hw4` at bfe16b9 (the merge of PR #86).
+- **Branch:** `hw4-patch-40.12-view-architecture`, cut from `hw4` at bfe16b9 (the merge of PR #86); PR #87.
 - **Why:** the page let a user pick an architecture and run a review of it, and showed nothing of
   what the architecture says; its text could only be read in `architectures/<team>/<id>.json`
   (Petro, 09.12: "я хочу переглядати на UI текст архітектури, а не тільки вибирати її із списку").
