@@ -320,6 +320,15 @@ class Tracer:
     ) -> None:
         self._sink("score", trace_id, name, value, comment)
 
+    def flush(self) -> None:
+        """Send what the Langfuse sink has buffered (the service calls it once, at the stop).
+
+        A no-op without a Langfuse sink; the local JSONL trace is written line by line and has
+        nothing to flush. A failure is logged by `_sink`, never raised: it must not block the
+        rest of the shut-down.
+        """
+        self._sink("flush")
+
     def _write(self, line: dict) -> None:
         if self.redact is not None:
             line = _redacted(line, self.redact)
@@ -357,11 +366,15 @@ KEYS = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
 class LangfuseSink:
     """The sink protocol of `Tracer` over the Langfuse client: one trace per request."""
 
-    def __init__(self, client: Any, *, propagate: Any = None):
+    def __init__(self, client: Any, *, propagate: Any = None, flush_each: bool = True):
         if propagate is None:
             from langfuse import propagate_attributes as propagate
         self.client = client
         self.propagate = propagate
+        # The CLI ends its process after a question and flushes each trace. The service lives on:
+        # the client sends its batches from its own background thread (every flush_interval, 5 s
+        # by default), so the service flushes once, at the stop (`Tracer.flush`, patch 40.5, F97).
+        self.flush_each = flush_each
         self._open: dict[str, tuple[ExitStack, Any, dict]] = {}
 
     def start(self, trace_id: str, session_id: int, question: str, meta: dict) -> None:
@@ -445,7 +458,8 @@ class LangfuseSink:
             )
         finally:
             stack.close()
-            self.client.flush()
+            if self.flush_each:
+                self.client.flush()
 
     def score(
         self, trace_id: str, name: str, value: float, comment: str | None
@@ -453,6 +467,11 @@ class LangfuseSink:
         self.client.create_score(
             name=name, value=value, trace_id=trace_id, comment=comment
         )
+        if self.flush_each:
+            self.client.flush()
+
+    def flush(self) -> None:
+        """Send what is buffered; it blocks on the network, so an async caller uses a thread."""
         self.client.flush()
 
 
@@ -460,6 +479,7 @@ def make_langfuse(
     env: Mapping[str, str] | None = None,
     *,
     client_factory: Callable[..., Any] | None = None,
+    flush_each: bool = True,
 ) -> LangfuseSink | None:
     """The Langfuse sink, or None (one warning) when the keys are missing or the client fails."""
     env = os.environ if env is None else env
@@ -476,7 +496,9 @@ def make_langfuse(
         factory = client_factory or Langfuse
         # Export only the spans this code creates: Langfuse 5.2 would also export the Anthropic
         # SDK's own OpenTelemetry span of every call, which doubles each generation and its cost.
-        return LangfuseSink(factory(should_export_span=is_langfuse_span))
+        return LangfuseSink(
+            factory(should_export_span=is_langfuse_span), flush_each=flush_each
+        )
     except Exception as error:  # noqa: BLE001 - tracing never fails a request (D16)
         log.warning("Langfuse is off: the client failed to start: %s", error)
         return None

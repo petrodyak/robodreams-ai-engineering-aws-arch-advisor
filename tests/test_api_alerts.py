@@ -187,7 +187,9 @@ def test_provider_timeouts_that_used_up_the_time_are_counted_as_a_failure(tmp_pa
     out_of_time = DeadlineExceeded("no time left for the model call (60 s given)")
     out_of_time.__cause__ = anthropic.APITimeoutError(request=request)
     r, res, text = _ask(tmp_path, out_of_time)
-    assert r.json()["stop"] == "max_seconds"
+    # P9 (plan 40.5.5): a run that only waited for the model is an outage
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "provider_unavailable"
     assert res.health.window.stats() == (1, 1.0)
     assert value(text, "aaa_provider_errors_total", kind="timeout") == 1
 

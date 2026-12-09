@@ -15,7 +15,8 @@
   arrive; the `Turn` is built from the final message, so a caller without `on_token` gets the same
   `Turn` as before. A stream resets the HTTP read timeout at every piece, so each attempt also runs
   under its own `asyncio.timeout`, raised as the SDK's timeout error: the retry and the deadline
-  treat it like any other timeout. When an attempt that already sent text fails and another follows,
+  treat it like any other timeout, and so does the wait for the first stream event, which is bounded
+  by `FIRST_EVENT_S` (P9). When an attempt that already sent text fails and another follows,
   `on_stream_reset` tells the caller that the text it received is void.
 - `deadline_s` keeps the retries inside the request's `max_seconds` (patch 25.1): each attempt gets
   at most the time that is left, a backoff is cut to it, and once it is gone the call raises
@@ -40,6 +41,11 @@ from src.extract.llm.claude import is_transient, retry_after
 from src.rag.llm import HAIKU_PRICE_LIMIT, PRICES
 
 TIMEOUT_S = 120  # per attempt; the loop passes a shorter one when max_seconds is closer
+# A provider that accepts the request and then sends no event at all would hold an attempt for its
+# whole TIMEOUT_S (the SDK's read timeout covers the gap only per read). Only the wait for the FIRST
+# event is bounded: a stream that has started and is slow afterwards is not an outage (P9). Read at
+# call time, so a test can shorten it.
+FIRST_EVENT_S = 20
 # Prompt caching docs (claude-api skill, shared/prompt-caching.md, checked 25.11): a cache read costs
 # 0.1x the base input price, a write with the default 5-minute TTL 1.25x.
 CACHE_READ_FACTOR = 0.1
@@ -216,14 +222,21 @@ class ToolUseLLM:
                 before_attempt()
             try:
                 async with asyncio.timeout(kwargs.get("timeout", TIMEOUT_S)):
-                    async with self._client.messages.stream(**kwargs) as stream:
-                        async for piece in stream.text_stream:
-                            if first_text_at is None:
-                                first_text_at = self._clock()
-                            if on_token is not None:
-                                on_token(piece)
-                                text_sent = True
-                        return await stream.get_final_message()
+                    # covers the request and the wait for the first event; the first event of any
+                    # kind (message_start, a thinking delta, a tool call) lifts it
+                    async with asyncio.timeout(FIRST_EVENT_S) as first_event:
+                        async with self._client.messages.stream(**kwargs) as stream:
+                            # the documented way to read events; a "text" event is one text piece
+                            async for event in stream:
+                                first_event.reschedule(None)
+                                if event.type != "text":
+                                    continue
+                                if first_text_at is None:
+                                    first_text_at = self._clock()
+                                if on_token is not None:
+                                    on_token(event.text)
+                                    text_sent = True
+                            return await stream.get_final_message()
             except (TimeoutError, httpx2.TimeoutException) as error:
                 # the attempt's own timer (a stream resets the SDK's read timeout at every piece),
                 # or a read that timed out after the headers, which the SDK does not wrap

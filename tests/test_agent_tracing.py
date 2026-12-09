@@ -487,3 +487,37 @@ def test_the_caller_may_give_the_trace_its_id(tmp_path: Path):
     with Tracer(path).request(0, "q", {"trace_id": "abc123"}) as t:
         t.end(_result())
     assert t.trace_id == "abc123" and _lines(path)[0]["trace_id"] == "abc123"
+
+
+def _two_requests(tracer: Tracer) -> None:
+    for _ in range(2):
+        with tracer.request(1, "q", META) as t:
+            t.end(_result())
+
+
+def test_the_cli_still_flushes_after_a_question(tmp_path: Path):
+    from src.agent.tracing import LangfuseSink, make_langfuse
+
+    client = FakeLangfuse()
+    sink = LangfuseSink(client, propagate=fake_propagate(client.log))
+    _two_requests(Tracer(tmp_path / "chat.jsonl", langfuse=sink))
+    assert client.flushed == 2
+    env = {"LANGFUSE_PUBLIC_KEY": "pk-lf-test", "LANGFUSE_SECRET_KEY": "sk-lf-test"}
+    assert make_langfuse(env, client_factory=lambda **_: client).flush_each is True
+    service = make_langfuse(env, client_factory=lambda **_: client, flush_each=False)
+    assert service.flush_each is False
+
+
+def test_flush_without_a_langfuse_sink_does_nothing(tmp_path: Path):
+    Tracer(tmp_path / "chat.jsonl").flush()
+
+
+def test_a_failed_flush_is_logged_not_raised(tmp_path: Path, caplog):
+    from src.agent.tracing import LangfuseSink
+
+    class Down(FakeLangfuse):
+        def flush(self):
+            raise ConnectionError("langfuse is down")
+
+    Tracer(tmp_path / "chat.jsonl", langfuse=LangfuseSink(Down())).flush()
+    assert "langfuse is down" in caplog.text

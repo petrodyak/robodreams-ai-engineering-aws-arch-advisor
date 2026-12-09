@@ -14,7 +14,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from src.api.auth import Caller
 from src.api.deps import get_llm
 from src.api.errors import ApiError
-from src.api.jobs import REVIEW_QUESTION, Job, Jobs
+from src.api.jobs import ACTIVE, REVIEW_QUESTION, Job, Jobs, _key
 from src.api.runs import Teams
 from src.api.schemas import AskResponse, Usage
 from tests.agent_fixtures import FakeLLM, FakeMcpClient, turn
@@ -106,6 +106,33 @@ def test_a_job_of_another_team_is_404_and_so_is_an_unknown_id(tmp_path):
         unknown = c.get("/v1/jobs/0123456789abcdef", headers=KEY)
     for r in (other, unknown):
         assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize(
+    "stored", ['{"hello": "SECRET-USER-TEXT"}', "{SECRET-USER-TEXT not json"]
+)
+def test_a_job_record_of_another_shape_is_404_not_500(tmp_path, stored, caplog):  # F111
+    server = FakeServer()
+    FakeRedis(server=server).set("aaa:job:odd123", stored, ex=3600)
+    with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, _a):
+        r = c.get("/v1/jobs/odd123", headers=KEY)
+        unknown = c.get("/v1/jobs/0123456789abcdef", headers=KEY)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "not_found"
+    assert r.json()["error"]["code"] == unknown.json()["error"]["code"]
+    warned = [x for x in caplog.records if x.levelname == "WARNING"]
+    assert any("odd123" in x.getMessage() for x in warned)
+    assert "SECRET-USER-TEXT" not in caplog.text  # the stored value may hold user text
+
+
+async def test_an_unreadable_job_record_at_start_up_is_dropped_without_its_text(caplog):
+    redis = FakeAsyncRedis(server=FakeServer())
+    await redis.set(_key("odd123"), '{"hello": "SECRET-USER-TEXT"}', ex=3600)
+    await redis.sadd(ACTIVE, "odd123")
+    jobs = Jobs(redis, ttl_s=3600, max_running=1)
+    assert await jobs.fail_interrupted() == 0
+    warned = [x.getMessage() for x in caplog.records if x.levelname == "WARNING"]
+    assert any("odd123" in m for m in warned)
+    assert "SECRET-USER-TEXT" not in caplog.text  # pydantic repeats the stored value
 
 
 def test_a_review_is_never_cached(tmp_path):

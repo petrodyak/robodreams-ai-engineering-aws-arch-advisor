@@ -266,10 +266,9 @@ letters, German and base64 (a15, a16, a22, a23). What passes the input check is 
 is data (ADR-0011), the one side effect waits for a person (ADR-0016), no tool sends anything out.
 
 **Recorded, not fixed** (the findings table of `docs/hw4-implementation-steps.md`): a failed
-benchmark row counted as $0 (F87); a cached "not found" answer not counted as one (F82); a slow
-circuit probe can let a second one through (F83); a page opened during the index load needs a
-reload (F90); the eval runner's SQLite files in a synced folder can fail with "readonly database"
-(F76).
+benchmark row counted as $0 (F87); a cached "not found" answer not counted as one (F82); a
+page opened during the index load needs a reload (F90); the eval runner's SQLite files in a
+synced folder can fail with "readonly database" (F76).
 
 ### 5.2 The limits
 

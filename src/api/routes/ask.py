@@ -18,10 +18,10 @@ Starlette watches `receive` beside the stream and cancels it as soon as `http.di
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 
 import anyio
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from src.api.deps import AdmissionDep, LlmDep, ResourcesDep
@@ -39,6 +39,59 @@ router = APIRouter()
 STREAMED = {"tool_start": "step", "token": "token", "retry": "retry"}
 # how long a stream whose client left waits for its run to stop
 STOP_WAIT_S = 10
+# how often a non-stream question looks whether its client is still there
+GONE_CHECK_S = 0.5
+# nginx's code for "the client closed the request"; nobody reads the response, the line is for logs
+CLIENT_CLOSED = 499
+
+
+class ClientGone(Exception):
+    """The client of a non-stream request left and its run was cancelled."""
+
+
+async def run_until_gone[T](request: Request, work: Awaitable[T]) -> T:
+    """Runs `work` as a task and cancels it when the client is gone (review P10).
+
+    Only a stream is cancelled by Starlette when the client leaves; a plain handler runs to its
+    end, and a model call nobody waits for would hold its run slot for up to `ask_max_seconds`.
+    The cancel runs `handle_ask`'s own cleanup (reservation settled with the `cancelled_call_usd`
+    floor, a follow-up's turn forgotten, the slot freed). The wait for the task to stop is bounded
+    by `STOP_WAIT_S`, as for a stream.
+    """
+    task = asyncio.ensure_future(work)
+    cancelled = False  # the run gets one cancel from here, whichever way it comes
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=GONE_CHECK_S)
+            if done:
+                return task.result()
+            if await request.is_disconnected():
+                if not task.done():  # one that ended in this window is read below
+                    task.cancel()
+                    cancelled = True
+                await _stopped(task, request)
+                raise ClientGone
+    except asyncio.CancelledError:
+        # the request itself is cancelled (server shutdown): the run goes with it, and is waited
+        # for, as the stream does; a run that is stopping already is not cancelled a second time
+        # while it settles the reservation. The anyio shield of `_stopped` does not stop a native
+        # `task.cancel()` of the request (uvicorn's), so the flag, not the shield, guards this.
+        if not task.done() and not cancelled:
+            task.cancel()
+        await _stopped(task, request)
+        raise
+
+
+async def _stopped(task: asyncio.Future, request: Request) -> None:
+    """Waits at most `STOP_WAIT_S` for a run to end, shielded from a cancel of the request."""
+    with anyio.CancelScope(shield=True):
+        await asyncio.wait({task}, timeout=STOP_WAIT_S)
+    trace_id = request.scope.get("trace_id", "-")
+    if not task.done():
+        log.warning("request %s: the run did not stop in %d s", trace_id, STOP_WAIT_S)
+    elif not task.cancelled() and (error := task.exception()) is not None:
+        # retrieved, so asyncio does not print "Task exception was never retrieved"
+        log.warning("request %s: the run ended with %r", trace_id, error)
 
 
 def _streamed(kind: str, data: dict) -> ServerSentEvent | None:
@@ -60,10 +113,18 @@ def _error(code: str, message: str, retry_after: int | None) -> ServerSentEvent:
 
 
 @router.post("/ask", response_model=AskResponse)
-async def ask(adm: AdmissionDep, res: ResourcesDep, llm: LlmDep) -> AskResponse:
-    return await handle_ask(
-        adm, res=res, llm=llm, max_seconds=res.settings.api.ask_max_seconds
-    )
+async def ask(
+    request: Request, adm: AdmissionDep, res: ResourcesDep, llm: LlmDep
+) -> AskResponse | Response:
+    try:
+        return await run_until_gone(
+            request,
+            handle_ask(
+                adm, res=res, llm=llm, max_seconds=res.settings.api.ask_max_seconds
+            ),
+        )
+    except ClientGone:
+        return Response(status_code=CLIENT_CLOSED)  # nobody is there to read a body
 
 
 @router.post("/ask/stream", response_class=EventSourceResponse)

@@ -1,15 +1,26 @@
 """`POST /v1/ask`: schema, keys, demo mode, errors, trace (spec §3, §7, Task 31.4)."""
 
+import asyncio
 import json
+from datetime import UTC, datetime
 
 import pytest
+from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 
 from src.api.deps import AdmissionDep, get_llm
 from src.api.errors import ApiError
+from src.api.main import create_app
+from src.api.routes.ask import run_until_gone
 from src.api.schemas import MAX_QUESTION_CHARS, AskResponse
 from src.api.settings import load_settings
 from tests.agent_fixtures import FakeLLM, turn
-from tests.api_fixtures import KEY, app_client, search_turn
+from tests.api_fixtures import (
+    KEY,
+    app_client,
+    ask_then_leave,
+    resources,
+    search_turn,
+)
 
 QUESTION = {"question": "How do I back up DynamoDB?"}
 
@@ -200,3 +211,83 @@ def test_a_failed_call_does_not_put_the_exception_text_in_the_answer(tmp_path, c
         r.headers["X-Trace-Id"] in x and "RuntimeError: boom at /srv/app/secret.py" in x
         for x in logged
     )
+
+
+class Blocking(FakeLLM):
+    """Waits forever inside the model call; records whether it was cancelled."""
+
+    def __init__(self):
+        super().__init__(turn("never"))
+        self.cancelled = asyncio.Event()
+
+    async def call(self, *args, **kwargs):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+
+
+async def test_a_question_whose_client_left_is_cancelled(tmp_path):  # P10
+    server = FakeServer()
+    res = resources(tmp_path, llm=object(), redis=FakeAsyncRedis(server=server))
+    app = create_app(res.settings)
+    app.state.resources = res  # the lifespan is not run: the resources are given
+    model = Blocking()
+    app.dependency_overrides[get_llm] = lambda: model
+    call = ask_then_leave(app, QUESTION)
+    try:
+        await asyncio.wait_for(model.cancelled.wait(), 1.5)
+        await asyncio.wait_for(call, 5)
+        assert (res.slots.running, res.slots.waiting) == (0, 0)
+        # the cancel after the run started settles the floor of patch 40.4: $0.001
+        day = datetime.now(UTC).date().isoformat()
+        spent = FakeRedis(server=server).get(f"aaa:budget:pay-ci:{day}")
+        assert int(spent or 0) == 1_000
+    finally:
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+        await res.teams.close()
+
+
+class GoneRequest:
+    """The part of a Request that `run_until_gone` reads: the client is gone."""
+
+    def __init__(self):
+        self.scope = {"trace_id": "t"}
+
+    async def is_disconnected(self) -> bool:
+        return True
+
+
+async def test_the_run_gets_one_cancel_whatever_cancels_the_request():
+    # a native cancel of the request while the run settles must not cancel the run a second time
+    cancels = 0
+    in_cleanup = asyncio.Event()
+    finish_cleanup = asyncio.Event()
+
+    async def work():
+        nonlocal cancels
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancels += 1
+            in_cleanup.set()
+            try:
+                await finish_cleanup.wait()  # a slow `release`
+            except asyncio.CancelledError:
+                cancels += 1  # a second cancel cut the cleanup
+                raise
+            raise
+
+    caller = asyncio.create_task(run_until_gone(GoneRequest(), work()))
+    await asyncio.wait_for(
+        in_cleanup.wait(), 2
+    )  # the disconnect path cancelled the run once
+    caller.cancel()  # the request itself is cancelled, as uvicorn does on a late shutdown
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    finish_cleanup.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(caller, 2)
+    assert cancels == 1

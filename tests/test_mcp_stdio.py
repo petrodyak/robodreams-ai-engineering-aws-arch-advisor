@@ -82,3 +82,29 @@ def test_mcp_inspect_bad_team_is_one_line(capsys):
     err = capsys.readouterr().err
     assert err.startswith("MCP server did not start:")
     assert "Traceback" not in err
+
+
+def _server_pids() -> list[int]:
+    import os
+    import subprocess
+
+    out = subprocess.run(
+        ["pgrep", "-P", str(os.getpid())], capture_output=True, text=True, check=False
+    ).stdout
+    return [int(p) for p in out.split()]
+
+
+async def test_a_client_whose_server_died_is_not_alive():
+    import asyncio
+    import os
+    import signal
+
+    async with McpTools("data-platform") as mcp:
+        assert mcp.alive
+        for pid in _server_pids():
+            os.kill(pid, signal.SIGKILL)
+        await asyncio.sleep(0.5)
+        registry = mcp.entries([], arch_hashes={})
+        out = await execute("list_architectures", {}, registry, timeout=5)
+        assert out.is_error and out.text == "ERROR: MCP server unavailable"
+        assert not mcp.alive

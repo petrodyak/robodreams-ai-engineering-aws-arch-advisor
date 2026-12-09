@@ -128,19 +128,19 @@ Status: **40.2** = fixed in patch 40.2; **task n** = planned here; **Q n** = nee
 | Id | Sev. | Finding | F | Status |
 |---|---|---|---|---|
 | P1 | Blocker | No restart policy; the stop window is shorter than a running question | — | 40.2 |
-| P2 | High | The Langfuse client is flushed on the event loop at the end of every request | F97 | task 40.5.6 |
-| P3 | High | A dead MCP server is never started again | F43 | task 40.5.1 |
+| P2 | High | The Langfuse client is flushed on the event loop at the end of every request | F97 | done in 40.5 (task 40.5.6) |
+| P3 | High | A dead MCP server is never started again | F43 | done in 40.5 (task 40.5.1) |
 | P4 | High | Redis has no volume: budgets, jobs and the circuit are lost with the container | — | 40.2 |
 | P5 | High | The one alert hears only the provider, resolves while the circuit is open, and its webhook is one attempt | F96 | task 40.6.5 |
 | P6 | Medium | The service's log lines have no time and no level; INFO is dropped | F98 | task 40.6.1 |
 | P7 | Medium | Only admitted requests are traced, logged and counted; nothing scrapes `/metrics`; no counter of cache hits or of degraded answers | F99 | tasks 40.6.2, 40.6.4; Q8 |
-| P8 | Medium | Two replicas or `--workers 2` break the run slots, the jobs and the sandbox without an error | — | task 40.5.3 |
-| P9 | Medium | A provider that hangs costs a request its 90 s and ends as a 200 partial answer; the circuit does not hear it | — | task 40.5.5 |
-| P10 | Medium | (suspected) `/v1/ask` without a stream keeps running after its client is gone | — | task 40.5.4 |
-| P11 | Medium | A team's stores are opened by its first request: a broken file is found by a client, not at the start | — | task 40.5.2 |
+| P8 | Medium | Two replicas or `--workers 2` break the run slots, the jobs and the sandbox without an error | — | done in 40.5 (task 40.5.3) |
+| P9 | Medium | A provider that hangs costs a request its 90 s and ends as a 200 partial answer; the circuit does not hear it | — | done in 40.5 (task 40.5.5) |
+| P10 | Medium | (suspected) `/v1/ask` without a stream keeps running after its client is gone | — | done in 40.5 (task 40.5.4) |
+| P11 | Medium | A team's stores are opened by its first request: a broken file is found by a client, not at the start | — | done in 40.5 (task 40.5.2) |
 | P12 | Medium | Run slots are global (the same as S7c) | — | done in 40.4 (task 40.4.4) |
 | P13 | Med.–Low | The trace file grows without a bound; nothing backs up the SQLite files | — | task 40.6.6 |
-| P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; ranges, total cap, idempotency: done in 40.4 (tasks 40.4.1, 40.4.5, 40.4.6); tasks 40.5.7, 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
+| P14 | Low | A list: per-request synchronous work (= A3); the cost of a cancelled call (= S6); no cap on the whole service's daily spend; `POST /v1/reviews` has no idempotency key; `ApiConfig` checks no ranges (F103); `today: 2026-11-24` is frozen into the system prompt; teams, architectures and seeds are baked into the image; floating base image tags; the image is built on PRs only and never published; a stale compose comment; a slow probe lets a second one through (F83). Five wrong claims of the report | F103, F83 | compose comment and the report: 40.2; ranges, total cap, idempotency: done in 40.4 (tasks 40.4.1, 40.4.5, 40.4.6); done in 40.5 (task 40.5.7); tasks 40.9.1–40.9.3; `today`: Q7; publishing: Q2 |
 
 Count: 40 findings. Fixed by 40.2: S1, P1, P4 and parts of S4, S5, P14. By decision only: A9, and
 parts of S4, S7, S11, P7, P14. Everything else has a task.
@@ -155,7 +155,7 @@ working tree of patch 40.3). L6–L9 are what the review of patch 40.3 found and
 | L1 | Low | A twelve-digit AWS account id that starts with 380 is masked as a phone outside an ARN (`account 380123456789 in us-east-1`, `"Account": "380123456789"`), and so is `id 0123456789`; the README says account ids are not masked | F108 | done in 40.11 (task 40.11.1) |
 | L2 | Low | About one bare ten-digit number in ten passes the taxpayer checksum, epoch seconds included (`event at 1733600007` becomes `<TAX_ID_1>`) | F109 | done in 40.11 (task 40.11.1) |
 | L3 | Medium | `limits.reserve`: when the sum is over the daily limit, the give-back `decrby` runs outside the transaction; a Redis error there turns the 429 into a 503 and leaves the reservation for the rest of the UTC day | F110 | done in 40.4 (task 40.4.7) |
-| L4 | Low | `Jobs.get` reads a stored job with `model_validate_json` unguarded: a record of another shape (after a deploy that changes the answer's schema, within `job_ttl_s`) is a 500 on `GET /v1/jobs/{id}` | F111 | task 40.5.8 |
+| L4 | Low | `Jobs.get` reads a stored job with `model_validate_json` unguarded: a record of another shape (after a deploy that changes the answer's schema, within `job_ttl_s`) is a 500 on `GET /v1/jobs/{id}` | F111 | done in 40.5 (task 40.5.8) |
 | L5 | Low | `src/agent/llm.py`, `src/agent/faults.py` and four test files import `httpx2`, which `pyproject.toml` does not declare (it comes with `anthropic`) | F112 | Q11 |
 | L6 | Low | The exception text of a failed tool reaches a client in the "tools that failed" part of a partial answer (`src/agent/tools.py`, `src/agent/loop.py`); patch 40.3 removed only the text of a failed model call | F104 | task 40.7.7 |
 | L7 | Low | The Ukrainian injection rules refuse normal questions the way the first Russian ones did: "ігнорувати … правил", "завантажити … https://", "забудь … правил" | F105 | done in 40.11 (task 40.11.2) |

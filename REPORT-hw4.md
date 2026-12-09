@@ -339,10 +339,15 @@ seconds (`evals/failover/README.md` has the steps).
   review can carry an `Idempotency-Key`; a value of `config/api.yaml` that cannot work stops the
   start; a reservation over the limit adds nothing, so a failed give-back cannot hold the budget.
   No model call was made for it, and the benchmark numbers of §1–§4 were measured before it.
+- **Patch 40.5** (09.12) keeps the process alive and alone: a dead MCP server is started again;
+  every team's stores are opened at the start; a lease in Redis lets one process run; `/v1/ask`
+  stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and
+  a request it cut off is a 503, not a partial answer; Langfuse sends in the background; a slow
+  probe of the circuit no longer lets a second one through. The HW 3 task set ran three times after it (mean pass rate
+  0.906, no action without permission); the benchmark numbers of §1–§4 were measured before it.
 - **Recorded, not fixed** (the findings table of `docs/hw4-implementation-steps.md`): the
   benchmark counts a failed row as $0 (F87); a cached "not found" answer is not counted as one
-  (F82); a slow probe can let a second one through the circuit (F83); a page opened during the
-  index load needs a reload (F90). F76: the eval runner's SQLite files in a synced folder can
+  (F82); a page opened during the index load needs a reload (F90). F76: the eval runner's SQLite files in a synced folder can
   fail with "readonly database"; the paid runs of this stage ran from a worktree outside it.
 - **The image** is not run on the laptop, which has no Docker. CI built and started it for the
   first time on the pull request of step 39 ([run 47843796762](https://github.com/petrodyak/robodreams-ai-engineering-aws-arch-advisor/actions/runs/47843796762), 07.12): about 11.5 minutes

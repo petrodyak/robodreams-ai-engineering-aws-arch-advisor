@@ -25,7 +25,10 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal, Self
 
+import anyio
 from mcp import Client, StdioServerParameters
+from mcp.shared.exceptions import MCPError
+from mcp_types import CONNECTION_CLOSED
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from src.agent.faults import Fault, faults_for
@@ -135,6 +138,22 @@ class McpTools:
         self._error: BaseException | None = None
         self._client: Any = None
         self._tools: list = []
+        self._broken = False  # a call failed because the connection is closed
+
+    @property
+    def alive(self) -> bool:
+        """False once the owning task has ended or a call met a closed connection.
+
+        The service asks before it reuses a team's client (HW 3, F43): a dead server is replaced
+        instead of answering "unavailable" to every later request of the team.
+        """
+        task = self._task
+        return (
+            task is not None
+            and not task.done()
+            and self._client is not None
+            and not self._broken
+        )
 
     # life cycle --------------------------------------------------------------------------------
 
@@ -228,7 +247,17 @@ class McpTools:
         client = self._client
         if client is None:
             raise ConnectionError("the MCP session is closed")
-        return await client.call_tool(name, args, read_timeout_seconds=timeout)
+        try:
+            return await client.call_tool(name, args, read_timeout_seconds=timeout)
+        except MCPError as error:
+            if (
+                error.error.code == CONNECTION_CLOSED
+            ):  # not a timeout: the server is gone
+                self._broken = True
+            raise
+        except (ConnectionError, anyio.ClosedResourceError, anyio.BrokenResourceError):
+            self._broken = True
+            raise
 
     def entries(
         self,

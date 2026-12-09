@@ -148,3 +148,13 @@ def test_the_example_env_leaves_the_host_names_at_the_local_ones():
     # 127.0.0.1 only, so the default (localhost, 127.0.0.1, [::1]) is what its health check needs
     lines = Path(".env.example").read_text(encoding="utf-8").splitlines()
     assert "ALLOWED_HOSTS=" in lines
+
+
+def test_one_process_and_a_health_check_that_outlasts_the_lease_wait():  # patch 40.5, P8
+    # the lease (30 s) of a killed process is waited for up to 35 s at the next start; a second
+    # worker would take the lease of the first and the start would fail
+    assert "--workers" not in DOCKERFILE
+    start_period = _seconds(
+        _compose()["services"]["api"]["healthcheck"]["start_period"]
+    )
+    assert start_period >= 35 + 30  # the wait, and some of the start itself

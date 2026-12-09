@@ -133,7 +133,9 @@ class Teams:
             return False
         # no entry: its first start is still in progress (the request waits for the lock)
         retry_at = self._retry_at.get(runtime.team, -math.inf)
-        return runtime.mcp is not None or self._clock() < retry_at
+        if runtime.mcp is not None:
+            return runtime.mcp.alive  # a dead server is replaced by `get` (F43)
+        return self._clock() < retry_at
 
     def seed_hash(self, team: str) -> str:
         """The hash of the team's seed as read at the start: part of the cache key (spec §8)."""
@@ -150,27 +152,62 @@ class Teams:
             runtime = self._runtimes.get(team)
             if self._settled(runtime):  # a request ahead in the lock settled it
                 return runtime
-            if runtime is None:
-                seed = self._seeds.get(team)
-                if seed is None:  # a team no key names (tests)
-                    seed = load_seed(team, self._seed_dir)
-                store = Store(self.settings.api.var_dir / f"{team}.db")
+            if runtime is not None and runtime.mcp is not None:
+                # its server died: close the old client (its error must not stop the request) and
+                # start a new one now; there is no cool-down, nothing failed to start (F43)
+                dead, runtime.mcp = runtime.mcp, None
+                self._retry_at.pop(team, None)
                 try:
-                    apply_seed(store, seed)
-                except BaseException:
-                    store.close()
-                    raise
-                approvals = ApprovalStore(
-                    self.settings.api.var_dir / f"{team}.approvals.db"
-                )
-                runtime = self._runtimes[team] = TeamRuntime(
-                    team, store, None, approvals
-                )
+                    await dead.close()
+                except Exception as error:  # noqa: BLE001 - the new server is started anyway
+                    log.warning("closing the dead MCP server of %s: %s", team, error)
+            if runtime is None:
+                runtime = self._new_runtime(team)
             # the first request, or a server that did not start and whose cool-down is over
             runtime.mcp = await self._start_mcp(team)
             if runtime.mcp is None:
                 self._retry_at[team] = self._clock() + MCP_RETRY_S
             return runtime
+
+    def _new_runtime(self, team: str) -> TeamRuntime:
+        seed = self._seeds.get(team)
+        if seed is None:  # a team no key names (tests)
+            seed = load_seed(team, self._seed_dir)
+        store = self._guard(team, self._path(team, "db"), Store)
+        try:
+            apply_seed(store, seed)
+        except BaseException:
+            store.close()
+            raise
+        # lazy as before: `get` creates no approvals file; `open_all` opens it at the start
+        approvals = ApprovalStore(self._path(team, "approvals.db"))
+        runtime = self._runtimes[team] = TeamRuntime(team, store, None, approvals)
+        return runtime
+
+    def _path(self, team: str, suffix: str) -> Path:
+        return self.settings.api.var_dir / f"{team}.{suffix}"
+
+    @staticmethod
+    def _guard(team: str, path: Path, open_file: Callable[[Path], Any]) -> Any:
+        """Open one database file; a failure names the team and the file (P11)."""
+        try:
+            return open_file(path)
+        except Exception as error:
+            raise RuntimeError(
+                f"team {team}: the database {path} cannot be opened: {error}"
+            ) from error
+
+    async def open_all(self) -> None:
+        """Open the stores of every team a key names, so a broken file stops the start and not
+        the first request of its team. The MCP servers stay lazy (`get` starts them)."""
+        try:
+            for team in self._seeds:
+                if team not in self._runtimes:
+                    approvals = self._new_runtime(team).approvals
+                    self._guard(team, approvals.path, lambda _p, a=approvals: a.open())
+        except BaseException:
+            await self.close()  # what was opened before the broken one
+            raise
 
     async def _start_mcp(self, team: str) -> Any:
         mcp = self._factory(team)
@@ -266,6 +303,8 @@ class Resources:
     health: Any = None  # alerts.ProviderHealth: every model call's outcome (§11)
     alert: Any = None  # alerts.Alert over the same window
     alert_task: Any = None  # the lifespan's task that evaluates the alert
+    lease: Any = None  # lease.Lease: one process at a time (patch 40.5)
+    lease_task: Any = None  # the lifespan's task that renews it
     # the conversations with a request in progress (step 41, design §5.4)
     taken: Taken = field(default_factory=Taken)
 
@@ -467,6 +506,9 @@ class Admission:
     run_started: bool = (
         False  # the run took its slot: a cancel after it pays the floor (40.4)
     )
+    # the hold of the circuit's half-open probe this request took, until it reports (F83): `release`
+    # gives it back, so a refused, cancelled or failed request does not hold the next one off
+    probe_token: str | None = None
     # step 41: the conversation the request starts or continues; None: neither (D48)
     conversation: Conversation | None = None
     # set once the follow-up holds its conversation; `close` frees it
@@ -654,6 +696,15 @@ def _cancelled(error: BaseException | None) -> bool:
     return isinstance(error, asyncio.CancelledError | anyio.get_cancelled_exc_class())
 
 
+async def _give_back_the_probe(adm: Admission, res: Resources) -> None:
+    """A request that took the probe and ended without `record` frees it; once, shielded."""
+    token, adm.probe_token = adm.probe_token, None
+    if token is None:
+        return
+    with anyio.CancelScope(shield=True):
+        await circuit_of(res).release_probe(token)
+
+
 async def release(
     adm: Admission, res: Resources, error: BaseException | None = None
 ) -> None:
@@ -669,6 +720,7 @@ async def release(
     the rate limit only. A request cancelled before its run (waiting for a slot, a cache hit)
     settles what it spent, as a finished one does.
     """
+    await _give_back_the_probe(adm, res)
     if adm._settled or adm.reservation is None:
         return
     adm._settled = True
@@ -852,19 +904,39 @@ def _unmasked(adm: Admission, response: AskResponse) -> AskResponse:
 # the fallback (spec §12) -----------------------------------------------------------------------------
 
 
+def _only_waited(run: AgentRun) -> bool:
+    """A run that stopped on its time limit, on a provider failure, with no model call completed.
+
+    Its calls hung until `max_seconds` took them: the provider never answered (P9). The failure is
+    the one the alert window counts (`provider_failure`: timeout, rate limit, overload,
+    connection), so the circuit and the alert agree; a time limit with no provider failure behind
+    it is not an outage.
+    `state.steps` counts the calls that returned; with any, the run is a partial answer.
+    """
+    result = run.result
+    return (
+        result.stop == "max_seconds"
+        and provider_failure(result) is not None
+        and result.state.steps == 0
+    )
+
+
 async def _circuit_hears(circuit: Circuit, adm: Admission, run: AgentRun) -> None:
     """How the run's model calls ended: one count per call after its retries (§12).
 
     A run that stopped on the provider's failure is that failure only, also when calls before it
     returned: those calls happened before the outage, and their success would close a circuit that
     other requests opened meanwhile, or one this run was the probe of (step 36 review, I1). A run
-    whose calls all returned is a success.
+    whose calls all returned is a success. A run that only waited for the model (P9) is a provider
+    failure too, so `provider_failure` already covers it: P9 changed the response, not this count.
     """
     now = time.time()
     if provider_failure(run.result) is not None:
         await circuit.record(False, now=now)
+        adm.probe_token = None  # the failure re-opened it and cleared the hold
     elif adm.trace.line["model_calls"]:
         await circuit.record(True, now=now)
+        adm.probe_token = None  # the success closed it
 
 
 async def _stored_answer(adm: Admission) -> tuple[Any, AskResponse | None]:
@@ -933,7 +1005,9 @@ async def handle_ask(
             )
         circuit = circuit_of(res)
         run: AgentRun | None = None
-        if await circuit.allow(now=time.time()):
+        state = await circuit.acquire(now=time.time())
+        adm.probe_token = circuit.probe_token if state == "probe" else None
+        if state != "open":
             max_runs = res.settings.limits_for(adm.caller.name).max_runs
             async with res.slots.slot(adm.caller.name, max_runs):
                 adm.run_started = True
@@ -959,6 +1033,8 @@ async def handle_ask(
                 await _bump(adm, res)
             _refuse_a_failed_call(adm, failed)
             outage = classify(failed) == "outage"
+        elif run is not None and _only_waited(run):
+            outage = True
         if outage:
             hit, stored = await _stored_answer(adm)
             choice = after_failure(run, hit if stored is not None else None)
