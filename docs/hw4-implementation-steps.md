@@ -103,7 +103,7 @@ the plan under the same number.
 | 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | ✅ PR #87 (4745f98) |
 | 40.13 | Patch: add and edit an architecture from the page (D49, ADR-0020). `PUT /v1/architectures/{id}` writes an architecture of the caller's team to a second registry folder on the volume, read by the team's MCP server after the shipped ones; a form at `/architecture`, `New` and `Edit` on the main page; texts checked for instructions and stored masked; a shipped id never overwritten, ten added ones a team; the sandbox's moved away at a restart | `hw4-patch-40.13-edit-architecture` | — | 10.12 | ✅ PR #90 (20c2f12) |
 | 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | ✅ PR #88 (b586609) |
-| 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | 🔄 PR pending |
+| 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | 🔄 PR #91 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1791,7 +1791,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 ### Patch 40.15 — a result survives a reload and can be saved
 
 - **Branch:** `hw4-patch-40.15-result-survives-reload`, cut from `hw4` at 20c2f12 (the merge of
-  PR #90). The same PR sets the status rows of 40.6, 40.12, 40.13 and 40.14 to their merge
+  PR #90); PR #91. The same PR sets the status rows of 40.6, 40.12, 40.13 and 40.14 to their merge
   commits (PR #89 852f2fd, PR #87 4745f98, PR #90 20c2f12, PR #88 b586609).
 - **Why:** Petro ran a review of an architecture he had added (`my-arch`, six findings), pressed
   F5 and the result was gone (09.12: "якщо перезапустити сторінку (F5) то цей результат зникає.
