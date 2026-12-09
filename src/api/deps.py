@@ -70,6 +70,8 @@ async def get_caller(request: Request, res: ResourcesDep) -> Caller:
                 res.redis, f"fail:{host}", api.failed_keys_per_minute, now=now
             )
         raise
+    # the middleware's line names the key (patch 40.6); a refused key never gets here
+    request.scope["key_name"] = caller.name
     # never below the key's own rate: the bucket of every route must not cut the `bench` key's 600
     # a minute of `/v1/ask` down to 120 (review of patch 40.4)
     every_route = max(
@@ -108,6 +110,7 @@ async def get_admission(
         res=res,
         endpoint=request.url.path,
         trace_id=trace_id_of(request),
+        scope=request.scope,
         use_cache=True,  # a question; a review job (step 33) never reads the cache
         # step 41 (D48): refused here too, so a 404 or 409 is a status on the stream as well
         new_conversation=body.new_conversation,

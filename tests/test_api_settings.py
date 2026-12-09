@@ -32,6 +32,7 @@ def test_config_api_yaml_loads_with_the_values_of_the_plan():
     assert (api.circuit_failures, api.circuit_open_s) == (3, 30)
     assert (api.alert_window_s, api.alert_min_calls) == (300, 5)
     assert (api.alert_failure_share, api.alert_every_s) == (0.2, 30)
+    assert (api.alert_error_share, api.alert_min_requests) == (0.2, 5)
     assert api.var_dir == Path("var/api")
     assert api.max_conversation_turns == 20  # step 41, design §5.1
 
@@ -189,6 +190,9 @@ BAD_VALUES = [
     ("alert_failure_share", 0),
     ("alert_failure_share", 1.5),
     ("alert_every_s", 0),
+    ("alert_error_share", 0),
+    ("alert_error_share", 1.5),
+    ("alert_min_requests", 0),
     ("daily_usd_total", 0),
     ("cancelled_call_usd", -0.001),
     ("requests_per_minute_all", 0),

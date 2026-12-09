@@ -98,7 +98,8 @@ the plan under the same number.
 | 40.11 | Patch: guardrail precision, unit 40.11 of the plan after the review. Task 40.11.1 (done): a Ukrainian phone needs a code of the numbering plan and may start with `00380`; a taxpayer number is read with the word before it (label, time word), never ten equal digits or a birth after today. Task 40.11.2 (done): the Ukrainian injection rules have the form of the Russian ones (an imperative and words about the assistant's own text), the guardrail eval is 21 of 26 attacks and 0 of 54 normal requests. Task 40.11.3 (done): a character that NFKC writes as more than four is read as a space, so the injection check reads at most four times the text and nothing is cut | `hw4-patch-40.11-guardrail-precision` | — | 10.12 | ✅ PR #83 (4faa490) |
 | 40.4 | Patch: limits that hold, unit 40.4 of the plan after the review. A request cancelled during a model call settles at least $0.001 (F95); every route with a key and every refused key is rate-limited; a key holds at most its share of the run and job slots; all keys together spend at most $5 a day; `Idempotency-Key` on `POST /v1/reviews`; `config/api.yaml` refuses values that cannot work (F103); a reservation over the limit adds nothing (F110) | `hw4-patch-40.4-limits` | — | 10.12 | ✅ PR #84 (643ec2d) |
 | 41 | A conversation over the API (D48, replacing D28): `new_conversation` / `conversation_id`, the history, the labels and the architectures read kept in the team's database, a follow-up box on the page; closes F42 | `hw4-step-41-conversation` | — | 10.12 | ✅ PR #85 (bef282f) |
-| 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | 🔄 PR #86 |
+| 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | ✅ PR #86 (bfe16b9) |
+| 40.6 | Patch: seen from outside, unit 40.6 of the plan after the review. The service's log lines have a time and a level (F98); every request writes one JSON log line and is counted by route (F99); a rate-limited request writes no trace line (Q6); cache hits and degraded answers are counted; a second alert for the service's own failures, the provider alert held while the circuit is open, the webhook tried three times (F96); a trace file per day and `make backup` | `hw4-patch-40.6-observability` | — | 10.12 | 🔄 PR #87 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1460,6 +1461,68 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   release of 40.5.3 and the one assertion of 40.5.5, each named above.
 - **The benchmark** of `REPORT-hw4.md` §1–§4 was measured before the unit; it is not re-run.
 
+### Patch 40.6 — seen from outside
+
+- **Branch:** `hw4-patch-40.6-observability`, cut from `hw4` at bfe16b9 (the merge of PR #86);
+  PR #87.
+- **Plan:** unit 40.6 of `docs/superpowers/plans/2026-12-08-hw4-review-follow-up.md`, tasks
+  40.6.1–40.6.6 (A4, P5, P6, P7, P13, S7a; F96, F98, F99). Petro's "ok" on the task list, 09.12
+  ("Так, починай 40.6"), and his answers of 09.12: Q6, a rate-limited request writes no trace line
+  (`blocked_by_guardrail` and `budget_exhausted` keep theirs); Q8, the README says nothing scrapes
+  `/metrics` and the alert loop in the process is the watcher. `src/agent/tracing.py` changes only
+  by an option that is off by default, so the CLI and the task set write what they wrote: no paid
+  gate. `evals/bench/` and `evals/guardrails/` are not on the path filter of `evals.yml`.
+- **Task 40.6.1** (P6, F98). `configure_logging()`: a handler on the loggers `src` and `api.alert`,
+  `time LEVEL logger message`, level INFO, removed at the stop. The JSON request line keeps its own
+  handler and is printed once.
+- **Task 40.6.2** (A4, P7, F99). The outermost middleware counts every response in
+  `aaa_http_requests_total{route,method,status}` and `aaa_http_request_seconds{route}` and writes
+  one JSON log line for a request that has no admission (a request with one keeps its richer
+  line). `route` is the matched template with its `/v1` prefix (FastAPI 0.165 keeps it in
+  `scope["fastapi"]["effective_route_context"]`, an internal field; a test fails if the prefix is
+  lost) or `unmatched`; `method` is one of seven or `other`, so no client text becomes a label. A
+  client that left is 499, a bug 500, each counted once. One existing test changed how it finds
+  its line, not what it expects: `test_a_job_redis_could_not_record_is_logged_as_the_503_the_client_got`
+  (`tests/test_api_trace.py`) now sees a second line, the `GET /metrics` it reads, and picks the
+  POST's line by its trace id.
+- **Task 40.6.3** (S7a, Q6). The rate check runs before the trace and the Langfuse trace are
+  opened; a 429 gets the middleware's log line and its counts, and admitted requests keep their
+  `rate_limit` stage first. Three existing tests asserted the 429's trace line and now assert its
+  log line and count, every other assertion kept (Q6):
+  `test_ask_over_the_limit_is_429_and_calls_no_model`,
+  `test_a_request_over_its_rate_is_refused_before_the_injection_check` (`tests/test_api_limits.py`)
+  and `test_a_rate_limited_request_writes_a_line_with_stop_rate_limited` (`tests/test_api_trace.py`,
+  renamed `test_a_rate_limited_request_logs_its_429_and_writes_no_trace_line`). The `total` stage
+  of an admitted request no longer covers the rate check (one Redis round trip).
+- **Task 40.6.4** (P7). `aaa_cache_hits_total{endpoint,kind}` (`fresh`, or `stale` when the
+  fallback serves an entry past its TTL) and `aaa_degraded_total{choice}` (`partial`, `cached`,
+  `unavailable`).
+- **Task 40.6.5** (P5, F96). A second alert, `service_error_rate`, over the responses of the `/v1/`
+  routes in five minutes (`alert_error_share: 0.2`, `alert_min_requests: 5`): a 500, and a 503 other
+  than `busy` (load shedding), `provider_unavailable` (the provider alert's) and `not_ready` while
+  the index is still loading; `not_ready` from Redis down or a failed index load counts. The error
+  code reaches the middleware on the request's scope. The provider alert does not resolve while
+  the circuit is open. The webhook is tried three times, 1 s and 3 s apart; three failures are one
+  ERROR line, and the file is the record. Two existing tests changed: the plan values of
+  `test_config_api_yaml_loads_with_the_values_of_the_plan` gained the two new fields, and the
+  webhook test passes a sleep that does not wait (its assertions unchanged).
+- **Task 40.6.6** (P13). The service writes `var/traces/api-YYYY-MM-DD.jsonl` (UTC, chosen per
+  line); the CLI's file is unchanged. The bench report, the guardrail live check and
+  `scripts/demo_scenario.py` read every day's file and the old `api.jsonl`. `make backup` copies
+  every `var/api/*.db` with SQLite's online backup into `var/backup/<date>/`; the README gives the
+  nightly cron line and the command that removes old trace files (nothing deletes them).
+- **Review of the unit** (a fresh agent on the most capable model, 09.12; no Critical). Fixed: the
+  service window counted every response, so the health check of compose (every 10 s) diluted it
+  (it counts the `/v1/` routes only); `not_ready` was left out also when Redis was down or the
+  index had failed (my ruling of task 40.6.5, amended); the alert lines had no time or level; the
+  text of what to do still named the codes the alert does not count; five rate-limit tests could
+  fail at a minute boundary (they seed the next minute too); stale README and spec lines. Left as
+  F120 (failures the service alert cannot see) and F121 (a dead webhook delays the loop).
+- **Tests:** 2215 before the unit, 2258 after it. Existing tests changed: the four named
+  above under 40.6.2 and 40.6.3, the two under 40.6.5, and the five rate-limit tests, which seed
+  one more key (no expected value changed). Three tests written in this unit for task 40.6.5
+  changed in the review's fixes, for the window and `not_ready` rules above. No paid run.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1520,10 +1583,10 @@ it or the reason it stays open.
 | F93 | The reason of a rejection (`POST /v1/approvals/{id}`) is stored and shown to the model in later requests of the team, and it passes neither the injection check nor a mask: `Reason` checks its length and control characters only (`src/api/schemas.py`). The spec's threat table names the question and the retrieved documents as the untrusted content, not the reason | review of 07.12 (security) | — | fixed in patch 40.3 (PR #82): a reason that reads as an instruction is refused, a reason that passes is stored masked, and the threat table of spec §10 names it |
 | F94 | A request body has no size limit, and FastAPI reads and parses it before the key is checked: a large body costs memory also to a caller with no key | review of 07.12 (security) | — | fixed in patch 40.3 (PR #82): 413 `payload_too_large` over 64 KB, before the key is read |
 | F95 | A model call cut off by a client that left settles to $0 (the README's "soft edge"), so a client that opens streams and leaves is held by the rate limit, not by the daily budget | review of 07.12 (security) | — | fixed in patch 40.4 (PR #84), task 40.4.2: a request cancelled after its run took a slot settles at least `cancelled_call_usd` ($0.001). Left soft: a model call cut off by the run's own `max_seconds` (`DeadlineExceeded` in `src/agent/loop.py`) reads no usage and settles nothing for that call |
-| F96 | The one alert hears the provider only: Redis down (every question is 503), an index that did not load, a rising share of 500 are not alerted; the webhook is one attempt with no retry | review of 07.12 (production readiness) | — | open |
+| F96 | The one alert hears the provider only: Redis down (every question is 503), an index that did not load, a rising share of 500 are not alerted; the webhook is one attempt with no retry | review of 07.12 (production readiness) | — | fixed in patch 40.6 (PR #87), task 40.6.5: a second alert, `service_error_rate`, over the `/v1/` responses (500, and 503 other than `busy`, `provider_unavailable` and `not_ready` while the index loads); the provider alert does not resolve while the circuit is open; the webhook is tried three times. Left: F120, F121 |
 | F97 | With the Langfuse keys set, the end of every trace calls `client.flush()` on the event loop (`src/agent/tracing.py`), a refused request included; how long it blocks was not measured | review of 07.12 (production readiness, security) | — | fixed in patch 40.5 (PR #86), task 40.5.6: the service builds its sink with `flush_each=False` (Langfuse sends in the background) and flushes once, at the stop, in a worker thread, after the jobs and the teams are closed; the CLI and the eval runner keep the flush at the end of every trace |
-| F98 | The service's own log lines (logger `src.api`) have no time, level or logger name, and its INFO lines are dropped: only `api.request` has a handler | review of 07.12 (production readiness) | — | open |
-| F99 | A job's status, the approvals, a decision on one and the list of architectures write no trace line, no request log line and no request metric: all three are written by the admission, which these routes do not have. The decision on an approval is the one route that writes a finding | review of 07.12 (production readiness, architecture) | — | open: stated in the README and `REPORT-hw4.md` §6 by patch 40.2 |
+| F98 | The service's own log lines (logger `src.api`) have no time, level or logger name, and its INFO lines are dropped: only `api.request` has a handler | review of 07.12 (production readiness) | — | fixed in patch 40.6 (PR #87), task 40.6.1: a handler on `src` and on `api.alert`, `time LEVEL logger message`, level INFO |
+| F99 | A job's status, the approvals, a decision on one and the list of architectures write no trace line, no request log line and no request metric: all three are written by the admission, which these routes do not have. The decision on an approval is the one route that writes a finding | review of 07.12 (production readiness, architecture) | — | fixed in patch 40.6 (PR #87), task 40.6.2: the outermost middleware writes one JSON log line for a request that has no admission and counts every response in `aaa_http_requests_total{route,method,status}`. These routes still write no trace line (they have no stages) |
 | F100 | `src/api/runs.py` holds the container, the team registry, the admission and the run, with three import cycles hidden under `TYPE_CHECKING` (`approvals`, `cache`, `failover`); the admission is the tracer's context manager entered by hand and closed from four places, the common cause of F74, F80 and F81 | review of 07.12 (architecture) | — | open: a move of code with no change of behaviour |
 | F101 | `run_agent` builds an `AgentSession` for every request without `rag_cfg` and `supersedes`, so its constructor reads `config/rag.yaml` and the supersedes file and scans every chunk for best-practice ids on the event loop each time | review of 07.12 (architecture, production readiness) | — | open: the cost was read from the code, not measured |
 | F102 | The two ways to reject have diverged: the API resolves an open finding only of the approval's architecture version (`src/api/approvals.py`), the CLI's `/reject` of any version (`src/agent/session.py`). The best-practice id pattern is `{2,7}` letters in `critic.py` and `{3,7}` in `findings.py` and `search_tool.py` | review of 07.12 (architecture) | — | open |
@@ -1544,6 +1607,8 @@ it or the reason it stays open.
 | F117 | Numbers that are still masked and are no personal data: a ten-digit value after a word that is no time word (`snapshot_id=3184710691`, a CSV value, the second of two values after one key, a value passed to the trace apart from its key); a label more than 20 characters before the number loses to a time word; and, older than the unit, phone-like runs (`subnet-0671234567`, `ami-0671234567`, `price 0.0671234567 USD`, `ISBN-10: 0596007124`) | review of patch 40.11 | — | open: the first follows from "a real number missed is worse than a number masked" (Petro, 08.12); the phone-like runs need a rule of their own |
 | F118 | A repeat of an `Idempotency-Key` that arrives while the first request is still in its admission gets 202 with the first job's id and `queued`, before that job's record exists; if the first is then refused, the id is never a job and the poll is 404 | patch 40.4 (PR #84), task 40.4.6 | — | open: a client that polls a 404 posts again with the same key and is admitted, as the mark is gone; a lock over the whole admission was not built for a window of milliseconds |
 | F119 | When a run ignores its cancel for longer than `STOP_WAIT_S`, the backstop of `get_admission` (`abandon`) settles the admission while the run still goes on: it gives the circuit's probe back, so a second probe can start beside the first, and it settles what was spent without the floor of patch 40.4 (`cancelled_call_usd`). `/v1/ask` without a stream can now reach it too (task 40.5.4); it is logged | final review of patch 40.5, 09.12 | — | open: rare (a run that does not stop within 5 s of its cancel) |
+| F120 | The service alert counts HTTP responses, so two failures are never in it: a bug inside a stream's run (a 200 with an SSE `internal` event) and a review job that fails after its 202 | final review of patch 40.6, 09.12 | — | open: the trace line and the request log line still have both |
+| F121 | A dead alert webhook costs up to ≈ 19 s per event (three attempts with a 5 s timeout, 1 s and 3 s apart) inside the alert loop: the other alert's evaluation of that round waits for it. Nothing is lost: the log and the file are written first | review of task 40.6.5, 09.12 | — | open |
 
 ## 7. Risks
 

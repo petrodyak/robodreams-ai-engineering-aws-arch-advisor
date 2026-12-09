@@ -521,3 +521,26 @@ def test_a_failed_flush_is_logged_not_raised(tmp_path: Path, caplog):
 
     Tracer(tmp_path / "chat.jsonl", langfuse=LangfuseSink(Down())).flush()
     assert "langfuse is down" in caplog.text
+
+
+def test_a_line_after_midnight_goes_to_the_next_file(tmp_path: Path):
+    """The service's trace is one file per UTC day, chosen when the line is written (P13)."""
+    clock = [datetime(2026, 12, 8, 23, 59, 58, tzinfo=UTC)]
+    tracer = Tracer(tmp_path / "api.jsonl", daily=True, now=lambda: clock[0])
+    with tracer.request(1, "before", META):
+        pass
+    clock[0] = datetime(2026, 12, 9, 0, 0, 2, tzinfo=UTC)
+    with tracer.request(2, "after", META):
+        pass
+    first = tmp_path / "api-2026-12-08.jsonl"
+    second = tmp_path / "api-2026-12-09.jsonl"
+    assert json.loads(first.read_text())["question"] == "before"
+    assert json.loads(second.read_text())["question"] == "after"
+    assert not (tmp_path / "api.jsonl").exists()
+
+
+def test_without_daily_the_file_is_exactly_the_path_given(tmp_path: Path):
+    path = tmp_path / "api.jsonl"
+    with Tracer(path).request(1, "q", META):
+        pass
+    assert path.exists() and [p.name for p in tmp_path.iterdir()] == ["api.jsonl"]

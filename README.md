@@ -943,34 +943,40 @@ FastAPI's own 422 (`{"detail": [...]}`).
   included: a person reads it before anything is written. What the input check misses is limited in code all the same: retrieved
   text is data (ADR-0011), and the critic checks the answer's citations and numbers.
 - **Observability** (spec §11).
-  - *Trace.* Every question, stream and review job writes one line to `var/traces/api.jsonl` (mirrored to Langfuse when its
-    keys are set) under the id of its `X-Trace-Id` header, refusals included. Its `stages` list
+  - *Trace.* Every question, stream and review job writes one line to the day's file `var/traces/api-YYYY-MM-DD.jsonl` (UTC, chosen when the line is written; mirrored to Langfuse when its
+    keys are set) under the id of its `X-Trace-Id` header, refusals included (except a 429 `rate_limited`, which
+    writes no trace line: a flood must not write one line per request). Its `stages` list
     says where the time went, each with its start and duration in milliseconds and its decision:
     `rate_limit`, `guard_input` (masks made, blocked), `cache` (hit), one `model` per call (tokens,
     cost, time to first token, attempts, backoff), one `tool` per call (a search split into
     `embed_ms`, `retrieve_ms`, `rerank_ms`), `critic`, `guard_output` (links removed), `total`.
     Lines written before step 35 have no `stages`; the readers do not need it.
-  - *Log.* One JSON line per question, stream and review job on standard output (logger
-    `api.request`): trace id, key name, endpoint, status, duration, cost, stop reason. No question
-    and no answer. A job's status, the approvals, a decision on one and the list of architectures
-    write no trace line and no log line of this kind; uvicorn's access log has them.
+  - *Log.* One JSON line per request on standard output (logger `api.request`), on every route.
+    A question, stream and review job: trace id, key name, endpoint, status, duration, cost, stop
+    reason; no question and no answer. Any other request (a job's status, the approvals, the list
+    of architectures, a refused key, a 429 `rate_limited`, a 404, `/metrics`) writes a shorter line from the outermost
+    middleware: trace id, method (GET, HEAD, POST, PUT, PATCH, DELETE or OPTIONS, else `other`), route template (or `unmatched`), status, `ms`, and `key` when a
+    key resolved. These write no trace line.
   - *Metrics.* `GET /metrics` (no key) in the Prometheus text format, by the four signals:
     latency (`aaa_request_seconds`, `aaa_ttft_seconds`, `aaa_stage_seconds`), traffic
-    (`aaa_requests_total`, `aaa_tokens_total`, `aaa_cost_usd_total`), errors
+    (`aaa_requests_total`, `aaa_tokens_total`, `aaa_cost_usd_total`, and for every route
+    `aaa_http_requests_total` by route template, method and status with `aaa_http_request_seconds`), errors
     (`aaa_provider_errors_total` by 429 / 5xx / timeout, `aaa_guardrail_blocks_total` by rule
     family, `aaa_answers_total` by stop reason, `aaa_not_found_answers_total`,
-    `aaa_internal_errors_total`), saturation (`aaa_rejections_total`, `aaa_budget_used_share` per
+    `aaa_internal_errors_total`), the cache and the degraded mode (`aaa_cache_hits_total` by endpoint and `kind`, `fresh` inside the TTL or `stale` past it; `aaa_degraded_total` by `choice`: `partial`, `cached`, `unavailable`), saturation (`aaa_rejections_total`, `aaa_budget_used_share` per
     key name, and `key="*"` for all keys against `daily_usd_total`, `aaa_runs`, `aaa_jobs`, `aaa_circuit_open`). The counters live in the process and
     start from zero at a restart. A "not found" answer is one after searches that found nothing in
     the high relevance band, the critic's own rule. A refusal before the key is known (401, 422)
-    is not counted: it has no trace; uvicorn's access log has it.
+    has no admission series, but is counted in `aaa_http_requests_total` and has a log line.
   - *The alert* — model calls failing:
 
     | | |
     |---|---|
     | Condition | more than 20 % of the model calls of the last five minutes failed, with at least five calls in them (`config/api.yaml`); evaluated every 30 s; it fires once when this becomes true and writes one `resolved` line when it clears |
     | What counts | each model call once, after its retries; a failure is the provider's (429, 5xx, a timeout, a broken connection, or its timeouts using up the request's time); a refused model key or a bug is not |
-    | Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set |
+    | The service alert | a second alert, `condition: "service"` (alert `service_error_rate`): more than 20 % of the HTTP responses of the last five minutes failed, with at least five of them (`alert_error_share`, `alert_min_requests`; in this alert's line `calls` counts responses). Only the API's own responses (routes under `/v1/`) are in its window: `/healthz`, `/metrics`, the page and 404s are not. Failed: a 500, or a 503 whose code is not `busy` (load shedding), `provider_unavailable` (the provider alert's job) or `not_ready` while the index is still loading (it would fire at every start); a 503 `not_configured` counts, and so does a `not_ready` after start-up (Redis down, or the index failed to load); a 499 does not; same sinks and same once-only rule. Nothing scrapes `/metrics`: this in-process loop is the watcher |
+    | While the circuit is open | a firing provider alert does not resolve: an open circuit makes no calls, so the window empties on its own; the loop asks the circuit before each evaluation |
+    | Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set (three attempts, 1 s and 3 s apart; if all fail: one ERROR line in the service log, the file stays the record). Every line has a `condition`, `provider` or `service` |
     | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker, below); if it lasts, raise `cache_ttl_s` and tell the clients. The `resolved` line says the window no longer meets the condition: on a quiet service that can happen while the provider is still down (while the circuit is open only its probes are model calls, and with no request there is no probe). The next question is the probe: its answer, or a new `firing` line, says whether it is over |
 - **Fallback** (spec §12, `src/api/failover.py`). A model call that fails with a 429, a 5xx, a
   timeout or a broken connection is retried with backoff as in HW 3. When the retries are spent the
@@ -1003,6 +1009,25 @@ FastAPI's own 422 (`{"detail": [...]}`).
   again; only the dependency layer is reused locally, and CI keeps no layer cache, so every run
   of the `image` workflow pays the full build. Without the warm index, `make serve` on a clean clone builds it at start
   (102 s on the author's laptop, Apple silicon).
+- **Operations** (patch 40.6).
+  - *Trace files.* The service writes one file per UTC day, `var/traces/api-YYYY-MM-DD.jsonl`; the
+    CLI's trace (`var/traces/<date>.jsonl`) and the evals' are unchanged. Nothing deletes a trace
+    file. To remove the files older than 30 days (change `+30`), by hand or from cron:
+
+    ```bash
+    find var/traces -name 'api-*.jsonl' -mtime +30 -delete
+    ```
+
+    The benchmark report, the guardrail live check and `scripts/demo_scenario.py` read every
+    `api-*.jsonl` next to the file they are given, and the old single `api.jsonl` too.
+  - *Backup.* `make backup` copies every team database (`var/api/*.db`, or `VAR_DIR`) with SQLite's
+    online backup into `var/backup/<date>/`, a consistent snapshot while the service runs (only
+    committed data; a plain `cp` of a database in WAL mode may not open). Run it nightly from cron
+    and copy the folder off the machine; the folder is in `var/`, which Git ignores:
+
+    ```cron
+    15 2 * * *  cd /path/to/checkout && make backup >> var/backup.log 2>&1
+    ```
 
 ## Known limits (stage 1)
 

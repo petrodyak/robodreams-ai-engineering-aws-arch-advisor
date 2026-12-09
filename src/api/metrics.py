@@ -8,13 +8,21 @@ one) and `GET /metrics` renders them. What moves them:
   token, each stage), traffic (requests by endpoint and status, tokens, dollars), errors (answers
   by stop reason, "the corpus has nothing" answers, guardrail blocks, internal errors) and the
   rejections of saturation (rate limit, budget, no free run slot).
+- `http` counts every HTTP response by the route's template, method and status, and times it
+  (patch 40.6): the outermost middleware calls it, so a job poll, a refusal of the key, a 404 and
+  `/metrics` itself are in it too. The `aaa_requests` series above stay the admissions' own.
+- `cache_hit` and `degraded_choice` are called by `handle_ask` (patch 40.6): a cached answer served
+  (at the admission, or by the outage fallback, `stale` when past its TTL) and each decision of
+  the fallback (partial, cached, unavailable). They are not in the trace line, so they are called
+  where the request is answered.
 - `model_error` counts a provider failure by kind (429, 5xx, timeout); the alert's `ProviderHealth`
   calls it, once per model call after its retries (step 35.3).
 - `set_gauges` is called by `GET /metrics` before it renders: runs in progress and waiting, jobs,
   the circuit (step 36), the share of each key's daily budget used today.
 
 No label holds a key, a question or a trace id: the labels are the endpoint's path, the status,
-the stage, the stop reason, the rule family, the error code and kind, and the key's name.
+the stage, the stop reason, the rule family, the error code and kind, and the key's name. The
+`route` of the HTTP series is the template (`/v1/jobs/{job_id}`) or `unmatched`, never the raw path.
 """
 
 import anthropic
@@ -82,7 +90,20 @@ class Metrics:
             buckets=STAGE_BUCKETS,
             registry=r,
         )
+        self.http_seconds = Histogram(
+            "aaa_http_request_seconds",
+            "HTTP request duration by route template, every route",
+            ["route"],
+            buckets=REQUEST_BUCKETS,
+            registry=r,
+        )
         # traffic
+        self.http_requests = Counter(
+            "aaa_http_requests",
+            "HTTP responses by route template, method and status, every route",
+            ["route", "method", "status"],
+            registry=r,
+        )
         self.requests = Counter(
             "aaa_requests",
             "Requests by endpoint and status",
@@ -123,6 +144,19 @@ class Metrics:
         )
         self.internal_errors = Counter(
             "aaa_internal_errors", "Requests that ended in a bug (500)", registry=r
+        )
+        # the cache and the degraded mode (patch 40.6): how often the stored answer saved a request
+        self.cache_hits = Counter(
+            "aaa_cache_hits",
+            "Answers served from the cache: fresh (inside its TTL) or stale (past it, in an outage)",
+            ["endpoint", "kind"],
+            registry=r,
+        )
+        self.degraded = Counter(
+            "aaa_degraded",
+            "Outage decisions of the fallback, by choice: partial, cached, unavailable",
+            ["choice"],
+            registry=r,
         )
         # saturation
         self.rejections = Counter(
@@ -192,11 +226,24 @@ class Metrics:
         if status == 500:
             self.internal_error()
 
+    def http(self, route: str, method: str, status: int, seconds: float) -> None:
+        """One HTTP response, whatever route answered it (the outermost middleware)."""
+        self.http_requests.labels(route, method, str(status)).inc()
+        self.http_seconds.labels(route).observe(seconds)
+
     def model_error(self, error: BaseException) -> None:
         self.provider_errors.labels(error_kind(error)).inc()
 
     def rejection(self, code: str) -> None:
         self.rejections.labels(code).inc()
+
+    def cache_hit(self, endpoint: str, *, stale: bool) -> None:
+        """A cached answer served to the client (not a lookup that found nothing)."""
+        self.cache_hits.labels(endpoint, "stale" if stale else "fresh").inc()
+
+    def degraded_choice(self, choice: str) -> None:
+        """The fallback decided what an outage answers with (`failover.Choice`)."""
+        self.degraded.labels(choice).inc()
 
     def guardrail_block(self, family: str) -> None:
         self.guardrail_blocks.labels(family).inc()

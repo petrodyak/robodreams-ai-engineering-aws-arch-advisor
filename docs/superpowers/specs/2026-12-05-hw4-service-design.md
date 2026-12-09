@@ -536,25 +536,51 @@ with name, start offset and duration in milliseconds and, where it applies, a de
 tokens, cost, time to first token, attempts, backoff), `tool` (per call; `search_corpus` broken into
 embed, retrieve and rerank), `critic`, `guard_output`, `total`. The `trace_id` is in every response
 and in the `X-Trace-Id` header. Older trace lines lack the new fields; a reader must accept that.
+A request refused for its rate (429 `rate_limited`) writes no trace line and opens no Langfuse
+trace: the rate check runs before the trace is opened, so the request has only its log line and its
+counts (Q6, 09.12). Other refusals (`blocked_by_guardrail`, `budget_exhausted`) keep their trace line.
 
 **Log.** One JSON line per request on standard output with the trace id, key name, endpoint, status,
-duration, cost and stop reason; masked by the same writer.
+duration, cost and stop reason; masked by the same writer. This holds for every route (patch 40.6):
+a request with no admission (a job poll, a refused key, a 404, `/metrics`) gets a shorter line from
+the outermost middleware with `trace_id`, `method`, `route` (the template or `unmatched`), `status`,
+`ms` and, when a key resolved, `key` (`method` is one of the seven usual ones, else `other`). A request
+with an admission keeps its one richer line; a review's line is written when its job ends and carries
+the job's status, while its HTTP response is counted as the 202 it was.
 
 **Metrics** (`GET /metrics`, Prometheus text format, counters held in the process):
 
 | Signal | Metrics |
 |---|---|
 | Latency | request duration and time to first token as histograms by endpoint; stage duration by stage |
-| Traffic | requests by endpoint and status; tokens in and out; dollars spent |
+| Traffic | requests by endpoint and status; every HTTP response by route template, method and status, with its duration (`aaa_http_requests_total`, `aaa_http_request_seconds`; a client that left is 499); tokens in and out; dollars spent |
 | Errors | provider errors by kind (429, 5xx, timeout); guardrail blocks by rule family; answers by stop reason, with the share of "the corpus has nothing" answers; internal errors |
+| Cache and degraded mode | cached answers served, by endpoint and kind (`fresh` inside the TTL, `stale` past it: only the outage fallback serves one) (`aaa_cache_hits_total`); each decision of the fallback by choice (`partial`, `cached`, `unavailable`) (`aaa_degraded_total`) |
 | Saturation | rate-limit and budget rejections; share of the daily budget used per key name; agent runs in progress and waiting; jobs queued and running; the circuit state |
 
-**Alert.** One rule, evaluated every thirty seconds by a task of the service:
+**Alert.** Two rules (patch 40.6.5), evaluated every thirty seconds by a task of the service, with the
+same sinks; every alert line names its `condition`, `provider` or `service`:
 
 - *Condition*: more than 20 % of model calls failed in the last five minutes, with at least five
-  calls in that window.
+  calls in that window (`condition: "provider"`, alert `provider_failure_rate`). A firing alert does
+  not resolve while the circuit is open: an open circuit makes no calls, the window empties, and
+  that would read as "resolved" in the middle of an outage. The loop asks the circuit before each
+  evaluation; a Redis error counts as "not held".
+- *The service alert* (`condition: "service"`, alert `service_error_rate`): more than 20 %
+  (`alert_error_share`) of the HTTP responses of the window failed, with at least five
+  (`alert_min_requests`); in this alert's event, `calls` counts responses. Only the API's own
+  responses are in its window (routes under `/v1/`): `/healthz` (compose polls it every 10 s),
+  `/metrics`, the page, and requests no route matched would dilute the share. A response
+  failed when it is a 500, or a 503 whose error code is not `busy` (load shedding, on purpose),
+  `provider_unavailable` (the provider alert's job: one outage must not page twice) or `not_ready`
+  while the index is still loading (it would fire at every start); a 503 `not_configured` counts,
+  someone must set the key, and so does a `not_ready` after start-up (Redis down, the limits fail
+  closed; or an index that failed to load). Any other status, a 499 included, is ok. The
+  middleware only sees the status line, so `api_error_handler` puts the error's code on the ASGI
+  scope (`scope["error_code"]`) and `service_failure` reads it there.
 - *Who gets it*: the owner of the service. It is written to the log at error level and to
-  `var/alerts.jsonl`, and posted to `ALERT_WEBHOOK_URL` when that is set.
+  `var/alerts.jsonl`, and posted to `ALERT_WEBHOOK_URL` when that is set (three attempts, 1 s and
+  3 s apart; a delivery that failed three times is one ERROR line, and the file is the record).
 - *What to do* (in the README): check the provider's status page; the circuit is open and clients are
   getting cached or 503 answers; if it lasts, raise the cache TTL and tell the clients; when it clears
   the alert writes a "resolved" line.

@@ -30,7 +30,9 @@ fails. The same steps are the live demo of the pitch (`docs/pitch.md`).
 
 The trace file is read for step 6 and for the critic's last verdict of each answer (`critic`:
 an empty list is clean). Under `docker compose up` the traces are in the `api-var` volume: pass
-`--trace-file` with a copy, or those checks are reported as not checked.
+`--trace-file` with a copy, or those checks are reported as not checked. The service writes one
+file per UTC day (`api-YYYY-MM-DD.jsonl`): `--trace-file` names `api.jsonl` and every `api-*.jsonl`
+next to it is read too.
 """
 
 import argparse
@@ -151,14 +153,27 @@ def ask(client: httpx.Client, question: str) -> dict:
     }
 
 
+def trace_files(trace_file: Path) -> list[Path]:
+    """The daily files `api-YYYY-MM-DD.jsonl` next to `trace_file` (oldest first), then the file
+    itself when it exists (the service wrote one `api.jsonl` before the daily split)."""
+    days = sorted(trace_file.parent.glob(f"{trace_file.stem}-*{trace_file.suffix}"))
+    return days + ([trace_file] if trace_file.is_file() else [])
+
+
 def trace_line(trace_file: Path, trace_id: str | None) -> dict | None:
     """The whole trace line of a request, or None when there is no file or no such line."""
-    if not trace_id or not trace_file.is_file():
+    if not trace_id or not trace_files(trace_file):
         return None
     for attempt in range(3):  # the trace line may be written just after the response
         if attempt:
             time.sleep(0.5)
-        for line in reversed(trace_file.read_text(encoding="utf-8").splitlines()):
+        # newest file first, the last line of each first: the request is the latest one
+        lines = [
+            line
+            for file in reversed(trace_files(trace_file))
+            for line in reversed(file.read_text(encoding="utf-8").splitlines())
+        ]
+        for line in lines:
             try:
                 row = json.loads(line)
             except ValueError:
@@ -428,7 +443,7 @@ def main() -> int:
         "key": "X-API-Key" if args.key else "demo mode (the server's demo key)",
         "started": datetime.now(UTC).isoformat(timespec="seconds"),
     }
-    if not args.trace_file.is_file():
+    if not trace_files(args.trace_file):
         print(f"no trace file at {args.trace_file}: the trace checks are not checked")
 
     with httpx.Client(base_url=args.url, headers=headers, timeout=300) as client:
