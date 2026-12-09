@@ -32,6 +32,7 @@ from tests.api_fixtures import (
     KEY,
     PAY,
     app_client,
+    ask_then_leave,
     fake_mcp,
     resources,
     search_turn,
@@ -1148,4 +1149,29 @@ async def test_a_follow_up_cancelled_after_its_run_started_pays_the_floor_and_is
     assert await spent(res, "pay-ci") == before + floor
     assert store.exchanges(sid) == 1  # no turn
     assert res.taken.take("payments", sid) is True  # freed
+    await res.teams.close()
+
+
+async def test_a_follow_up_whose_client_left_leaves_no_turn_and_frees_its_conversation(
+    tmp_path,
+):
+    # review of task 40.5.4: the cancel of `run_until_gone` runs the cleanup of `handle_ask`
+    llm = HangsOnFollowUp(ANSWER)
+    res, app, http = service(tmp_path, llm)
+    async with http:
+        r = await http.post(
+            "/v1/ask", json={**QUESTION, "new_conversation": True}, headers=KEY
+        )
+    token = r.json()["conversation_id"]
+    store = (await res.teams.get("payments")).store
+    sid = store.conversation_session(token)
+    call = ask_then_leave(app, {"question": FOLLOW_UP, "conversation_id": token})
+    await asyncio.wait_for(llm.entered.wait(), 5)
+    await asyncio.wait_for(
+        call, 5
+    )  # the client is gone: the run is cancelled, not waited for
+    assert store.exchanges(sid) == 1  # no turn
+    assert (
+        res.taken.take("payments", sid) is True
+    )  # freed: the next follow-up is no 409
     await res.teams.close()

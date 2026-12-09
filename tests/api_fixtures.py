@@ -5,7 +5,9 @@ Two rules for every API test. The application runs on another thread than the te
 The model is replaced through `app.dependency_overrides[get_llm]`.
 """
 
+import asyncio
 import dataclasses
+import json
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -119,3 +121,43 @@ def app_client(tmp_path: Path, *, demo: bool = True, **fields):
     app = create_app(s, build=build)
     with TestClient(app, raise_server_exceptions=False) as client:
         yield client, app
+
+
+def ask_then_leave(app, payload: dict) -> asyncio.Task:
+    """A raw ASGI `POST /v1/ask` whose client sends its body and closes the connection.
+
+    `receive` answers `http.disconnect` at once after the body: Starlette's `is_disconnected` polls
+    without waiting, as uvicorn's queue does. The task ends when the app does.
+    """
+    body = json.dumps(payload).encode()
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    async def send(_message):
+        pass
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/ask",
+        "raw_path": b"/v1/ask",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"content-type", b"application/json"),
+            (b"x-api-key", b"k-pay-0123456789"),
+        ],
+        "client": ("test", 1),
+        "server": ("test", 80),
+    }
+    return asyncio.create_task(app(scope, receive, send))

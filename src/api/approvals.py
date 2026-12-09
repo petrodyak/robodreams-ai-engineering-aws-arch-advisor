@@ -105,6 +105,10 @@ class ApprovalStore:
             self._conn = conn
         return self._conn
 
+    def open(self) -> None:
+        """Open (and create) the file now: a file that cannot be opened fails at the start."""
+        self._open()
+
     def _reader(self) -> sqlite3.Connection | None:
         """The connection for a read; None when the file was never written (nothing to read)."""
         if self._conn is None and not self.path.exists():

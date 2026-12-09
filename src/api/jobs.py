@@ -210,7 +210,16 @@ class Jobs:
         raw = await self.redis.get(_key(job_id))
         if raw is None:
             return None
-        job = Job.model_validate_json(raw)
+        try:
+            job = Job.model_validate_json(raw)
+        except (
+            ValueError
+        ):  # a record of another shape: as `fail_interrupted`, unreadable
+            # the error is not logged: pydantic repeats the stored value, which may hold user text
+            log.warning(
+                "job %s: its record is unreadable, answered as not found", job_id
+            )
+            return None
         return job if job.team == team else None
 
     async def fail_interrupted(self) -> int:
@@ -222,12 +231,9 @@ class Jobs:
                 raw = await self.redis.get(_key(job_id))
                 try:
                     job = None if raw is None else Job.model_validate_json(raw)
-                except (
-                    ValueError
-                ) as error:  # a record of another shape: no reason to stop
-                    log.warning(
-                        "job %s: its record is unreadable, dropped: %s", job_id, error
-                    )
+                except ValueError:  # a record of another shape: no reason to stop
+                    # the error is not logged: pydantic repeats the stored value (user text)
+                    log.warning("job %s: its record is unreadable, dropped", job_id)
                     job = None
                 if job is not None and job.status in ("queued", "running"):
                     job.status, job.error = "failed", dict(INTERRUPTED)

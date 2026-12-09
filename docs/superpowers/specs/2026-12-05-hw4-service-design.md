@@ -192,7 +192,10 @@ The five layers the brief names, and where each lives:
 | Memory | `src/agent/store.py` | one SQLite file per team under `var/api/` |
 | Failover | `src/api/failover.py`: circuit breaker, degraded answers | the circuit state in Redis |
 
-One process holds all of it (D30); `compose.yaml` adds Redis.
+One process holds all of it (D30); `compose.yaml` adds Redis. Exactly one process, no `--workers`:
+at the start it takes a lease in Redis (`aaa:instance`, 30 s, renewed every 10 s) and waits up to
+35 s for one a killed process left; if another holder keeps it, the start fails (patch 40.5, P8). A
+Redis that is down at the start is a warning, and the process starts without a lease.
 
 ## 5. Approaches considered
 
@@ -576,6 +579,14 @@ retries are spent the request does not fail with a 500. In this order:
 4. else 503 `provider_unavailable` with `Retry-After`; in a stream, an `error` event; in a job,
    status `failed` with the same code.
 
+A provider that hangs is an outage too. A model call that has sent no stream event after
+`FIRST_EVENT_S` (20 s) ends with a timeout error, which the retry above treats like any other; only
+the wait for the first event is bounded, a stream that started and is slow afterwards is not. A run
+that stopped on `max_seconds` on a provider failure (timeout, rate limit, overload, connection)
+with no model call completed never saw an answer from the provider: it is a failure the circuit
+already hears (step 36), and the order above applies. A run in which a call did complete stays a
+partial 200.
+
 Whatever the request spent before the failure is charged to the key's budget.
 
 **Not an outage.** A missing or refused `ANTHROPIC_API_KEY` is a configuration error. The service
@@ -587,6 +598,10 @@ and is answered as one (500).
 **Circuit breaker.** After a configured number of consecutive failed model calls the circuit opens
 for a configured time; while it is open, requests skip the model and go straight to step 2. After
 that time one request is let through; its success closes the circuit. The state is in Redis.
+That request is the only probe however long its run takes: the probe is held until the request
+reports (success or failure), and the hold expires after the longest run plus 10 s only as a safety
+net. A probe request that ends without reporting (refused `busy`, cancelled, a bug) gives the probe
+back, so the next request probes at once; it frees only its own hold, never a newer probe's.
 
 **Check.** A test with the model fake raising the provider's errors, for each of the three surfaces.
 Live: the HW 3 fault flag gains the kind `503:model`, set through the environment of the service,
@@ -823,7 +838,7 @@ stage 4: with one client of the server there is nothing it would give yet); Auro
 |---|---|
 | F41 memory and findings not scoped by team | closed by D33 (a database per team) |
 | F42 the session is the application; confirmation blocks | closed by D29 (confirmation) and D48 (conversation state) |
-| F43 real MCP failures are not retried, a dead server is not restarted | open: a dead MCP process fails the request with a tool error; restart on the next request is left to the builder if it is small |
+| F43 real MCP failures are not retried, a dead server is not restarted | a dead server: closed in patch 40.5 (task 40.5.1), the next request of its team starts it again; the request that met the dead server still fails with a tool error, and real failures are still not retried |
 | F44 error text is also the machine contract | open |
 | F45 an empty model turn reported as an answer | closed in step 30 (§6) |
 | F46 stored runs cannot be re-scored | open |

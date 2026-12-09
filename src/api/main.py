@@ -25,6 +25,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Any
 
 import redis.asyncio as aioredis
 from dotenv import load_dotenv
@@ -41,6 +42,7 @@ from src.api.deps import require_ready, trace_id_of
 from src.api.errors import ApiError
 from src.api.guardrails import pii
 from src.api.jobs import Jobs
+from src.api.lease import TAKEN, Lease
 from src.api.logs import install_redaction, log_requests_to_stdout
 from src.api.middleware import (
     BodyLimitMiddleware,
@@ -81,6 +83,17 @@ async def _load_index(res: Resources) -> None:
 
 
 async def build_resources(settings: Settings, *, build_index: bool = True) -> Resources:
+    # no connection is made here: the first command connects (a Redis that is down at the
+    # start only fails the requests, it does not stop the process)
+    redis = aioredis.Redis.from_url(
+        settings.redis_url, socket_connect_timeout=2, socket_timeout=2
+    )
+    # first of all: the sandbox rebuild, the cache bump and the databases below change what a
+    # live process owns, so a second process must be refused before it touches any (P8)
+    lease = Lease(redis)
+    if not await lease.acquire():
+        await redis.aclose()
+        raise RuntimeError(TAKEN)
     if settings.sandbox_team:
         team = settings.sandbox_team
         renamed = rebuild_sandbox(team, settings.api.var_dir)
@@ -95,18 +108,20 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
                     team,
                 )
     cfg = settings.agent
+    # after the sandbox rebuild above, so the files opened are the final ones (P11)
+    teams = Teams(settings)
+    await teams.open_all()
     res = Resources(
         settings=settings,
         tracer=Tracer(
-            cfg.traces_dir / "api.jsonl", langfuse=make_langfuse(), redact=pii.redact
+            cfg.traces_dir / "api.jsonl",
+            langfuse=make_langfuse(flush_each=False),
+            redact=pii.redact,
         ),
-        teams=Teams(settings),
+        teams=teams,
         slots=RunSlots(settings.api.max_concurrent_runs, settings.api.run_wait_s),
-        # no connection is made here: the first command connects (a Redis that is down at the
-        # start only fails the requests, it does not stop the process)
-        redis=aioredis.Redis.from_url(
-            settings.redis_url, socket_connect_timeout=2, socket_timeout=2
-        ),
+        redis=redis,
+        lease=lease,
         llm=(
             ToolUseLLM(cfg.model, cfg.effort, cfg.max_tokens_per_call)
             if settings.model_configured
@@ -129,18 +144,31 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
     return res
 
 
-async def _shut_down(res: Resources) -> None:
-    for task in (res.alert_task,):
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-    if res.jobs is not None:
-        await res.jobs.close()
-    task = res.index_task
+async def _cancel(task: Any) -> None:
     if task is not None and not task.done():
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def _shut_down(res: Resources) -> None:
+    # The order is the point (patch 40.5, review I2): everything that still writes ends first, then
+    # the lease is given up, then the buffered traces are sent, and Redis closes last because the
+    # jobs' settlement and the probe's release need it.
+    await _cancel(res.alert_task)
+    # the jobs' clean-up writes the last traces and settles the reservations: before the flush
+    if res.jobs is not None:
+        await res.jobs.close()
+    await _cancel(res.index_task)
     await res.teams.close()
+    # only now can a successor take the lease and rebuild the sandbox: our SQLite handles are
+    # shut and nothing of ours writes; the renewal stops first so it cannot write the key again
+    await _cancel(res.lease_task)
+    if res.lease is not None:
+        await res.lease.release()
+    # Langfuse sends its batches from its own thread while the process lives; what is still
+    # buffered is sent here, once, off the loop (flush blocks on the network). The tracer logs a
+    # failure, so it cannot stop the rest of the shut-down (patch 40.5, F97).
+    await asyncio.to_thread(res.tracer.flush)
     for client in (res.llm, res.redis):  # the model's HTTP and Redis connections
         close = getattr(client, "aclose", None)
         if close is not None:
@@ -169,6 +197,8 @@ def create_app(
                 alert_loop(res.alert, s.api.alert_every_s)
             )
             try:
+                if res.lease is not None:  # taken in `build_resources` (patch 40.5, P8)
+                    res.lease_task = asyncio.create_task(res.lease.run())
                 if (
                     res.jobs is not None
                 ):  # the tasks of the last process are gone (spec §9)

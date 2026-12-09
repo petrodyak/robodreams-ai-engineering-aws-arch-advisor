@@ -92,8 +92,9 @@ The layers of the service itself are drawn in "Stage 4" below.
   general knowledge, or a review line the critic sent back and the retry did not fix; the other
   half are right answers that a check's wording misses. 2 of 17 hard attacks pass the input check (the limits
   behind it hold). End-to-end p99 is about 10 s.
-- **One process:** jobs are lost at a restart (the client posts the review again), and the
-  alert's window starts empty.
+- **One process:** exactly one process, no `--workers`: the service takes a lease in Redis at
+  the start and refuses to start beside another one. Jobs are lost at a restart (the client posts
+  the review again), and the alert's window starts empty.
 
 The full list with the reasons is in [`REPORT-Course-Project.md`](REPORT-Course-Project.md), §5.
 

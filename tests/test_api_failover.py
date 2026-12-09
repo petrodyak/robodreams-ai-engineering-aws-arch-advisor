@@ -12,10 +12,10 @@ import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 
 from src.agent.faults import parse_faults, rate_limited, unavailable
-from src.agent.llm import PriceTierExceeded
+from src.agent.llm import DeadlineExceeded, PriceTierExceeded
 from src.api.cache import CachedAnswer
 from src.api.deps import get_llm
-from src.api.failover import Circuit, after_failure, classify
+from src.api.failover import Circuit, after_failure, circuit_of, classify
 from src.api.runs import AgentRun
 from tests.agent_fixtures import FakeLLM, turn
 from tests.api_fixtures import KEY, app_client, search_turn, settings
@@ -149,6 +149,81 @@ async def test_a_failed_probe_opens_it_again():
     assert await circuit.allow(now=161)
 
 
+async def test_a_probe_that_runs_longer_than_the_open_time_stays_the_only_one():  # F83
+    circuit = Circuit(
+        FakeAsyncRedis(server=FakeServer()), failures=3, open_s=30, probe_s=100
+    )
+    for _ in range(3):
+        await circuit.record(False, now=100)
+    assert await circuit.acquire(now=130) == "probe"
+    # fakeredis ages keys by the wall clock, not by `now`: the hold's life is read directly
+    assert await circuit.redis.ttl("aaa:circuit:probe") == 100
+    # past open_s the old key (30 s) would have expired and let a second probe through
+    assert await circuit.acquire(now=170) == "open"
+    assert not await circuit.allow(now=170)
+    # the safety net: the probe's hold expires after probe_s
+    await circuit.redis.expire("aaa:circuit:probe", 0)
+    assert await circuit.acquire(now=171) == "probe"
+
+
+async def test_a_probe_that_ends_without_a_report_frees_the_next_one():  # F83
+    circuit = Circuit(
+        FakeAsyncRedis(server=FakeServer()), failures=3, open_s=30, probe_s=100
+    )
+    for _ in range(3):
+        await circuit.record(False, now=100)
+    assert await circuit.acquire(now=130) == "probe"
+    assert await circuit.acquire(now=131) == "open"
+    await circuit.release_probe(circuit.probe_token)
+    assert await circuit.acquire(now=132) == "probe"
+
+
+async def test_releasing_a_probe_after_its_report_changes_nothing():  # F83
+    circuit = Circuit(
+        FakeAsyncRedis(server=FakeServer()), failures=3, open_s=30, probe_s=100
+    )
+    for _ in range(3):
+        await circuit.record(False, now=100)
+    assert await circuit.acquire(now=130) == "probe"
+    await circuit.record(False, now=131)  # re-opens until 161
+    await circuit.release_probe(circuit.probe_token)
+    assert await circuit.is_open(now=140)
+    assert await circuit.acquire(now=140) == "open"
+    assert await circuit.acquire(now=161) == "probe"
+
+
+async def test_a_late_release_leaves_a_newer_probes_hold():  # F83, review M1
+    redis = FakeAsyncRedis(server=FakeServer())
+    a, b, c = (Circuit(redis, failures=3, open_s=30, probe_s=100) for _ in range(3))
+    for _ in range(3):
+        await a.record(False, now=100)
+    assert await a.acquire(now=130) == "probe"
+    await b.record(
+        False, now=131
+    )  # another request's failure re-opens it and clears A's hold
+    assert await b.acquire(now=162) == "probe"  # open_s later, B probes
+    await a.release_probe(
+        a.probe_token
+    )  # A is cancelled late: B's hold is not A's to give back
+    assert await c.acquire(now=163) == "open"
+    await b.release_probe(b.probe_token)
+    assert await c.acquire(now=164) == "probe"
+
+
+def test_the_service_circuit_holds_a_probe_for_the_longest_run_plus_ten(tmp_path):
+    cm = app_client(tmp_path, redis=FakeAsyncRedis(server=FakeServer()))
+    _, app = cm.__enter__()
+    res = app.state.resources
+    probe_s = circuit_of(res).probe_s
+    cm.__exit__(None, None, None)
+    assert probe_s == int(res.settings.agent.limits.max_seconds) + 10
+
+
+async def test_a_closed_circuit_acquires_closed():
+    circuit = _circuit()
+    assert await circuit.acquire(now=100) == "closed"
+
+
 async def test_a_redis_that_is_down_counts_as_closed_with_a_warning(caplog):
     server = FakeServer()
     circuit = _circuit(server)
@@ -271,6 +346,17 @@ def test_a_probe_whose_first_call_returned_and_whose_next_failed_opens_it_again(
     assert int(redis.get("aaa:circuit:failures")) == 4
 
 
+def test_a_probe_that_ends_without_a_report_gives_the_probe_back(tmp_path):  # F83
+    server = FakeServer()
+    _half_open(server)
+    cm, c, _ = _app(tmp_path, server, FakeLLM(refused_key()))
+    r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    cm.__exit__(None, None, None)
+    # a refused key is not an outage: nothing was reported, so the next request probes at once
+    assert r.status_code == 503 and r.json()["error"]["code"] == "not_configured"
+    assert FakeRedis(server=server).exists("aaa:circuit:probe") == 0
+
+
 def test_a_probe_that_answers_closes_it(tmp_path):
     server = FakeServer()
     _half_open(server)
@@ -369,6 +455,54 @@ def test_the_price_tier_stop_stays_a_200_partial_result(tmp_path):
     body = r.json()
     assert r.status_code == 200
     assert (body["stop"], body["partial"], body["degraded"]) == ("error", True, False)
+
+
+class OutOfTimeLLM(FakeLLM):
+    """Answers the scripted turns, then the time limit runs out inside a call (`cause`: the provider's error, or none)."""
+
+    def __init__(self, *turns, cause=None):
+        super().__init__(*turns)
+        # FakeLLM repeats its last turn: count the calls instead
+        self.scripted = len(turns)
+        self.cause = cause
+
+    async def call(self, *a, **k):
+        if len(self.requests) >= self.scripted:
+            raise DeadlineExceeded(
+                "no time left for the model call (90 s given)"
+            ) from self.cause
+        return await super().call(*a, **k)
+
+
+def test_a_run_that_only_waited_for_the_model_is_an_outage(tmp_path):  # P9
+    server = FakeServer()
+    cm, c, _ = _app(tmp_path, server, OutOfTimeLLM(cause=unavailable()))
+    r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    cm.__exit__(None, None, None)
+    assert r.status_code == 503
+    assert r.json()["error"]["code"] == "provider_unavailable"
+    assert int(FakeRedis(server=server).get("aaa:circuit:failures")) == 1
+
+
+def test_a_time_limit_with_no_provider_failure_behind_it_is_not_an_outage(tmp_path):
+    server = FakeServer()
+    cm, c, _ = _app(tmp_path, server, OutOfTimeLLM())
+    r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    cm.__exit__(None, None, None)
+    assert r.status_code == 200 and r.json()["stop"] == "max_seconds"
+    assert FakeRedis(server=server).keys("aaa:circuit:failures") == []
+
+
+def test_a_slow_run_that_got_an_answer_from_the_model_stays_partial(tmp_path):
+    server = FakeServer()
+    cm, c, _ = _app(tmp_path, server, OutOfTimeLLM(search_turn(), cause=unavailable()))
+    r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+    cm.__exit__(None, None, None)
+    # a provider failure ended the run, but a call had returned: partial, not an outage; the
+    # circuit still counts the failure (step 36 rule)
+    assert r.status_code == 200
+    assert (r.json()["stop"], r.json()["partial"]) == ("max_seconds", True)
+    assert int(FakeRedis(server=server).get("aaa:circuit:failures")) == 1
 
 
 def test_what_was_spent_before_the_failure_is_charged(tmp_path):

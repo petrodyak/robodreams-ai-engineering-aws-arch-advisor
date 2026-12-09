@@ -6,12 +6,14 @@ prefix, how a turn's blocks are kept for the history (spec §6), a refusal, the 
 """
 
 import asyncio
+from types import SimpleNamespace
 
 import anthropic
 import httpx
 import pytest
 from anthropic.types import Message
 
+from src.agent import llm as llm_module
 from src.agent.llm import ToolUseLLM, turn_cost
 
 SYSTEM = [{"type": "text", "text": "You review AWS architectures."}]
@@ -58,10 +60,14 @@ class FakeStream:
     """What `messages.stream(...)` gives inside `async with`: the text pieces, then the message.
 
     `pieces` defaults to the text blocks of the message; `fail` is raised after the pieces;
-    `pause` makes every piece wait, and `endless` repeats the pieces until the caller stops.
+    `pause` makes every piece wait, `endless` repeats the pieces until the caller stops, and `silent`
+    never sends an event (a provider that accepted the request and then says nothing).
+    Iterating the stream gives the SDK's events (`type == "text"` for a piece), as the real one does.
     """
 
-    def __init__(self, message, pieces=None, fail=None, pause=0.0, endless=False):
+    def __init__(
+        self, message, pieces=None, fail=None, pause=0.0, endless=False, silent=False
+    ):
         self.message = message
         self.pieces = (
             [b.text for b in message.content if b.type == "text"]
@@ -71,6 +77,7 @@ class FakeStream:
         self.fail = fail
         self.pause = pause
         self.endless = endless
+        self.silent = silent
 
     async def __aenter__(self):
         return self
@@ -78,8 +85,14 @@ class FakeStream:
     async def __aexit__(self, *exc):
         return False
 
+    async def __aiter__(self):
+        async for piece in self.text_stream:
+            yield SimpleNamespace(type="text", text=piece)
+
     @property
     async def text_stream(self):
+        if self.silent:
+            await asyncio.Event().wait()
         while True:
             for piece in self.pieces:
                 if self.pause:
@@ -642,6 +655,39 @@ async def test_a_stream_that_runs_past_the_attempts_timeout_is_cut_and_retried()
     )
     assert turn.attempts == 2
     assert turn.text == "The answer"
+
+
+async def test_a_call_with_no_first_event_times_out_and_is_retried(monkeypatch):
+    # P9: a provider that accepts the request and then sends nothing. The attempt's own timer is
+    # 120 s, so without a bound on the first event the call hangs for the whole attempt.
+    monkeypatch.setattr(llm_module, "FIRST_EVENT_S", 0.05)
+    answer = message([{"type": "text", "text": "The answer"}])
+    model = llm(FakeStream(answer, silent=True), FakeStream(answer))
+    turn = await asyncio.wait_for(model.call(SYSTEM, TOOLS, MESSAGES), timeout=2)
+    assert turn.attempts == 2
+    assert turn.text == "The answer"
+
+
+async def test_a_call_that_never_gets_a_first_event_ends_as_a_transient_timeout(
+    monkeypatch,
+):
+    monkeypatch.setattr(llm_module, "FIRST_EVENT_S", 0.05)
+    answer = message([{"type": "text", "text": "x"}])
+    model = llm(*[FakeStream(answer, silent=True) for _ in range(3)])
+    with pytest.raises(anthropic.APITimeoutError) as raised:
+        await asyncio.wait_for(model.call(SYSTEM, TOOLS, MESSAGES), timeout=2)
+    assert llm_module.is_transient_call(raised.value)
+    assert raised.value.attempts == 3
+
+
+async def test_a_stream_that_started_is_not_cut_by_the_first_event_bound(monkeypatch):
+    # only the wait for the FIRST event is bounded: a slow stream after it is not an outage
+    monkeypatch.setattr(llm_module, "FIRST_EVENT_S", 0.2)
+    answer = message([{"type": "text", "text": "slow"}])
+    # the first piece comes well inside the bound, the whole stream (0.3 s) well past it
+    model = llm(FakeStream(answer, pieces=["a", "b", "c"], pause=0.1))
+    turn = await asyncio.wait_for(model.call(SYSTEM, TOOLS, MESSAGES), timeout=2)
+    assert turn.attempts == 1
 
 
 # --- what the real SDK raises in the middle of a stream (step 30 review, C1) ---------------------

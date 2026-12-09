@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 from contextlib import contextmanager
 
 import pytest
@@ -10,7 +11,8 @@ from starlette.requests import ClientDisconnect
 from starlette.testclient import TestClient
 
 from src.agent.llm import ToolUseLLM
-from src.api.main import TraceIdMiddleware, build_resources, create_app
+from src.api.main import TraceIdMiddleware, _shut_down, build_resources, create_app
+from src.api.runs import Resources, RunSlots
 from src.api.settings import load_settings
 from tests.api_fixtures import KEY, KEYS, app_client, resources, settings
 
@@ -74,35 +76,54 @@ def test_without_a_model_key_the_service_starts_and_ask_is_503_not_configured(tm
     assert "Retry-After" not in ask.headers
 
 
+def _marked_db(path, mark: str) -> None:
+    """A real SQLite file with a marker row (P11: a non-database file stops the start)."""
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE marker (v TEXT)")
+        conn.execute("INSERT INTO marker VALUES (?)", (mark,))
+    conn.close()
+
+
+def _mark(path) -> str:
+    conn = sqlite3.connect(path)
+    try:
+        return conn.execute("SELECT v FROM marker").fetchone()[0]
+    finally:
+        conn.close()
+
+
 async def test_start_up_rebuilds_the_sandbox_and_warns_about_a_shared_one(
     tmp_path, caplog
 ):
     s = settings(tmp_path, API_KEYS=KEYS + ",dp-ci:k-dp-0123456789ab:data-platform")
     var = s.api.var_dir
     var.mkdir(parents=True)
-    (var / "data-platform.db").write_text("old")
-    (var / "payments.db").write_text("kept")
+    _marked_db(var / "data-platform.db", "old")
+    _marked_db(var / "payments.db", "kept")
     with caplog.at_level(logging.WARNING):
         res = await build_resources(s, build_index=False)
     await res.teams.close()
-    assert (var / "data-platform.db.prev").read_text() == "old"
-    assert (var / "payments.db").read_text() == "kept"
+    assert _mark(var / "data-platform.db.prev") == "old"
+    assert _mark(var / "payments.db") == "kept"
     assert "dp-ci" in caplog.text and "sandbox" in caplog.text
 
 
 async def test_start_up_with_demo_mode_off_rebuilds_nothing(tmp_path):
     s = settings(tmp_path, demo=False)
     s.api.var_dir.mkdir(parents=True)
-    (s.api.var_dir / "data-platform.db").write_text("old")
+    _marked_db(s.api.var_dir / "data-platform.db", "old")
     res = await build_resources(s, build_index=False)
     await res.teams.close()
-    assert (s.api.var_dir / "data-platform.db").read_text() == "old"
+    assert _mark(s.api.var_dir / "data-platform.db") == "old"
     assert FakeRedis(server=REDIS).keys("aaa:state:*") == []  # Task 32.3
 
 
 async def test_start_up_bumps_the_cache_state_of_the_sandbox(tmp_path):  # Task 32.3
     for _ in range(2):
         res = await build_resources(settings(tmp_path), build_index=False)
+        await (
+            res.lease.release()
+        )  # a start that is not given back holds the next one up
         await res.teams.close()
     r = FakeRedis(server=REDIS)
     assert (
@@ -123,6 +144,7 @@ async def test_build_resources_has_a_model_only_with_a_key(tmp_path, monkeypatch
         "ANTHROPIC_API_KEY", "sk-test"
     )  # the SDK reads it; no call is made
     without = await build_resources(settings(tmp_path), build_index=False)
+    await without.lease.release()  # the second start would wait for it
     with_key = await build_resources(
         settings(tmp_path, ANTHROPIC_API_KEY="sk-test"), build_index=False
     )
@@ -357,3 +379,235 @@ def test_a_name_after_an_ipv6_bracket_is_not_the_local_host(tmp_path):
     with hosts_client(tmp_path, "") as c:
         r = c.get("/healthz", headers={"Host": "[::1].evil.example:80"})
     assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_host"
+
+
+async def test_a_broken_team_database_stops_the_start(tmp_path):  # P11
+    s = settings(tmp_path, demo=False)
+    s.api.var_dir.mkdir(parents=True)
+    broken = s.api.var_dir / "payments.db"
+    broken.write_bytes(b"this is not a database" * 100)
+    with pytest.raises(RuntimeError) as error:
+        await build_resources(s, build_index=False)
+    assert "payments" in str(error.value) and str(broken) in str(error.value)
+
+
+async def test_a_broken_approvals_database_stops_the_start(tmp_path):  # P11
+    s = settings(tmp_path, demo=False)
+    s.api.var_dir.mkdir(parents=True)
+    broken = s.api.var_dir / "payments.approvals.db"
+    broken.write_bytes(b"this is not a database" * 100)
+    with pytest.raises(RuntimeError) as error:
+        await build_resources(s, build_index=False)
+    assert "payments" in str(error.value) and str(broken) in str(error.value)
+
+
+async def test_every_team_is_open_before_the_first_request(tmp_path):  # P11
+    res = await build_resources(settings(tmp_path), build_index=False)
+    try:
+        assert set(res.teams._runtimes) == {"data-platform", "payments"}
+        assert all(r.mcp is None for r in res.teams._runtimes.values())  # still lazy
+        assert (res.settings.api.var_dir / "payments.db").exists()
+        assert (res.settings.api.var_dir / "payments.approvals.db").exists()
+    finally:
+        await res.teams.close()
+
+
+# --- one process at a time (patch 40.5, P8) ---------------------------------------------------
+
+
+@pytest.fixture
+def quick_lease(monkeypatch):
+    monkeypatch.setattr("src.api.lease.Lease.poll_s", 0.05)
+
+
+def _app_on(tmp_path):
+    """The real start-up (`build_resources`) on this module's fake Redis, shared by every "process"."""
+    s = settings(tmp_path)
+
+    async def build(s):
+        return await build_resources(s, build_index=False)
+
+    return create_app(s, build=build)
+
+
+def _refuse_after_a_short_wait(monkeypatch):
+    from src.api import lease
+
+    real = lease.Lease.acquire
+
+    async def short(self, wait_s=35):
+        return await real(self, wait_s=0.3)  # the test does not wait 35 s
+
+    monkeypatch.setattr(lease.Lease, "acquire", short)
+
+
+def test_a_second_process_does_not_start(tmp_path, quick_lease, monkeypatch):
+    from src.api import lease
+
+    FakeRedis(server=REDIS).set(lease.KEY, "another-process", ex=30)
+    _refuse_after_a_short_wait(monkeypatch)
+    with (
+        pytest.raises(RuntimeError, match="need exactly one"),
+        TestClient(_app_on(tmp_path)),
+    ):
+        pass
+    # the holder's key is not touched by the one that failed to start
+    assert FakeRedis(server=REDIS).get(lease.KEY) == b"another-process"
+
+
+def test_a_refused_start_changes_nothing_the_live_process_owns(
+    tmp_path, quick_lease, monkeypatch
+):
+    # the lease is taken before the sandbox rebuild, the cache bump and the databases are touched
+    from src.api import lease
+
+    s = settings(tmp_path)
+    var = s.api.var_dir
+    var.mkdir(parents=True)
+    _marked_db(var / "data-platform.db", "live")
+    FakeRedis(server=REDIS).set(lease.KEY, "another-process", ex=30)
+    _refuse_after_a_short_wait(monkeypatch)
+    with (
+        pytest.raises(RuntimeError, match="need exactly one"),
+        TestClient(_app_on(tmp_path)),
+    ):
+        pass
+    assert _mark(var / "data-platform.db") == "live"
+    assert not list(var.glob("*.prev"))
+    assert FakeRedis(server=REDIS).get("aaa:state:data-platform") is None
+
+
+async def test_a_start_waits_for_a_lease_left_by_a_dead_process(quick_lease):
+    from src.api.lease import KEY, Lease
+
+    server = FakeServer()
+    FakeRedis(server=server).set(KEY, "dead-process", ex=1)  # 1 s left
+    mine = Lease(FakeAsyncRedis(server=server))
+    assert await mine.acquire(wait_s=5) is True
+    assert FakeRedis(server=server).get(KEY) == mine.token.encode()
+
+
+def test_a_clean_stop_gives_the_lease_back(tmp_path, quick_lease):
+    from src.api.lease import KEY
+
+    with TestClient(_app_on(tmp_path)):
+        assert FakeRedis(server=REDIS).get(KEY) is not None
+    assert FakeRedis(server=REDIS).get(KEY) is None
+
+
+async def test_release_leaves_a_lease_of_another_process(quick_lease):
+    from src.api.lease import KEY, Lease
+
+    server = FakeServer()
+    mine = Lease(FakeAsyncRedis(server=server))
+    assert await mine.acquire(wait_s=1)
+    FakeRedis(server=server).set(KEY, "someone-else")  # ours expired, another took it
+    await mine.release()
+    assert FakeRedis(server=server).get(KEY) == b"someone-else"
+
+
+async def test_a_renewal_that_fails_is_a_warning_not_a_crash(caplog):
+    import asyncio
+
+    from src.api.lease import KEY, Lease
+
+    server = FakeServer()
+    mine = Lease(FakeAsyncRedis(server=server), ttl_s=30, renew_s=0.05)
+    assert await mine.acquire(wait_s=1)
+    task = asyncio.create_task(mine.run())
+    with caplog.at_level(logging.WARNING):
+        server.connected = False
+        await asyncio.sleep(0.2)
+        assert not task.done()
+        server.connected = True
+        FakeRedis(server=server).set(KEY, "someone-else")
+        await asyncio.sleep(0.2)
+        assert not task.done()
+    task.cancel()
+    assert "not renewed" in caplog.text and "another process" in caplog.text
+
+
+def test_redis_down_at_the_start_is_a_warning(tmp_path, caplog):
+    REDIS.connected = False
+    with (
+        caplog.at_level(logging.WARNING),
+        TestClient(_app_on(tmp_path)) as c,
+    ):
+        assert c.get("/healthz").status_code in (200, 503)
+    assert "no lease was taken" in caplog.text
+
+
+def test_the_service_does_not_flush_in_a_request(
+    tmp_path, monkeypatch
+):  # patch 40.5, F97: through the real `build_resources`, so its `make_langfuse(...)` call is tested
+    from src.agent.tracing import make_langfuse
+    from src.api import main
+    from src.api.deps import get_llm
+    from tests.api_fixtures import test_index
+    from tests.test_agent_tracing import FakeLangfuse
+
+    client = FakeLangfuse()
+    keys = {"LANGFUSE_PUBLIC_KEY": "pk-lf-test", "LANGFUSE_SECRET_KEY": "sk-lf-test"}
+    monkeypatch.setattr(
+        main,
+        "make_langfuse",
+        lambda **kw: make_langfuse(keys, client_factory=lambda **_: client, **kw),
+    )
+    s = settings(tmp_path, ANTHROPIC_API_KEY="sk-test")
+
+    async def build(_settings):
+        return await build_resources(s, build_index=False)
+
+    with TestClient(create_app(s, build=build), raise_server_exceptions=False) as c:
+        app = c.app
+        app.state.resources.index = test_index()  # ready without the real index
+        app.dependency_overrides[get_llm] = lambda: (
+            None
+        )  # a refused request is traced too
+        for _ in range(2):
+            assert c.post("/v1/ask", json=QUESTION, headers=KEY).status_code == 503
+        assert len(client.log) > 0  # the sink was used: both traces went through it
+        assert client.flushed == 0
+    assert client.flushed == 1
+
+
+async def test_shut_down_order_jobs_and_files_before_the_lease_and_the_flush(tmp_path):
+    """Patch 40.5 (review I2): a successor takes the lease only after this process wrote its last."""
+    calls: list[str] = []
+
+    class Spy:
+        def __init__(self, name):
+            self.name = name
+
+        async def close(self):
+            calls.append(f"{self.name}.close")
+
+        async def release(self):
+            calls.append(f"{self.name}.release")
+
+        async def aclose(self):
+            calls.append(f"{self.name}.aclose")
+
+        def flush(self):
+            calls.append(f"{self.name}.flush")
+
+    s = settings(tmp_path)
+    res = Resources(
+        settings=s,
+        tracer=Spy("tracer"),
+        teams=Spy("teams"),
+        slots=RunSlots(1, 1),
+        redis=Spy("redis"),
+        lease=Spy("lease"),
+        llm=Spy("llm"),
+    )
+    res.jobs = Spy("jobs")
+    await _shut_down(res)
+    assert calls == [
+        "jobs.close",
+        "teams.close",
+        "lease.release",
+        "tracer.flush",
+        "llm.aclose",
+        "redis.aclose",
+    ]

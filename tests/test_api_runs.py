@@ -112,6 +112,45 @@ async def test_a_failed_mcp_start_is_not_retried_by_every_waiting_request(tmp_pa
     await teams.close()
 
 
+def _kill_server_processes() -> None:
+    import os
+    import signal
+    import subprocess
+
+    out = subprocess.run(
+        ["pgrep", "-P", str(os.getpid())], capture_output=True, text=True, check=False
+    ).stdout
+    for pid in out.split():
+        os.kill(int(pid), signal.SIGKILL)
+
+
+async def test_the_next_request_after_a_dead_server_gets_a_new_one(tmp_path):
+    from src.agent.mcp_client import McpTools
+    from src.agent.tools import execute
+
+    teams = Teams(settings(tmp_path), mcp_factory=McpTools)
+    first = (await teams.get("data-platform")).mcp
+    _kill_server_processes()
+    await asyncio.sleep(0.5)
+    dead = await execute(
+        "list_architectures",
+        {},
+        first.entries([], arch_hashes={}),
+        timeout=5,
+    )
+    assert dead.is_error and not first.alive  # the request that met it ends honestly
+    runtime = await teams.get("data-platform")
+    assert runtime.mcp is not first and runtime.mcp.alive
+    ok = await execute(
+        "list_architectures",
+        {},
+        runtime.mcp.entries([], arch_hashes={}),
+        timeout=10,
+    )
+    assert not ok.is_error and "lakehouse-iceberg" in ok.text
+    await teams.close()
+
+
 def test_a_broken_seed_stops_the_start_not_every_request_of_its_team(tmp_path):
     # review M8: the seeds of every team in API_KEYS are read when the service starts
     (tmp_path / "payments.json").write_text('{"facts": {"region": "Frankfurt"}}')
