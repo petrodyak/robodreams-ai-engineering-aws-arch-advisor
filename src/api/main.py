@@ -23,6 +23,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -40,10 +41,15 @@ from src.api.alerts import alert_loop
 from src.api.cache import bump_state, corpus_hash
 from src.api.deps import require_ready, trace_id_of
 from src.api.errors import ApiError
+from src.api.failover import circuit_of
 from src.api.guardrails import pii
 from src.api.jobs import Jobs
 from src.api.lease import TAKEN, Lease
-from src.api.logs import install_redaction, log_requests_to_stdout
+from src.api.logs import (
+    configure_logging,
+    install_redaction,
+    log_requests_to_stdout,
+)
 from src.api.middleware import (
     BodyLimitMiddleware,
     HostCheckMiddleware,
@@ -60,6 +66,9 @@ log = logging.getLogger("src.api")
 
 
 async def api_error_handler(request: Request, error: ApiError) -> JSONResponse:
+    # the outermost middleware sees only the status line: the code reaches it through the scope
+    # (`service_failure`, patch 40.6.5)
+    request.scope["error_code"] = error.code
     headers = {}
     if error.retry_after is not None:
         headers["Retry_After"] = error.retry_after
@@ -117,6 +126,7 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
             cfg.traces_dir / "api.jsonl",
             langfuse=make_langfuse(flush_each=False),
             redact=pii.redact,
+            daily=True,
         ),
         teams=teams,
         slots=RunSlots(settings.api.max_concurrent_runs, settings.api.run_wait_s),
@@ -185,6 +195,9 @@ def create_app(
         # first: the lines of the start-up are redacted too; restored however the process ends
         restore_logging = install_redaction(pii.redact)
         stop_request_log = log_requests_to_stdout()  # one JSON line per request (§11)
+        stop_service_log = (
+            configure_logging()
+        )  # time and level on the service's lines (F98)
         try:
             s = settings
             if s is None:
@@ -194,7 +207,12 @@ def create_app(
             app.state.resources = res
             # the alert's evaluation every alert_every_s (spec §11)
             res.alert_task = asyncio.create_task(
-                alert_loop(res.alert, s.api.alert_every_s)
+                alert_loop(
+                    res.alert,
+                    s.api.alert_every_s,
+                    held=lambda: circuit_of(res).is_open(now=time.time()),
+                    also=(res.service_alert,),
+                )
             )
             try:
                 if res.lease is not None:  # taken in `build_resources` (patch 40.5, P8)
@@ -207,6 +225,7 @@ def create_app(
             finally:
                 await _shut_down(res)
         finally:
+            stop_service_log()
             stop_request_log()
             restore_logging()
 

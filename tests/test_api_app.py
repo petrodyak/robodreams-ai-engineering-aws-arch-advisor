@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import sqlite3
 from contextlib import contextmanager
 
@@ -11,10 +12,19 @@ from starlette.requests import ClientDisconnect
 from starlette.testclient import TestClient
 
 from src.agent.llm import ToolUseLLM
+from src.api.deps import get_llm
 from src.api.main import TraceIdMiddleware, _shut_down, build_resources, create_app
 from src.api.runs import Resources, RunSlots
 from src.api.settings import load_settings
-from tests.api_fixtures import KEY, KEYS, app_client, resources, settings
+from tests.agent_fixtures import FakeLLM, turn
+from tests.api_fixtures import (
+    KEY,
+    KEYS,
+    app_client,
+    resources,
+    search_turn,
+    settings,
+)
 
 QUESTION = {"question": "How do I back up DynamoDB?"}
 # what `build_resources` connects to in this module (reset per test)
@@ -611,3 +621,125 @@ async def test_shut_down_order_jobs_and_files_before_the_lease_and_the_flush(tmp
         "llm.aclose",
         "redis.aclose",
     ]
+
+
+# --- the service's own log lines (patch 40.6, F98) ---
+
+
+def test_a_service_log_line_has_its_time_and_level(tmp_path, capsys):
+    with app_client(tmp_path):
+        logging.getLogger("src.api").info("a job moved")
+    [line] = [x for x in capsys.readouterr().err.splitlines() if "a job moved" in x]
+    assert re.match(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} INFO src\.api ", line)
+
+
+def test_an_info_line_is_not_dropped(tmp_path, capsys):
+    with app_client(tmp_path):
+        logging.getLogger("src.api").info("an info line")
+    assert "an info line" in capsys.readouterr().err
+
+
+def test_a_request_line_is_printed_once(tmp_path, capsys):
+    model = FakeLLM(search_turn(), turn("Use backups [S1]."))
+    question = {"question": "How do I back up DynamoDB?"}
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = lambda: model
+        r = c.post("/v1/ask", json=question, headers=KEY)
+    shown = capsys.readouterr()
+    assert (shown.out + shown.err).count(r.headers["X-Trace-Id"]) == 1
+
+
+# --- what the outermost middleware counts when no response is sent or it fails (patch 40.6) ---
+
+
+async def _observed(app):
+    from types import SimpleNamespace
+
+    from src.api.alerts import FailureWindow
+    from src.api.metrics import Metrics
+
+    metrics = Metrics()
+    # what `_observe` reads from the resources: the metrics and the service alert's window
+    window = FailureWindow(300)
+    state = SimpleNamespace(
+        resources=SimpleNamespace(
+            metrics=metrics,
+            service_alert=SimpleNamespace(window=window),
+            index=object(),
+            index_error=None,
+        )
+    )
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "headers": [],
+        "app": SimpleNamespace(state=state),
+    }
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(_message):
+        pass
+
+    await TraceIdMiddleware(app)(scope, receive, send)
+    return metrics.render().decode()
+
+
+async def test_a_client_that_left_is_counted_once_as_499(caplog):
+    async def app(scope, receive, send):
+        raise ClientDisconnect()
+
+    caplog.set_level(logging.INFO, logger="api.request")
+    text = await _observed(app)
+    # the short log line is written too (it was skipped when the window step raised)
+    [line] = [r.getMessage() for r in caplog.records if r.name == "api.request"]
+    assert '"status": 499' in line
+    assert (
+        'aaa_http_requests_total{method="GET",route="unmatched",status="499"} 1.0'
+        in text
+    )
+    assert text.count("aaa_http_requests_total{") == 1
+
+
+async def test_a_bug_is_counted_once_as_the_500_that_was_sent(caplog):
+    async def app(scope, receive, send):
+        raise RuntimeError("boom")
+
+    caplog.set_level(logging.INFO, logger="api.request")
+    text = await _observed(app)
+    [line] = [r.getMessage() for r in caplog.records if r.name == "api.request"]
+    assert '"status": 500' in line
+    assert (
+        'aaa_http_requests_total{method="GET",route="unmatched",status="500"} 1.0'
+        in text
+    )
+    assert text.count("aaa_http_requests_total{") == 1
+
+
+def test_one_failing_observation_step_does_not_skip_the_others(caplog):
+    from types import SimpleNamespace
+
+    from src.api.alerts import FailureWindow
+
+    class BrokenMetrics:
+        def http(self, *_args):
+            raise RuntimeError("metrics are broken")
+
+    window = FailureWindow(300)
+    resources = SimpleNamespace(
+        metrics=BrokenMetrics(),
+        service_alert=SimpleNamespace(window=window),
+        index=object(),
+        index_error=None,
+    )
+    scope = {
+        "trace_id": "t1",
+        "method": "GET",
+        "app": SimpleNamespace(state=SimpleNamespace(resources=resources)),
+        "route": SimpleNamespace(path="/v1/ask"),
+    }
+    caplog.set_level(logging.INFO, logger="api.request")
+    TraceIdMiddleware._observe(scope, 500, 0.01)
+    assert window.stats() == (1, 1.0)
+    assert [r for r in caplog.records if r.name == "api.request"]

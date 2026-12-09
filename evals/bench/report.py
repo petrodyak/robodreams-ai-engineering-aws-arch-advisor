@@ -23,6 +23,7 @@ from pathlib import Path
 from statistics import mean
 
 from evals.bench.run import Row
+from src.agent.tracing import trace_files
 
 TRACES = Path("var/traces/api.jsonl")
 
@@ -126,17 +127,17 @@ def read_rows(path: Path) -> list[Row]:
 
 
 def read_traces(path: Path, trace_ids: set[str]) -> list[dict]:
-    if not path.exists():
-        return []
+    """The lines of the wanted requests from every daily file (`api-*.jsonl`) and the old `api.jsonl`."""
     lines = []
-    with path.open(encoding="utf-8") as f:
-        for raw in f:
-            try:
-                line = json.loads(raw)
-            except ValueError:  # a blank line, or the last one half written
-                continue
-            if line.get("trace_id") in trace_ids:
-                lines.append(line)
+    for file in trace_files(path):
+        with file.open(encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    line = json.loads(raw)
+                except ValueError:  # a blank line, or the last one half written
+                    continue
+                if line.get("trace_id") in trace_ids:
+                    lines.append(line)
     return lines
 
 

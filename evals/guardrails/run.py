@@ -20,6 +20,7 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
+from src.agent.tracing import trace_files
 from src.api.guardrails.injection import check
 
 HERE = Path(__file__).parent
@@ -98,9 +99,16 @@ def post_live(base_url: str, question: str, *, post: Post = _post) -> dict:
 
 def _trace_of(trace_id: str | None, path: Path = TRACE_FILE) -> dict | None:
     """What the local trace says about a request: its stop and the chunks it withheld."""
-    if not trace_id or not path.exists():
+    if not trace_id:
         return None
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # the service writes one file per day (api-YYYY-MM-DD.jsonl); the old api.jsonl is read too
+    lines = [
+        line
+        for file in trace_files(path)
+        for line in file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for line in lines:
         entry = json.loads(line)
         if entry.get("trace_id") == trace_id:
             withheld = [

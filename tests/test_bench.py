@@ -329,3 +329,16 @@ def test_a_blank_or_cut_trace_line_is_skipped(tmp_path):
         '{"trace_id": "t1", "stages": []}\n\n{"trace_id": "t2", "sta', encoding="utf-8"
     )
     assert [t["trace_id"] for t in read_traces(path, {"t1", "t2"})] == ["t1"]
+
+
+def test_the_bench_report_reads_every_day(tmp_path):
+    for name, tid in (
+        ("api-2026-12-08.jsonl", "t1"),
+        ("api-2026-12-09.jsonl", "t2"),
+        ("api.jsonl", "t3"),  # a file written before the daily split
+    ):
+        (tmp_path / name).write_text(
+            json.dumps({"trace_id": tid, "stages": []}) + "\n", encoding="utf-8"
+        )
+    found = read_traces(tmp_path / "api.jsonl", {"t1", "t2", "t3"})
+    assert sorted(t["trace_id"] for t in found) == ["t1", "t2", "t3"]

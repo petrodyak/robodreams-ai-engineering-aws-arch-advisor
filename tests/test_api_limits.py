@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -12,7 +13,13 @@ from src.api.errors import ApiError
 from src.api.limits import budget_share, check_rate, reserve, settle
 from src.api.main import create_app
 from tests.agent_fixtures import FakeLLM, turn
-from tests.api_fixtures import KEY, app_client, resources, search_turn
+from tests.api_fixtures import (
+    KEY,
+    app_client,
+    resources,
+    search_turn,
+    seed_rate_limit,
+)
 
 QUESTION = {"question": "How do I back up DynamoDB?"}
 
@@ -117,25 +124,29 @@ async def test_no_redis_client_fails_closed_too():
     assert e.value.code == "not_ready"
 
 
-def test_ask_over_the_limit_is_429_and_calls_no_model(tmp_path):
+def test_ask_over_the_limit_is_429_and_calls_no_model(tmp_path, caplog):
     server = FakeServer()
-    FakeRedis(server=server).set(
-        f"aaa:rl:pay-ci:{int(datetime.now(UTC).timestamp() // 60)}", 10_000
-    )
+    seed_rate_limit(server, "pay-ci")
     model = FakeLLM(turn("never asked"))
+    caplog.set_level(logging.INFO, logger="api.request")
     with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, app):
         app.dependency_overrides[get_llm] = lambda: model
         r = c.post("/v1/ask", json=QUESTION, headers=KEY)
     assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
     assert int(r.headers["Retry-After"]) >= 1
     assert model.requests == []
-    [line] = (tmp_path / "traces" / "api.jsonl").read_text().splitlines()
-    assert json.loads(line)["stop"] == "rate_limited"
+    # Q6 (patch 40.6): no trace line; the request's one JSON log line says what happened
+    [entry] = [
+        json.loads(x.getMessage()) for x in caplog.records if x.name == "api.request"
+    ]
+    assert entry["status"] == 429 and entry["key"] == "pay-ci"
+    assert not (tmp_path / "traces" / "api.jsonl").exists()
 
 
 def test_a_request_over_its_rate_is_refused_before_the_injection_check(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, caplog
 ):
+    caplog.set_level(logging.INFO, logger="api.request")
     # patch 40.2: the check is CPU work on the event loop, so it must not run for a caller the
     # rate limit refuses ("nothing that costs runs for a request over its rate")
     checked = []
@@ -143,9 +154,7 @@ def test_a_request_over_its_rate_is_refused_before_the_injection_check(
         "src.api.guardrails.injection.check", lambda text: checked.append(text)
     )
     server = FakeServer()
-    FakeRedis(server=server).set(
-        f"aaa:rl:pay-ci:{int(datetime.now(UTC).timestamp() // 60)}", 10_000
-    )
+    seed_rate_limit(server, "pay-ci")
     with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, _app):
         r = c.post(
             "/v1/ask",
@@ -156,9 +165,10 @@ def test_a_request_over_its_rate_is_refused_before_the_injection_check(
         )
     assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
     assert checked == []
-    # the refused request still has its trace line, and the line holds the mask, not the address
-    [line] = (tmp_path / "traces" / "api.jsonl").read_text().splitlines()
-    assert "<EMAIL_1>" in line and "olena@example.com" not in line
+    # Q6 (patch 40.6): no trace line; the request's log line is a 429 and holds no address
+    assert not (tmp_path / "traces" / "api.jsonl").exists()
+    [entry] = [x.getMessage() for x in caplog.records if x.name == "api.request"]
+    assert json.loads(entry)["status"] == 429 and "olena@example.com" not in entry
 
 
 def test_ask_with_redis_down_is_503_not_ready(tmp_path):

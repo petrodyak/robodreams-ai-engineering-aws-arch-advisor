@@ -35,6 +35,18 @@ log = logging.getLogger("api.alert")
 
 Sink = Callable[[dict], Awaitable[None]]
 
+# the service alert's own advice: what it counts is a 500, a 503 `not_configured` and a 503
+# `not_ready` after start-up (`busy` and `provider_unavailable` are not counted: the provider alert
+# speaks for the provider)
+SERVICE_WHAT_TO_DO = (
+    "500: a bug in the service; find the trace ids in the service log (`aaa_http_requests_total` "
+    "by status says how many). 503 `not_configured`: set the model key (ANTHROPIC_API_KEY). "
+    "503 `not_ready` after start-up: Redis is down or the index failed to load; check `/healthz` "
+    "and the service log. A 'resolved' line follows when the share clears."
+)
+# the pauses between the webhook's three attempts (a receiver that blinked is tried again)
+WEBHOOK_PAUSES_S = (1, 3)
+
 WHAT_TO_DO = (
     "Check the provider's status page. The circuit is open and clients get cached answers or 503. "
     "If it lasts, raise the cache TTL and tell the clients. A 'resolved' line follows when it clears."
@@ -43,7 +55,8 @@ WEBHOOK_TIMEOUT_S = 5
 
 
 class FailureWindow:
-    """The outcomes of the model calls of the last `window_s` seconds."""
+    """The outcomes of the last `window_s` seconds: model calls (the provider alert) or HTTP
+    responses (the service alert)."""
 
     def __init__(self, window_s: float, clock: Callable[[], float] = time.monotonic):
         self.window_s = window_s
@@ -106,6 +119,7 @@ def provider_failure(result: TurnResult) -> BaseException | None:
 
 class Alert:
     NAME = "provider_failure_rate"
+    SERVICE_NAME = "service_error_rate"
 
     def __init__(
         self,
@@ -115,7 +129,13 @@ class Alert:
         share: float,
         sinks: list[Sink],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        name: str = NAME,
+        condition: str = "provider",
+        what_to_do: str = WHAT_TO_DO,
     ):
+        self.name = name
+        self.condition = condition
+        self.what_to_do = what_to_do
         self.window = window
         self.min_calls = min_calls
         self.share = share
@@ -123,21 +143,29 @@ class Alert:
         self.now = now
         self.firing = False
 
-    async def evaluate(self) -> str | None:
-        """ "firing" when the condition becomes true, "resolved" when it clears, else None."""
+    async def evaluate(self, *, held: bool = False) -> str | None:
+        """ "firing" when the condition becomes true, "resolved" when it clears, else None.
+
+        `held`: the circuit is open. An open circuit makes no model calls, so the window empties
+        and the condition would read as clear while the provider is still down; a firing alert
+        therefore stays firing for as long as it is held. It never makes an alert fire.
+        """
         calls, failed_share = self.window.stats()
         condition = calls >= self.min_calls and failed_share > self.share
+        if held and self.firing:
+            condition = True
         if condition == self.firing:
             return None
         self.firing = condition
         state = "firing" if condition else "resolved"
         event = {
-            "alert": self.NAME,
+            "alert": self.name,
+            "condition": self.condition,
             "state": state,
             "ts": self.now().isoformat(),
             "calls": calls,
             "failed_share": failed_share,
-            "what_to_do": WHAT_TO_DO,
+            "what_to_do": self.what_to_do,
         }
         for sink in self.sinks:
             try:
@@ -176,15 +204,33 @@ def _post(url: str, body: bytes) -> None:
         pass
 
 
-def webhook_sink(url: str, *, post: Callable[[str, bytes], None] = _post) -> Sink:
-    """POST the event as JSON (in a thread); a failure is logged, never raised."""
+def webhook_sink(
+    url: str,
+    *,
+    post: Callable[[str, bytes], None] = _post,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> Sink:
+    """POST the event as JSON (in a thread), three attempts 1 s and 3 s apart.
+
+    A delivery that failed three times is one ERROR line, not a warning per attempt, and never
+    raised: the file sink is the record.
+    """
 
     async def to_webhook(event: dict) -> None:
         body = json.dumps(event, ensure_ascii=False).encode()
-        try:
-            await asyncio.to_thread(post, url, body)
-        except Exception as error:  # noqa: BLE001 - the log and the file still have it
-            logging.getLogger("src.api").warning("the alert webhook failed: %s", error)
+        for pause in (*WEBHOOK_PAUSES_S, None):
+            try:
+                await asyncio.to_thread(post, url, body)
+                return
+            except Exception as error:  # noqa: BLE001 - the log and the file still have it
+                if pause is None:
+                    logging.getLogger("src.api").error(
+                        "the alert webhook failed after %d attempts: %s",
+                        len(WEBHOOK_PAUSES_S) + 1,
+                        error,
+                    )
+                else:
+                    await sleep(pause)
 
     return to_webhook
 
@@ -214,11 +260,50 @@ def alerting(settings: Any, metrics: Metrics) -> tuple[ProviderHealth, Alert]:
     return ProviderHealth(window, metrics), alert
 
 
-async def alert_loop(alert: Alert, every_s: float) -> None:
-    """A task of the service: evaluate, then wait; a failure of one evaluation is logged."""
+def service_alerting(settings: Any) -> Alert:
+    """The second alert: the share of failed HTTP responses (spec §11).
+
+    Its window is fed by the HTTP middleware; the sinks are the provider alert's.
+    """
+    api = settings.api
+    return Alert(
+        FailureWindow(api.alert_window_s),
+        min_calls=api.alert_min_requests,
+        share=api.alert_error_share,
+        sinks=sinks_for(settings),
+        name=Alert.SERVICE_NAME,
+        condition="service",
+        what_to_do=SERVICE_WHAT_TO_DO,
+    )
+
+
+async def alert_loop(
+    alert: Alert,
+    every_s: float,
+    *,
+    held: Callable[[], Awaitable[bool]] | None = None,
+    also: tuple[Alert, ...] = (),
+) -> None:
+    """A task of the service: evaluate, then wait; a failure of one evaluation is logged.
+
+    `held` is asked before the provider alert's evaluation (is the circuit open?); an error
+    while asking counts as "not held" (the circuit's own `is_open` already says so on a Redis
+    error), so the loop never stops on it. `also` are evaluated without the hold.
+    """
     while True:
         try:
-            await alert.evaluate()
+            is_held = False
+            if held is not None:
+                try:
+                    is_held = await held()
+                except Exception:
+                    logging.getLogger("src.api").exception("the circuit was not asked")
+            await alert.evaluate(held=is_held)
         except Exception:  # the next evaluation tries again (logged with its traceback)
             logging.getLogger("src.api").exception("the alert was not evaluated")
+        for other in also:
+            try:
+                await other.evaluate()
+            except Exception:
+                logging.getLogger("src.api").exception("the alert was not evaluated")
         await asyncio.sleep(every_s)

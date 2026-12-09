@@ -9,9 +9,10 @@ import asyncio
 import dataclasses
 import json
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
-from fakeredis import FakeAsyncRedis, FakeServer
+from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 from fastapi.testclient import TestClient
 
 from src.agent.mcp_client import McpTools
@@ -102,6 +103,18 @@ def search_turn(query: str = "back up all data"):
             )
         ]
     )
+
+
+def seed_rate_limit(server: FakeServer, key_name: str, count: int = 10_000) -> None:
+    """Put a key's per-minute counter over its limit, in this minute and the next.
+
+    A test seeds before it sends the request; if the minute rolls over in between, the request
+    would be counted in a fresh bucket and the test would fail by the clock alone.
+    """
+    minute = int(datetime.now(UTC).timestamp() // 60)
+    client = FakeRedis(server=server)
+    for m in (minute, minute + 1):
+        client.set(f"aaa:rl:{key_name}:{m}", count)
 
 
 @contextmanager

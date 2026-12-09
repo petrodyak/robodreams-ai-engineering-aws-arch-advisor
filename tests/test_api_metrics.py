@@ -1,18 +1,21 @@
 """Metrics by the four signals, `GET /metrics` (spec §11 "Metrics"; Task 35.2)."""
 
-from datetime import UTC, datetime
+import json
+import logging
+import time
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 from prometheus_client.parser import text_string_to_metric_families
 
+from src.agent.faults import unavailable
 from src.agent.loop import CallRecord
 from src.agent.session import relevant_searches
 from src.agent.tools import ToolOutcome
 from src.api.deps import get_llm
 from src.api.metrics import Metrics
 from tests.agent_fixtures import FakeLLM, turn
-from tests.api_fixtures import KEY, app_client, search_turn
+from tests.api_fixtures import KEY, app_client, search_turn, seed_rate_limit
 
 QUESTION = {"question": "How do I back up DynamoDB?"}
 # the answer's first text came 7 ms into its call (a streamed turn has a time to first token)
@@ -109,9 +112,7 @@ def test_a_request_moves_requests_tokens_cost_and_stage_time(tmp_path):
 
 def test_a_429_from_the_limit_moves_rejections(tmp_path):
     server = FakeServer()
-    FakeRedis(server=server).set(
-        f"aaa:rl:pay-ci:{int(datetime.now(UTC).timestamp() // 60)}", 10_000
-    )
+    seed_rate_limit(server, "pay-ci")
     r, statuses = _run(tmp_path, turn("never asked"), server=server)
     assert statuses == [429]
     assert value(r.text, "aaa_rejections_total", code="rate_limited") == 1
@@ -222,3 +223,210 @@ def test_relevant_searches_keeps_only_a_search_with_a_high_hit():
     assert relevant_searches([high, low, empty], 3.6) == [high]
     # no measured threshold: any search with a hit counts (HW 3)
     assert relevant_searches([high, low, empty], None) == [high, low]
+
+
+# --- every request is counted (patch 40.6, A4 / P7 / F99) ---
+
+
+def test_a_job_poll_is_counted_and_logged(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="api.request")
+    with app_client(tmp_path) as (c, _app):
+        r = c.get("/v1/jobs/abc123", headers=KEY)
+        text = c.get("/metrics").text
+    assert r.status_code == 404  # no such job: still a request that was answered
+    route = "/v1/jobs/{job_id}"
+    assert (
+        value(text, "aaa_http_requests_total", route=route, method="GET", status="404")
+        == 1
+    )
+    assert value(text, "aaa_http_request_seconds_count", route=route) == 1
+    assert "abc123" not in text  # the template, never the raw path
+    [entry] = [
+        json.loads(x.getMessage())
+        for x in caplog.records
+        if x.name == "api.request" and "/v1/jobs/" in x.getMessage()
+    ]
+    assert entry["trace_id"] == r.headers["X-Trace-Id"]
+    assert (entry["method"], entry["route"], entry["status"]) == ("GET", route, 404)
+    assert entry["key"] == "pay-ci" and entry["ms"] >= 0
+
+
+def test_a_401_is_counted_and_logged(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="api.request")
+    with app_client(tmp_path, demo=False) as (
+        c,
+        _app,
+    ):  # demo mode would use its own key
+        r = c.get("/v1/jobs/abc123")  # no key
+        text = c.get("/metrics").text
+    assert r.status_code == 401
+    assert (
+        value(
+            text,
+            "aaa_http_requests_total",
+            route="/v1/jobs/{job_id}",
+            method="GET",
+            status="401",
+        )
+        == 1
+    )
+    [entry] = [
+        json.loads(x.getMessage())
+        for x in caplog.records
+        if x.name == "api.request" and "/v1/jobs/" in x.getMessage()
+    ]
+    assert entry["status"] == 401 and entry["trace_id"] == r.headers["X-Trace-Id"]
+    assert "key" not in entry  # a refused key has no name
+
+
+def test_an_admitted_request_has_one_line(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="api.request")
+    model = FakeLLM(*ANSWER)
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = lambda: model
+        r = c.post("/v1/ask", json=QUESTION, headers=KEY)
+        text = c.get("/metrics").text
+    trace_id = r.headers["X-Trace-Id"]
+    lines = [
+        json.loads(x.getMessage())
+        for x in caplog.records
+        if x.name == "api.request" and trace_id in x.getMessage()
+    ]
+    assert len(lines) == 1 and "endpoint" in lines[0]  # the admission's richer line
+    # the middleware still counts it, by its route
+    assert (
+        value(
+            text,
+            "aaa_http_requests_total",
+            route="/v1/ask",
+            method="POST",
+            status="200",
+        )
+        == 1
+    )
+
+
+def test_an_invented_method_is_one_label(tmp_path):
+    # the server accepts any token as a method: the label must not grow with what a client sends
+    with app_client(tmp_path) as (c, _app):
+        for method in ("FOO1", "FOO2"):
+            c.request(method, "/nope")
+        text = c.get("/metrics").text
+    assert (
+        value(
+            text,
+            "aaa_http_requests_total",
+            route="unmatched",
+            method="other",
+            status="404",
+        )
+        == 2
+    )
+    assert "FOO" not in text
+
+
+def test_an_unknown_path_is_one_label(tmp_path):
+    with app_client(tmp_path) as (c, _app):
+        for path in ("/nope", "/v1/also-missing", "/a/b/c/d"):
+            assert c.get(path).status_code == 404
+        text = c.get("/metrics").text
+    assert (
+        value(
+            text,
+            "aaa_http_requests_total",
+            route="unmatched",
+            method="GET",
+            status="404",
+        )
+        == 3
+    )
+    assert "nope" not in text and "also-missing" not in text
+
+
+# cache hits and degraded answers (patch 40.6, P7) -----------------------------------------------
+
+
+def _outage_run(tmp_path, server, model, faults: str = ""):
+    """One request with the model failing, against the cache in `server`: status, /metrics."""
+    # imported here: test_api_failover imports `value` from this module
+    from tests.test_api_failover import _app
+
+    cm, c, _ = _app(tmp_path, server, model, faults=faults)
+    try:
+        status = c.post("/v1/ask", json=QUESTION, headers=KEY).status_code
+        return status, c.get("/metrics").text
+    finally:
+        cm.__exit__(None, None, None)
+
+
+def test_a_hit_at_the_admission_counts_a_fresh_cache_hit(tmp_path):
+    r, statuses = _run(
+        tmp_path, *ANSWER, questions=(QUESTION, QUESTION), server=FakeServer()
+    )
+    assert statuses == [200, 200]
+    assert value(r.text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="fresh") == 1
+    assert value(r.text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="stale") == 0
+
+
+def test_a_stale_entry_served_in_an_outage_counts_a_stale_hit_and_a_cached_choice(
+    tmp_path,
+):
+    from tests.test_api_failover import _answered_once
+
+    server = FakeServer()
+    _answered_once(tmp_path, server)
+    redis = FakeRedis(server=server)
+    [key] = redis.keys("aaa:cache:*")
+    entry = json.loads(redis.get(key))
+    entry["at"] = time.time() - 4000  # past the TTL (3600 s), still stored
+    redis.set(key, json.dumps(entry))
+    status, text = _outage_run(tmp_path, server, FakeLLM(unavailable()))
+    assert status == 200
+    assert value(text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="stale") == 1
+    assert value(text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="fresh") == 0
+    assert value(text, "aaa_degraded_total", choice="cached") == 1
+
+
+def test_a_fresh_entry_served_in_an_outage_counts_a_fresh_hit_and_a_cached_choice(
+    tmp_path,
+):
+    from tests.test_api_failover import AttemptingLLM, _answered_once
+
+    server = FakeServer()
+    _answered_once(tmp_path, server)
+    # under FAULTS the admission serves no hit: the fallback is what serves it
+    status, text = _outage_run(
+        tmp_path, server, AttemptingLLM(turn("never")), faults="503:model"
+    )
+    assert status == 200
+    assert value(text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="fresh") == 1
+    assert value(text, "aaa_degraded_total", choice="cached") == 1
+    assert value(text, "aaa_degraded_total", choice="unavailable") == 0
+
+
+def test_an_outage_with_nothing_stored_counts_unavailable_and_no_hit(tmp_path):
+    status, text = _outage_run(tmp_path, FakeServer(), FakeLLM(unavailable()))
+    assert status == 503
+    assert value(text, "aaa_degraded_total", choice="unavailable") == 1
+    assert value(text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="fresh") == 0
+    assert value(text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="stale") == 0
+
+
+def test_an_outage_after_a_queued_approval_counts_partial(tmp_path):
+    from tests.test_api_approvals import read_arch, record_turn
+    from tests.test_api_failover import _app
+
+    model = FakeLLM(read_arch(), search_turn(), record_turn(), unavailable())
+    cm, c, _ = _app(tmp_path, FakeServer(), model)
+    try:
+        r = c.post(
+            "/v1/ask",
+            json={"question": "Review lakehouse-iceberg and record what you find."},
+            headers=KEY,
+        )
+        text = c.get("/metrics").text
+    finally:
+        cm.__exit__(None, None, None)
+    assert r.status_code == 200 and r.json()["degraded"]
+    assert value(text, "aaa_degraded_total", choice="partial") == 1
+    assert value(text, "aaa_cache_hits_total", endpoint="/v1/ask", kind="fresh") == 0

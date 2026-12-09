@@ -254,14 +254,21 @@ documents only, and no approval was proposed.
 
 ## 6. Observability: the trace, the metrics, the alert
 
-Every question, stream and review job writes one trace line (`var/traces/api.jsonl`, mirrored to
-Langfuse when its keys are set) with its stages, as in §2.2, and one JSON log line without the
-question or the answer. The other routes (a job's status, the approvals and a decision on one, the
-list of architectures and one architecture) and a request refused before its admission (401, 422, 503 `not_ready`
-while the index loads) write neither and are not in the request counters; uvicorn's access log has them.
-`/metrics` gives latency, traffic, errors and saturation in the Prometheus format. The one alert,
-`provider_failure_rate`, fires when more than 20 % of the model calls of the last five minutes
-failed, with at least five calls, and says what to do. It fired in the recorded outage of §7:
+At the time of the recording below (before patch 40.6), every question, stream and review job
+wrote one trace line (`var/traces/api.jsonl`, mirrored to Langfuse when its keys are set) with its
+stages, as in §2.2, and one JSON log line without the question or the answer; the other routes and
+a request refused before its admission wrote neither and were not in the request counters.
+`/metrics` gives latency, traffic, errors and saturation in the Prometheus format. The alert of
+that time, `provider_failure_rate`, fires when more than 20 % of the model calls of the last five
+minutes failed, with at least five calls, and says what to do. It fired in the recorded outage of
+§7.
+
+Patch 40.6 (09.12) changed this after the recording: the trace file is one per day
+(`var/traces/api-YYYY-MM-DD.jsonl`); every request, on every route, writes one JSON log line and
+is counted by route, method and status (a request without an admission gets a short line from the
+outermost middleware); a rate-limited request writes no trace line; and a second alert,
+`service_error_rate`, covers the service's own failures on its `/v1/` routes (§8). The recorded
+lines below are from before it:
 
 | Alert line | state | time (UTC) | calls in the window | failed share | From |
 |---|---|---|---|---|---|
@@ -343,8 +350,16 @@ seconds (`evals/failover/README.md` has the steps).
   every team's stores are opened at the start; a lease in Redis lets one process run; `/v1/ask`
   stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and
   a request it cut off is a 503, not a partial answer; Langfuse sends in the background; a slow
-  probe of the circuit no longer lets a second one through. The HW 3 task set ran three times after it (mean pass rate
-  0.906, no action without permission); the benchmark numbers of §1–§4 were measured before it.
+  probe of the circuit no longer lets a second one through. The HW 3 task set ran three times after
+  it (mean pass rate 0.906, no action without permission); the benchmark numbers of §1–§4 were
+  measured before it.
+- **Patch 40.6** (09.12) makes the service seen from outside: its log lines have a time and a
+  level; every request writes one JSON log line and is counted by route, method and status; a
+  rate-limited request writes no trace line (Petro's decision); cache hits and degraded answers
+  are counted; a second alert fires on the service's own failures of its `/v1/` routes, the
+  provider alert holds while the circuit is open, and the webhook is tried three times; the
+  service writes a trace file per day, and `make backup` copies the team databases. No model call
+  was made for it, and the benchmark numbers of §1–§4 were measured before it.
 - **Recorded, not fixed** (the findings table of `docs/hw4-implementation-steps.md`): the
   benchmark counts a failed row as $0 (F87); a cached "not found" answer is not counted as one
   (F82); a page opened during the index load needs a reload (F90). F76: the eval runner's SQLite files in a synced folder can
