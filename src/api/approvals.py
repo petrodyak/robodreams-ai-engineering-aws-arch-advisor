@@ -197,11 +197,13 @@ class ApprovalStore:
             self._conn = None
 
 
-def registry_busy() -> ApiError:
+def registry_busy(then: str = "the approval stays pending, try again") -> ApiError:
+    """The team's MCP server gave no answer. `then` is what the caller is told to do: a route
+    that only reads the registry says "try again", since no approval is part of its call."""
     return ApiError(
         503,
         "busy",
-        "the architecture registry does not answer; the approval stays pending, try again",
+        f"the architecture registry does not answer; {then}",
         retry_after=MCP_RETRY_AFTER_S,
     )
 

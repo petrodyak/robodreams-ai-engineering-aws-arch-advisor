@@ -7,8 +7,8 @@
 <!--
   The page of spec §14: one file, no framework, no build step, nothing from another origin.
   It holds no key: in demo mode a request without one is the demo key's (spec §7).
-  Every text that comes from the service (answers, sources, findings, errors) is written with
-  textContent, never as HTML.
+  Every text that comes from the service (answers, sources, findings, errors, the text of an
+  architecture) is written with textContent, never as HTML.
 -->
 <style>
   :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
@@ -17,8 +17,13 @@
   h1 { font-size: 20px; margin: 0 0 12px; }
   h2 { font-size: 15px; margin: 20px 0 6px; }
   .row { display: flex; gap: 8px; margin: 8px 0; align-items: center; }
-  .row input, .row select { flex: 1; padding: 6px 8px; font: inherit; }
-  button { padding: 6px 12px; font: inherit; cursor: pointer; }
+  /* min-width 0: a select is as wide as its longest option unless told it may shrink, and on a
+     narrow screen it pushed the buttons of its row off the page */
+  .row input, .row select { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
+  /* the architecture row: below 12em for the list its buttons go to a second line (patch 40.12) */
+  .row.wrap { flex-wrap: wrap; }
+  .row.wrap select { flex: 1 1 12em; }
+  button { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
   button:disabled { cursor: progress; opacity: .6; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   [hidden] { display: none !important; }
@@ -32,6 +37,11 @@
   #approvals li { margin: 6px 0; list-style: none; border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
   #approvals ul { padding: 0; }
   .sev { font-weight: 600; }
+  #arch { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+  #arch .head { font-weight: 600; }
+  #arch .component { margin-top: 8px; }
+  #arch .settings { color: var(--muted); font-size: 13px; padding-left: 16px; }
+  #arch-error { color: #dc2626; white-space: pre-wrap; }
   a { color: var(--accent); }
 </style>
 </head>
@@ -45,11 +55,14 @@
   <input id="question" maxlength="4000" placeholder="Ask about AWS architecture, e.g. how to back up a data lake">
   <button id="ask">Ask</button>
 </div>
-<div class="row">
+<div class="row wrap">
   <label for="architecture">Architecture:</label>
   <select id="architecture"><option value="">loading…</option></select>
+  <button id="view">View</button>
   <button id="review">Run a review</button>
 </div>
+<div id="arch-error"></div>
+<div id="arch" hidden></div>
 
 <hr>
 <div id="turns"></div>
@@ -75,6 +88,8 @@ const MAX_WAIT_S = 30;       // the longest Retry-After the page waits out while
 let running = false;         // one paid run at a time: a second Ask or review waits for the first
 let conversationId = null;   // the conversation the follow-up box continues (from a `done` event)
 let turn = null;             // the turn being written: {answer, sources, meta} elements
+let shown = null;            // the id of the architecture the panel shows or loads; null: closed
+let viewSeq = 0;             // the number of the last View request: an answer to an earlier one is dropped
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -113,14 +128,15 @@ async function call(path, options = {}) {
   return response.json();
 }
 
-function showError(error) {
+// `line`: the element the error is written to; the View panel has its own (patch 40.12)
+function showError(error, line = "error") {
   if (error instanceof ServiceError) {
     let text = `${error.status ? error.status + " " : ""}${error.code}: ${error.message}`;
     if (error.retryAfter) text += ` (retry after ${error.retryAfter} s)`;
     if (error.status === 401) text += "\nThe page has no key: the service must run in demo mode (DEMO_KEY_NAME).";
-    $("error").textContent = text;
+    $(line).textContent = text;
   } else {
-    $("error").textContent = `error: ${error && error.message ? error.message : error}`;
+    $(line).textContent = `error: ${error && error.message ? error.message : error}`;
   }
 }
 
@@ -310,6 +326,64 @@ async function loadArchitectures() {
   }
 }
 
+// --- View: GET /v1/architectures/{id}, the text of the selected architecture (patch 40.12) -------
+// The panel is not part of a result: `clearResult` and `busy` leave it alone, so the architecture
+// can be read next to a running review and next to its findings.
+
+function hideArchitecture() {
+  viewSeq += 1;  // an answer still on its way is for a panel that is closed
+  shown = null;
+  $("arch").hidden = true;
+  $("arch").replaceChildren();
+  $("view").textContent = "View";
+}
+
+// "key: value · key: value" of a flat object; no key is named here, and false and 0 are printed
+function pairs(object) {
+  return Object.entries(object || {}).map(([key, value]) => `${key}: ${value}`).join(" · ");
+}
+
+// the registry's document (HW 3 spec §9: the architecture registry) as text nodes only
+function renderArchitecture(a) {
+  const panel = $("arch");
+  panel.replaceChildren(
+    el("div", `${a.name} · ${a.region} · updated ${a.updated}`, "head"),
+    el("div", a.description),
+  );
+  for (const c of a.components || []) {
+    const box = el("div", undefined, "component");
+    box.append(el("div", `${c.service} — ${c.purpose}`), el("div", pairs(c.settings), "settings"));
+    panel.append(box);
+  }
+  const nfr = el("div", undefined, "component");
+  nfr.append(el("div", "NFR"), el("div", pairs(a.nfr), "settings"));
+  panel.append(nfr);
+  panel.hidden = false;
+}
+
+// `toggle`: a click on the button, which closes the panel of the architecture it shows; a change
+// of the selection passes false, and an open panel follows the selection
+async function viewArchitecture(toggle) {
+  const id = $("architecture").value;
+  $("arch-error").textContent = "";  // a new click or selection takes the old error away
+  if (!id || (toggle && shown === id)) { hideArchitecture(); return; }
+  const mine = ++viewSeq;  // only the answer to the last request is shown
+  shown = id;
+  if (!$("arch").hidden) {  // the panel follows the selection: the old text goes at once
+    $("arch").replaceChildren(el("div", `loading ${id}…`, "muted"));
+  }
+  try {
+    const a = await call(`/v1/architectures/${encodeURIComponent(id)}`);
+    if (mine !== viewSeq) return;
+    renderArchitecture(a);
+    $("view").textContent = "Hide";
+  } catch (error) {
+    if (mine !== viewSeq) return;
+    hideArchitecture();
+    showError(error, "arch-error");  // its own line: the shared one belongs to a run
+  }
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // one poll of the job; a refusal that will pass (503 not ready, 429 limited) is waited out
@@ -425,6 +499,8 @@ $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.i
 $("send").addEventListener("click", send);
 $("followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) send(); });
 $("review").addEventListener("click", review);
+$("view").addEventListener("click", () => viewArchitecture(true));
+$("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
 loadArchitectures();
 loadApprovals();
 </script>

@@ -623,6 +623,14 @@ def test_the_job_poll_is_limited(tmp_path):
     assert int(r.headers["Retry-After"]) >= 1
 
 
+def test_the_view_of_an_architecture_is_limited(tmp_path):  # patch 40.12
+    server = FakeServer()
+    _fill(server, "key:pay-ci", 120)
+    with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, _app):
+        r = c.get("/v1/architectures/lakehouse-iceberg", headers=KEY)
+    assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
+
+
 def test_the_page_fits_its_bucket(tmp_path):  # Review Focus 2: two tabs polling a job
     server = FakeServer()
     with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, _app):
