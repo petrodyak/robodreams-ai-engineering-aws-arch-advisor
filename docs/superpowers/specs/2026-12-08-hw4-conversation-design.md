@@ -163,7 +163,8 @@ user messages. Without it nothing changes.
 Architecture: [ … ] [Run a review]
 ──────────────────────────────────────────────
 Q  How to load CSV from S3 into Aurora?
-   answer … sources … cost · steps · trace · cached · degraded
+   answer … sources … cost · model calls · trace · cached · degraded
+   tools: … (patch 40.14: the tools of this turn)
 Q  And for PostgreSQL?
    answer …
 [ Ask a follow-up…                           ] [Send]           ← continues it

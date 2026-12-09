@@ -663,10 +663,12 @@ It is served only when `UI_ENABLED` is on.
 │ Architecture: [lakehouse-iceberg ▾]     [View] [Run a review]  │
 │ (the text of the selected architecture, when View is on)       │
 │ ─────────────────────────────────────────────────────────── │
-│ ▸ search_corpus … ▸ get_architecture …        (steps, live)   │
+│ Review lakehouse-iceberg                      (the question)   │
 │ The architecture has…[S1]                     (answer, live)   │
 │ Sources: S1 Reliability Pillar › REL09-BP01                    │
-│ cost $0.004 · 3 steps · trace 7f3a… · cached: no               │
+│ cost $0.004 · 3 model calls · trace 7f3a… · cached: no         │
+│ tools: get_architecture, search_corpus ×3     (live)           │
+│ ▸ approval #3: approved (recorded)                (a decision) │
 │ ─────────────────────────────────────────────────────────── │
 │ Pending approvals: REL09-BP01 high "…"   [Approve] [Reject]    │
 └─────────────────────────────────────────────────────────────┘
@@ -680,6 +682,18 @@ under the row: its name, Region, description, every component with its settings,
 panel follows the selection, and it stays open and usable during a run, so a review's findings can
 be read next to the architecture. A failed `View` writes to its own error line under the row, not
 to the run's.
+Every question of a conversation keeps the tools it called as the last line of its turn (patch
+40.14): the names in the order of the first call, a tool called again with its count
+(`search_corpus ×3`), written while the answer streams and left there when the next follow-up
+comes. A streamed answer that called no tool says `tools: none`, and `tools: none (cached answer)`
+when it came from the cache. A review job has no such line: a job is polled, not streamed, and its
+result does not name the tools. The number next to the cost is `usage.steps`, shown as "model
+calls", which is what it counts. A run that ends without an answer after it called tools (an
+`error` event, a stream that breaks off) adds `(the run failed)` to the line, because the next
+follow-up clears the error line; in an outage, when such a run is answered from the cache, the
+line says `(failed run; cached answer shown)`. The shared line under the turns holds the state of
+a review job (`▸ review of <id>: job … done`; a review clears the turns first) or the outcome of a
+decision; a new question clears it.
 The README states the limit honestly: with demo mode on, anyone who can reach the page can spend the
 demo key's daily budget and approve or reject findings of the sandbox team. The damage is bounded:
 the budget is a daily one, the team's memory cannot be changed over the API (D46), and a restart
