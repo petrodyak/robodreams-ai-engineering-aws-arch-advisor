@@ -15,6 +15,7 @@ PAGE = Path(__file__).resolve().parent.parent / "src" / "api" / "static" / "inde
 ROUTES = {  # the /v1 calls the page may make (spec §3)
     "/v1/ask/stream",
     "/v1/architectures",
+    "/v1/architectures/",
     "/v1/reviews",
     "/v1/jobs/",
     "/v1/approvals",
@@ -168,3 +169,52 @@ def test_a_review_click_sends_a_new_idempotency_key():
     assert '"Idempotency-Key": idempotencyKey()' in review
     assert "crypto.getRandomValues(new Uint8Array(16))" in html
     assert "randomUUID(" not in html  # no call of it; the comment names it
+
+
+def test_the_page_has_a_view_button_and_a_panel_hidden_at_first():
+    # patch 40.12: the text of the selected architecture, from GET /v1/architectures/{id}
+    html = PAGE.read_text(encoding="utf-8")
+    assert '<button id="view">View</button>' in html
+    panel = re.search(r'<div[^>]*id="arch"[^>]*>', html)
+    assert panel and "hidden" in panel.group(0)
+    assert (
+        "`/v1/architectures/${encodeURIComponent(" in html
+    )  # the id never raw in a path
+
+
+def test_a_failed_view_has_its_own_error_line():
+    # the shared #error line belongs to a run: `stream` reads it to tell whether an answer came,
+    # and it sits under the results, far from the button (review of patch 40.12)
+    html = PAGE.read_text(encoding="utf-8")
+    assert re.search(r'<div[^>]*id="arch-error"[^>]*>', html)
+    view = html[html.index("async function viewArchitecture(") :]
+    view = view[: view.index("\n}\n")]
+    assert 'showError(error, "arch-error")' in view
+    assert "showError(error)" not in view
+    assert (
+        '$("arch-error").textContent = ""' in view
+    )  # a new click takes the old error away
+
+
+def test_an_answer_to_an_earlier_view_is_dropped_by_its_number():
+    # by the request's number, not by the id: View A, select B, select A again is two requests
+    # for A, and the first one's late failure must not close the panel of the second
+    html = PAGE.read_text(encoding="utf-8")
+    view = html[html.index("async function viewArchitecture(") :]
+    view = view[: view.index("\n}\n")]
+    assert "const mine = ++viewSeq;" in view
+    assert (
+        view.count("if (mine !== viewSeq) return;") == 2
+    )  # the answer and the refusal
+    hide = html[html.index("function hideArchitecture()") :]
+    assert (
+        "viewSeq += 1;" in hide[: hide.index("\n}\n")]
+    )  # a Hide drops the answer on its way
+
+
+def test_the_view_stays_usable_while_a_run_is_going():
+    # reading the architecture next to a running review is the point: `busy` leaves it alone
+    html = PAGE.read_text(encoding="utf-8")
+    busy = html[html.index("function busy(on)") :]
+    busy = busy[: busy.index("\n}\n")]
+    assert '"view"' not in busy and '"review"' in busy
