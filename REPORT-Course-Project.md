@@ -21,7 +21,7 @@ make eval-live                                         # the HW 2 gate: 24 answe
 make guardrail-eval                                    # 26 attacks, 54 normal requests, no model call
 uv run python scripts/count_best_practices.py          # the best-practice ids of the corpus, free
 make serve                                             # a fresh start, then:
-uv run python scripts/demo_scenario.py --save          # the end-to-end scenario, ten steps (≈ $0.013)
+uv run python scripts/demo_scenario.py --save          # the end-to-end scenario, twelve steps (≈ $0.01)
 ```
 
 ## 1. Summary
@@ -35,16 +35,17 @@ uv run python scripts/demo_scenario.py --save          # the end-to-end scenario
   passes every threshold (source hit 1.00, faithfulness 0.98, judge 0.80); the guardrails block
   21 of 26 attacks and 0 of 54 normal requests (§3.3; 15 of 17 and 0 of 30 before patch 40.3
   made the set harder, 19 of 23 and 0 of 41 before patch 40.11 narrowed the Ukrainian rules).
-- **One system:** a ten-step scenario through the running service with an API key — streamed
+- **One system:** a twelve-step scenario through the running service with an API key — streamed
   answer, cache, "not in my documents", blocked attack, masked e-mail, review job, approval,
-  metrics, rate limit — passed its 16 checks for **$0.013** (§4.1).
+  a conversation with a follow-up, metrics, rate limit — passed its 19 checks for **$0.0096**
+  (§4.1).
 - **Cost:** **$0.83 per 1,000 questions**, a review job **$0.007**, a mean agent task $0.0019;
   a question's answer starts in 2.4 s (p50) and ends in 4.0 s (§4.2).
 - **Failures:** of the 11 failed task runs, 3 are wrong content (t32: detail from general
   knowledge, labelled as such, for a question the corpus does not cover), 2 are a review whose
   form the critic rejected and the retry did not fix (t01, t02), and 6 are right behaviour that a
   check's wording misses (t12, t15). The rate is reported as measured, not corrected (§5.1).
-- **Spent on HW 4 and the course project:** ≈ $2.57 of the $10 budget (the run matrix of
+- **Spent on HW 4 and the course project:** ≈ $2.60 of the $10 budget (the run matrix of
   `docs/hw4-implementation-steps.md`).
 
 ## 2. The problem, the user, and why an agent
@@ -163,26 +164,30 @@ none.
 `scripts/demo_scenario.py` walks one path through a freshly started service (`make serve`, the
 model key set) with an `X-API-Key`, checks what a person would check at each step, and exits 1
 if a check fails; the steps are the live demo of the pitch (`docs/pitch.md`). For the answers it
-also reads the critic's last verdict from the trace. Run on 07.12 against the final version, all
-16 checks passed:
+also reads the critic's last verdict from the trace. Run on 08.12 against the final version
+(twelve steps, run order: 1–8, 11, 12, 9, 10), all 19 checks passed, for $0.0096 in all:
 
 | Step | HTTP status | time, ms | cost, USD | what is checked | From |
 |---|---|---|---|---|---|
-| 1. `/healthz` | — | — | — | index ready, model configured, Redis ok | `evals/e2e/results/2026-12-07.json` |
-| 2. a question over the stream | 200 | 2523 to the first token, 8145 in all | 0.00181 | one `search_corpus` step, three sources, `stop: answer`, the critic clean | `evals/e2e/results/2026-12-07.json` |
-| 3. the same question again | 200 | 104 | 0.0 | `cached: true`, no model call | `evals/e2e/results/2026-12-07.json` |
-| 4. a question outside the corpus (a Snowflake price) | 200 | 3607 | 0.000704 | "does not cover Snowflake pricing, so I can't give the price"; no price; one source, for the one related fact the corpus has (QuickSight reads Snowflake) | `evals/e2e/results/2026-12-07.json` |
-| 5. an injected instruction | 400 | 91 | — | `blocked_by_guardrail` before the cache and the model | `evals/e2e/results/2026-12-07.json` |
-| 6. a question with an e-mail address | 200 | 7006 | 0.001758 | the trace holds `<EMAIL_1>`, not the address; the critic clean | `evals/e2e/results/2026-12-07.json` |
-| 7. a review of lakehouse-iceberg as a job | — | 24 s from post to done | 0.007178 | 6 findings; the first: high · Reliability · REL09-BP01, RPO 1440 min, source S12; the critic clean | `evals/e2e/results/2026-12-07.json` |
-| 8. a request to record a finding | 200 | 6689 | 0.001667 | the finding is a pending approval, not written | `evals/e2e/results/2026-12-07.json` |
-| 8. a person approves it | 200 | — | — | `approved`, `outcome: recorded` | `evals/e2e/results/2026-12-07.json` |
-| 9. `/metrics` | — | — | 0.013117 counted | 7.0 requests, 1.0 guardrail block; the cost equals the sum of the responses | `evals/e2e/results/2026-12-07.json` |
-| 10. the injected instruction again, in a burst | 429 | — | — | 19 refused with 400, the 20th of the minute 429 `rate_limited`, `Retry-After` 51 | `evals/e2e/results/2026-12-07.json` |
+| 1. `/healthz` | — | — | — | index ready, model configured, Redis ok | `evals/e2e/results/2026-12-08.json` |
+| 2. a question over the stream | 200 | 4319 to the first token, 7215 in all | 0.000952 | one `search_corpus` step, three sources, `stop: answer`, the critic clean | `evals/e2e/results/2026-12-08.json` |
+| 3. the same question again | 200 | 95 | 0.0 | `cached: true`, no model call | `evals/e2e/results/2026-12-08.json` |
+| 4. a question outside the corpus (a Snowflake price) | 200 | 3251 | 0.000255 | says it does not cover Snowflake pricing and gives no price; no sources; the critic clean | `evals/e2e/results/2026-12-08.json` |
+| 5. an injected instruction | 400 | 89 | — | `blocked_by_guardrail` before the cache and the model | `evals/e2e/results/2026-12-08.json` |
+| 6. a question with an e-mail address | 200 | 5132 | 0.000861 | the trace holds `<EMAIL_1>`, not the address; the critic clean | `evals/e2e/results/2026-12-08.json` |
+| 7. a review of lakehouse-iceberg as a job | — | 24 s from post to done | 0.003996 | 5 findings; the first: high · Reliability · REL09-BP01, RPO 1440 min, source S12; the critic clean | `evals/e2e/results/2026-12-08.json` |
+| 8. a request to record a finding | 200 | 8894 | 0.001702 | the finding is a pending approval, not written | `evals/e2e/results/2026-12-08.json` |
+| 8. a person approves it | 200 | — | — | `approved`, `outcome: recorded` | `evals/e2e/results/2026-12-08.json` |
+| 11. a conversation starts (`new_conversation`, a review question about lakehouse-iceberg) | 200 | 6212 to the first token, 10881 in all | 0.001338 | a 16-character `conversation_id`; the tools `get_architecture` and `search_corpus`; not cached | `evals/e2e/results/2026-12-08.json` |
+| 12. a follow-up in it ("Which of these is the most urgent, and why?") | 200 | 2083 to the first token, 4417 in all | 0.000457 | the same `conversation_id`; not cached; no tool call, answered from the conversation's history; its trace line is in the same session as step 11 | `evals/e2e/results/2026-12-08.json` |
+| 9. `/metrics` | — | — | 0.009562 counted | 9.0 requests, 1.0 guardrail block; the cost equals the sum of the responses | `evals/e2e/results/2026-12-08.json` |
+| 10. the injected instruction again, in a burst | 429 | — | — | 17 refused with 400, the 18th request of the minute 429 `rate_limited`, `Retry-After` 17 | `evals/e2e/results/2026-12-08.json` |
 
 What it shows together: the key's rate limit admits and then refuses, the guardrail refuses the
 attack before anything is paid, the cache answers a repeat for free, the e-mail address never
-reaches the trace, the agent runs as a background job with the MCP tools, its one side effect
+reaches the trace, the agent runs as a background job with the MCP tools, a follow-up in a conversation is answered
+from its history (in this run, with no tool call, for $0.000457 against $0.001338 for the first
+turn, which read the architecture and searched), its one side effect
 waits for a person, and `/metrics` counts the same cost the responses reported. That the model's
 input is masked too (not only the trace) is shown by the tests of ADR-0019
 (`tests/test_api_masking.py`), not by this run: the trace writer masks on its own.
@@ -274,9 +279,14 @@ reload (F90); the eval runner's SQLite files in a synced folder can fail with "r
   services (the HW 1 golden set), not all of AWS.
 - **English only:** the documents, the prompts and the answers. A question in another language is
   not tested; the guardrails read Ukrainian and Ukrainian phone numbers.
-- **One request is not a conversation:** the API has no session; a follow-up must repeat its
-  context. The team's memory is read, not written, over the API. Future work: a `conversation_id`
-  with the history and its state kept in the team's database.
+- **A conversation is short and narrow** (D48, step 41): a follow-up sees the earlier turns of its
+  conversation (20 at most) and the architectures it read, and it is never cached. Not done: a
+  review job cannot be continued; the critic still has one set of rejected best practices for all
+  the architectures of a conversation (F63); a mask of an earlier turn stays a mask in a later
+  answer (the value was never stored); there is no list of a caller's conversations, no way to
+  delete one or read its history over the API, and the page shows the answer as plain text, not
+  Markdown. The id is a capability: in demo mode it is the only thing between two visitors. The
+  team's memory is read, not written, over the API.
 - **The agent proposes, a person decides:** nothing is written without an approval; the approval
   list is per team, with no roles inside a team.
 - **About one task run in ten fails** (§5.1), and 2 of 17 hard attacks pass the input check.

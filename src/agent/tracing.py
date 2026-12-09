@@ -193,6 +193,17 @@ class RequestTrace:
             args, self._sink_start = self._sink_start, None
             self.tracer._sink("start", *args)
 
+    def set_question(self, question: str) -> None:
+        """Replace the question the trace was opened with, before any call (HW 4, step 41).
+
+        The service masks a follow-up's question again after the trace is open; the line and the
+        Langfuse start that is still pending both keep the question as the model gets it.
+        """
+        self.line["question"] = question
+        if self._sink_start is not None:
+            trace_id, session_id, _opened_with, meta = self._sink_start
+            self._sink_start = (trace_id, session_id, question, meta)
+
     def fill(self, session_id: int, meta: dict) -> None:
         """Set the session and the agent's meta fields on a trace its caller opened (HW 4).
 

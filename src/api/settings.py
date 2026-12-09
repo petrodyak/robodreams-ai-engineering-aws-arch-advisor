@@ -82,6 +82,8 @@ class ApiConfig(BaseModel):
     ask_max_seconds: float = Field(gt=0)
     max_question_chars: int = Field(ge=1)
     max_body_bytes: int = Field(ge=1)
+    # the exchanges a conversation may hold (step 41, D48): the next turn is 409 conversation_full
+    max_conversation_turns: int = Field(ge=1)
     max_concurrent_runs: int = Field(ge=1)
     run_wait_s: float = Field(ge=0)
     max_concurrent_jobs: int = Field(ge=1)

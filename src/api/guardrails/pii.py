@@ -30,7 +30,7 @@ its own values back (`unmask`, and `Unmasker` for the stream).
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 
 KINDS = (
@@ -305,6 +305,16 @@ def _glued_to_a_letter(m: re.Match[str]) -> bool:
     return any(ch.isascii() and ch.isalpha() for ch in (before, after))
 
 
+def last_masks(texts: Iterable[str]) -> dict[str, int]:
+    """The highest `<KIND_n>` number per kind in the texts (a conversation's stored messages)."""
+    last: dict[str, int] = {}
+    for text in texts:
+        for found in MASK.finditer(text):
+            kind, number = found.group(1), int(found.group(2))
+            last[kind] = max(last.get(kind, 0), number)
+    return last
+
+
 # how far back from a ten-digit number its words are read
 _TAX_ID_WINDOW = 40
 # a label up to 20 characters before the number, on its line: with it the number is always masked
@@ -344,12 +354,16 @@ def _tax_id_here(m: re.Match[str]) -> bool:
 
 
 class Masker:
-    """One per request: masks values and gives them back; the same value gets the same mask."""
+    """One per request: masks values and gives them back; the same value gets the same mask.
 
-    def __init__(self) -> None:
+    `last` is the highest number already used per kind (a conversation's earlier turns): new masks
+    start after it, so `<EMAIL_1>` of an earlier turn is never reused for another value.
+    """
+
+    def __init__(self, last: dict[str, int] | None = None) -> None:
         self._mask_of: dict[tuple[str, str], str] = {}
         self._originals: dict[str, str] = {}
-        self._last: dict[str, int] = {}
+        self._last: dict[str, int] = dict(last or {})
         self.counts: dict[str, int] = {}
 
     def _mask_for(self, kind: str, value: str) -> str:

@@ -9,6 +9,10 @@
   at every start, D47): the answers made over the old state stop matching.
 - **An entry** is `{"at", "body"}` kept for `ttl_s + stale_s`. Within `ttl_s` it is a hit; after
   it, only a caller that allows stale answers gets it (the degraded mode of step 36), marked stale.
+  The body is the response's `CACHED_FIELDS` (src/api/runs.py) and, kept out of the response, the
+  run's `labels` (label → chunk id) and `architectures` (id → hash, the last read last): what a
+  hit that starts a conversation writes into its new session (format 2, step 41, design §5.3).
+  The key holds the team's architecture-files hash, so the stored hashes are the current files'.
 - **What is cached** (`cacheable`): a complete answer only. A partial run, an error, a run that
   called a tool with a side effect, or a run with faults injected is never stored: each depends on
   something the key does not hold.
@@ -29,7 +33,8 @@ from src.mcp_server.registry import REGISTRY
 from src.rag.index import Index
 
 # raised when the stored entry or its body changes shape: old entries then stop matching
-CACHE_FORMAT = 1
+# (2: the body also holds the run's labels and architectures, step 41)
+CACHE_FORMAT = 2
 
 if TYPE_CHECKING:
     from src.api.runs import AgentRun

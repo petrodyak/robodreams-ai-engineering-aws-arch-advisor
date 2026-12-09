@@ -368,9 +368,15 @@ logs, Traces and metrics.
 _Avoid_: key id, client id, user name
 
 **Request**:
-One HTTP call that runs the agent once. Every Request is its own conversation: it reads the Team's
-memory and carries no history of an earlier Request.
+One HTTP call that runs the agent once. A Request with neither `new_conversation` nor
+`conversation_id` stands alone: it reads the Team's memory and carries no history of an earlier
+Request. One with either belongs to a **Conversation**.
 _Avoid_: session (a stage-3 chat of many turns), query (a stage-2 search string), call
+
+**Conversation**:
+A sequence of Requests of one Team that share one Session: its history, its source labels and the
+Architectures it read. Started with `new_conversation`, continued with its token.
+_Avoid_: chat (the stage-3 CLI), thread, session id (the number in the trace)
 
 **Job**:
 A Request that is accepted at once, runs in the background and is polled for its result; a Review is
@@ -384,7 +390,8 @@ _Avoid_: confirmation (the `[y/N]` of the stage-3 chat), pending finding, reques
 
 **Mask**:
 The placeholder that replaces one piece of personal data before the model, the Trace and the log see
-the text (`<PHONE_1>`); the same value gets the same Mask within a Request.
+the text (`<PHONE_1>`); the same value gets the same Mask within a Request, and numbered on within a
+Conversation.
 _Avoid_: redaction, token, anonymised value
 
 **Degraded Answer**:

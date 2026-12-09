@@ -122,6 +122,33 @@ def test_request_that_raises_still_writes_its_line(tmp_path: Path):
     assert "boom" in line["answer"]
 
 
+class ArgsSink:
+    """Records every sink call as (method, args)."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, tuple]] = []
+
+    def __getattr__(self, name):
+        def record(*args):
+            self.calls.append((name, args))
+
+        return record
+
+
+def test_set_question_replaces_it_in_the_line_and_the_pending_start(tmp_path: Path):
+    # HW 4, step 41: a follow-up's question is masked again after the trace is open
+    path = tmp_path / "chat.jsonl"
+    sink = ArgsSink()
+    with Tracer(path, langfuse=sink).request(1, "mail <EMAIL_1>", META) as t:
+        t.set_question("mail <EMAIL_2>")
+        t.model_call(turn("a"))  # opens the pending start
+        t.end(_result())
+    [line] = _lines(path)
+    assert line["question"] == "mail <EMAIL_2>"
+    [(_name, start)] = [c for c in sink.calls if c[0] == "start"]
+    assert start[2] == "mail <EMAIL_2>"
+
+
 class BrokenSink:
     def __getattr__(self, name):
         def fail(*_args, **_kwargs):

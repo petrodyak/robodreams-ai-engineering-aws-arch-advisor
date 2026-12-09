@@ -141,6 +141,24 @@ def test_the_page_calls_only_the_service_routes():
     assert called and called <= ROUTES
 
 
+def test_the_page_has_a_follow_up_row_hidden_at_first():
+    html = PAGE.read_text(encoding="utf-8")
+    assert 'id="followup"' in html and 'id="send"' in html
+    row = re.search(r'<div[^>]*id="followup-row"[^>]*>', html)
+    assert row and "hidden" in row.group(0)  # shown only once a conversation exists
+
+
+def test_the_page_sends_the_two_conversation_fields():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "new_conversation" in html and "conversation_id" in html
+
+
+def test_the_page_still_writes_no_html_from_the_service():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "innerHTML" not in html and "insertAdjacentHTML" not in html
+    assert " onclick=" not in html and "<script src" not in html
+
+
 def test_a_review_click_sends_a_new_idempotency_key():
     # patch 40.4 (task 40.4.6): a fresh key per click, from random bytes (crypto.randomUUID needs
     # a secure context, and a host of ALLOWED_HOSTS may be served over plain http)

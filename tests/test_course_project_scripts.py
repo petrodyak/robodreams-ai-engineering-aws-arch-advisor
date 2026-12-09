@@ -7,7 +7,14 @@ import json
 import httpx
 
 from scripts.count_best_practices import count
-from scripts.demo_scenario import FINDING_HEAD, body_of, from_trace
+from scripts.demo_scenario import (
+    FINDING_HEAD,
+    PAID_STEPS,
+    body_of,
+    from_trace,
+    same_session,
+    session_of,
+)
 
 
 def test_a_review_counts_its_finding_heads_not_the_cross_references():
@@ -79,3 +86,99 @@ def test_a_question_outside_the_corpus_passes_when_it_refuses_without_a_price():
     assert not refuses_price({"status": 200, "answer": invented})
     assert not refuses_price({"status": 200, "answer": "A credit costs 3 USD."})
     assert not refuses_price({"status": 500, "answer": refusal})
+
+
+def test_the_follow_up_is_checked_by_the_session_its_trace_names(tmp_path):
+    traces = tmp_path / "api.jsonl"
+    rows = [{"trace_id": "a", "session_id": 3}, {"trace_id": "b", "session_id": 3}]
+    traces.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    assert session_of(traces, "b") == 3
+    assert session_of(traces, "zzz") is None
+    assert session_of(tmp_path / "missing.jsonl", "a") is None
+
+    def run(first, second):
+        return {
+            "11_conversation": {"session_id": first},
+            "12_follow_up": {"session_id": second},
+        }
+
+    assert same_session(run(3, 3)) is True
+    assert same_session(run(3, 4)) is False
+    assert same_session(run(None, 3)) is None
+    assert "11_conversation" in PAID_STEPS and "12_follow_up" in PAID_STEPS
+
+
+def test_a_conversation_id_must_match_the_token_alphabet():
+    from scripts.demo_scenario import valid_token
+
+    assert valid_token("abcDEF0123456789")
+    assert valid_token("abc_-F0123456789")
+    assert not valid_token("abcDEF012345678")
+    assert not valid_token("abcDEF01234567 9")
+    assert not valid_token("abcDEF01234567899")
+    assert not valid_token(None)
+
+
+def test_no_follow_up_is_sent_without_a_conversation_id(tmp_path):
+    from scripts.demo_scenario import follow_up
+
+    sent = []
+
+    def handler(request):
+        sent.append(request)
+        return httpx.Response(500)
+
+    client = httpx.Client(base_url="http://x", transport=httpx.MockTransport(handler))
+    for first in ({"status": 500}, {"conversation_id": "short"}):
+        record = follow_up(client, first, tmp_path / "t.jsonl")
+        assert record["status"] == "skipped"
+    assert sent == []
+
+
+def test_a_saved_run_holds_no_conversation_id():
+    """Step 41 review, M10: with `--key` the id is a live capability of a persistent team."""
+    from scripts.demo_scenario import saved
+
+    token = "kX3vT9qLm2ZpA7cR"
+    run = {
+        "11_conversation": {"status": 200, "conversation_id": token, "session_id": 6},
+        "12_follow_up": {"status": 200, "conversation_id": token, "cached": False},
+        "2_stream": {"conversation_id": None},
+    }
+    out = saved(run)
+    assert token not in json.dumps(out)
+    assert out["11_conversation"] == {
+        "status": 200,
+        "conversation_id": "<16 chars>",
+        "session_id": 6,
+    }
+    assert out["12_follow_up"]["conversation_id"] == "<16 chars>"
+    assert out["2_stream"] == {"conversation_id": None}
+    # the run itself is unchanged: the checks read the real ids
+    assert run["11_conversation"]["conversation_id"] == token
+    assert saved({"11_conversation": {"conversation_id": "short"}}) == {
+        "11_conversation": {"conversation_id": "<not a token>"}
+    }
+    assert saved({"12_follow_up": {"status": "skipped"}}) == {
+        "12_follow_up": {"status": "skipped"}
+    }
+
+
+def test_the_committed_scenario_run_holds_no_conversation_id():
+    from pathlib import Path
+
+    for path in Path("evals/e2e/results").glob("*.json"):
+        run = json.loads(path.read_text(encoding="utf-8"))
+        for step in ("11_conversation", "12_follow_up"):
+            assert run.get(step, {}).get("conversation_id") in (None, "<16 chars>"), (
+                path
+            )
+
+
+def test_the_metrics_tolerance_follows_the_rounding_of_the_steps():
+    from scripts.demo_scenario import PAID_STEPS, metrics_match
+
+    assert metrics_match(0.0123, 0.0123)
+    assert metrics_match(0.0123 + 1e-6, 0.0123)
+    assert not metrics_match(0.0123 + 1e-6 * (len(PAID_STEPS) + 1), 0.0123)
+    assert not metrics_match(None, 0.0123)

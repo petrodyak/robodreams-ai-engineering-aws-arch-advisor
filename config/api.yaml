@@ -26,6 +26,9 @@ max_question_chars: 4000
 # escapes non-ASCII as \uXXXX sends 6 bytes a character, 12 for one outside the basic plane: the
 # longest question, 4,000 characters, is then 24 KB or 48 KB
 max_body_bytes: 65536
+# a conversation (step 41, D48): the exchanges it may hold; the next follow-up is 409
+# conversation_full, and the client starts a new conversation
+max_conversation_turns: 20
 
 # concurrency (spec §7, §9)
 max_concurrent_runs: 4      # agent runs in progress at once

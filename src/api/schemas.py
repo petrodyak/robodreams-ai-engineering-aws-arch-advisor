@@ -28,10 +28,25 @@ Question = Annotated[
 ]
 
 
+# `secrets.token_urlsafe(12)`: 16 characters, 96 random bits (step 41, design §5.1)
+ConversationId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{16}$")]
+
+
 class AskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     question: Question
+    # start a conversation with this question, or continue one (D48); neither: as before
+    new_conversation: bool = False
+    conversation_id: ConversationId | None = None
+
+    @model_validator(mode="after")
+    def _start_or_continue(self) -> "AskRequest":
+        if self.new_conversation and self.conversation_id is not None:
+            raise ValueError(
+                "new_conversation and conversation_id together: send one of them"
+            )
+        return self
 
 
 class Source(BaseModel):
@@ -67,6 +82,9 @@ class AskResponse(BaseModel):
     usage: Usage
     cost_usd: float
     trace_id: str
+    # the token of the conversation the request started or continued, else None (D48); never
+    # part of a cache entry (CACHED_FIELDS of src/api/runs.py)
+    conversation_id: str | None = None
 
 
 def _one_shown_line(value: str) -> str:

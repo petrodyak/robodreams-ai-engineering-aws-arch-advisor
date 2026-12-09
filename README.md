@@ -41,9 +41,9 @@ question tasks (with a best-practice id and a source for every finding), the tim
 ```bash
 cp .env.example .env                 # put ANTHROPIC_API_KEY in .env to get answers
 docker compose up --build            # the API and the page on http://localhost:8000, and Redis
-uv run python scripts/demo_scenario.py   # the whole path in ten checked steps, ≈ $0.013 (stream, cache,
+uv run python scripts/demo_scenario.py   # the whole path in twelve checked steps, ≈ $0.01 (stream, cache,
                                          # "not in the corpus", blocked attack, masked e-mail,
-                                         # review job, approval, metrics, rate limit)
+                                         # review job, approval, a conversation, metrics, rate limit)
 ```
 
 The scenario expects a freshly started service and exits 1 if a check fails. Under Docker the
@@ -80,7 +80,9 @@ The layers of the service itself are drawn in "Stage 4" below.
   for ten services only (the HW 1 golden set).
 - **English only:** the documents, the prompts and the answers; a question in another language
   is not tested (the guardrails do read Ukrainian).
-- **One answer is not a conversation:** each request stands alone (the API has no session).
+- **A conversation is short and per question:** a follow-up sees the earlier turns of its
+  conversation (at most 20), but not the turns of a review job, and it is never answered from the
+  cache. A request with no conversation field stands alone.
 - **The agent proposes, a person decides:** nothing is written without an approval, and the team's
   memory cannot be changed over the API.
 - **Demo mode** (on in `.env.example`) lets anyone who reaches the port spend the demo key's
@@ -624,6 +626,10 @@ curl localhost:8000/metrics          # Prometheus text, no key
 open http://localhost:8000/          # the page (UI_ENABLED=1); /docs is the OpenAPI page
 curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
      -d '{"question": "What does REL09-BP01 ask for?"}'          # one JSON answer
+curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
+     -d '{"question": "Review lakehouse-iceberg for reliability", "new_conversation": true}'   # the answer has a conversation_id
+curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
+     -d '{"question": "Which of these is the most urgent?", "conversation_id": "<conversation_id>"}'   # a follow-up
 curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json' \
      -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE: step, token, retry, done | error
 curl localhost:8000/v1/architectures                              # the team's architectures
@@ -675,6 +681,23 @@ FastAPI's own 422 (`{"detail": [...]}`).
   review jobs; past that it is 503 `busy` at once, so one key cannot take them all. A value of
   `config/api.yaml` that cannot work (a limit of 0, a negative price, a share above 1) stops the
   start and names its field.
+- **A conversation** (spec D48). `new_conversation: true` starts one with the question;
+  `conversation_id` continues it (both together are a 422; `/v1/ask/stream` takes the same two
+  fields and its `done` event carries `conversation_id`). A follow-up sees the earlier questions,
+  answers and source labels, and the architectures the agent read, so "record that as high" does
+  not read the architecture again; each remembered architecture is checked against the registry
+  first, and one that changed since is read again. The id is 16 random characters, kept in the
+  team's database, a capability: whoever holds it and a key of the same team can continue the
+  conversation; it is not in a trace, a log line or a metric. Three refusals, all before the run:
+  404 `conversation_not_found` (unknown in the team, another team's id included, or its session
+  was purged after 30 days or rebuilt with the demo sandbox), 409 `conversation_busy` (another
+  request of it is still running) and 409 `conversation_full` (`max_conversation_turns`, 20).
+  The limits: a follow-up is never cached and never read from the cache, so an outage is a 503 for
+  it; only a first turn uses the cache, and its answer starts a conversation also on a hit; a
+  mask of an earlier turn stays a mask in the answer (the value was never stored); a follow-up
+  that fails after its run (a 503 or a 500) or is cancelled after it leaves no turn in the
+  conversation, and a partial answer that is served is stored as served, without the failed
+  call's text; a review job starts no conversation and cannot be continued.
 - **The answer cache.** A complete answer is kept in Redis for an hour (`cache_ttl_s`); the same
   question of the same team (case and spaces do not count) is then answered from it, with
   `cached: true`, no model call and no cost; it still counts against the rate limit, but not against
@@ -912,6 +935,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
   | Private data | yes: a team's architectures, its memory, its findings |
   | Untrusted content | yes: the client's question and every retrieved document (the HW 3 overlay plants one) |
   | An external channel | closed by design: no tool sends anything out or fetches a URL; the only outbound calls are the model provider and the optional Langfuse mirror, both made by code with masked text; the page shows output as plain text, and the answer loses links outside the corpus |
+  | The conversation token | a capability inside a team: 96 random bits, never in a trace or a log line; a wrong token is 404 and so is another team's. In demo mode every visitor is the demo team, so the token is the only thing between two visitors |
 
   The combination is broken at the third condition, and the one side effect that remains (a
   finding) needs a person. The summary of a pending approval is shown as the model wrote it, links

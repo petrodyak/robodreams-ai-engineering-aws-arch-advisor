@@ -95,7 +95,9 @@ async def get_admission(
     `handle_ask` settles the budget reservation and closes the admission itself; the `abandon` after
     `yield` is the backstop for a failure between the admission and `handle_ask` (code of step 34
     runs there). A second settle or close does nothing. With `scope="request"` the code after `yield` runs after the response is sent: for a
-    stream, after its last event, so the backstop never closes a run still in progress.
+    stream, after its last event or after the client left. A stream run that has not stopped
+    `STOP_WAIT_S` after the client left (routes/ask.py) is orphaned, and the backstop closes it
+    while it still runs (see the comment at the end).
 
     No model key is a refusal of the admission (503 `not_configured`), so a stream answers it with
     an HTTP status, not with an event (spec §3).
@@ -107,6 +109,9 @@ async def get_admission(
         endpoint=request.url.path,
         trace_id=trace_id_of(request),
         use_cache=True,  # a question; a review job (step 33) never reads the cache
+        # step 41 (D48): refused here too, so a 404 or 409 is a status on the stream as well
+        new_conversation=body.new_conversation,
+        conversation_id=body.conversation_id,
     )
     try:
         if llm is None:
@@ -118,6 +123,10 @@ async def get_admission(
         await abandon(adm, res, error)
         raise
     finally:
+        # A stream whose client left waits STOP_WAIT_S for its run to stop (routes/ask.py); a
+        # run that has not stopped by then is orphaned, and this close frees its conversation
+        # while it still runs (step 41): a follow-up admitted then may resume the same session.
+        # Accepted: the wait covers a model call closed on cancel, and the case is logged there.
         await abandon(adm, res)
 
 

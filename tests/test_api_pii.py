@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.api.guardrails.pii import KINDS, Masker, Unmasker, redact
+from src.api.guardrails.pii import KINDS, Masker, Unmasker, last_masks, redact
 
 # a taxpayer number made up for the test: 1·(−1)+2·5+3·7+4·9+5·4+6·6+7·10+8·5+9·7 = 295,
 # 295 mod 11 = 9, so the tenth digit is 9
@@ -377,6 +377,22 @@ def test_a_long_run_with_no_at_sign_does_not_slow_the_email_rule():
 def test_an_address_after_another_at_sign_is_still_masked():
     assert Masker().mask("a@b@c.example.com") == "a@<EMAIL_1>"
     assert Masker().mask("to:ops@example.com") == "to:<EMAIL_1>"
+
+
+def test_last_masks_reads_the_highest_number_of_each_kind():
+    assert last_masks(["mail <EMAIL_2> and <EMAIL_1>", "call <PHONE_1>"]) == {
+        "EMAIL": 2,
+        "PHONE": 1,
+    }
+    assert last_masks([]) == {}
+
+
+def test_a_masker_numbers_after_the_ones_it_was_given():
+    given = {"EMAIL": 2}
+    m = Masker(last=given)
+    assert m.mask("write to ann@example.com") == "write to <EMAIL_3>"
+    assert m.unmask("<EMAIL_3> and <EMAIL_1>") == "ann@example.com and <EMAIL_1>"
+    assert given == {"EMAIL": 2}  # the caller's dict is copied, not mutated
 
 
 # patch 40.11 (second review of hw4, L1 and L2; Petro's rules of 08.12) ----------------------------

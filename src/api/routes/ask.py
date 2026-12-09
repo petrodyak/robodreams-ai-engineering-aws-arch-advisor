@@ -127,6 +127,8 @@ async def ask_stream(
         with anyio.CancelScope(shield=True):
             await asyncio.wait({task}, timeout=STOP_WAIT_S)
         if not task.done():
+            # the admission is closed after this generator (deps.py): a conversation the run
+            # holds is freed then, although the run goes on (step 41)
             log.warning(
                 "stream %s: the run did not stop in %d s",
                 adm.trace.trace_id,
