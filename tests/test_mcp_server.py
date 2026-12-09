@@ -10,6 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from src.mcp_server import server as srv
 from src.mcp_server.quotas import GOLD_AS_OF, GOLD_SERVICES, quotas
+from src.mcp_server.registry import REGISTRY, list_team
 
 DESCRIPTIONS = json.loads(
     Path("prompts/agent_tools_v1.json").read_text(encoding="utf-8")
@@ -184,3 +185,76 @@ def test_protocol_call_returns_403_as_error():
     result = asyncio.run(call())
     assert result.is_error
     assert "access denied (403)" in result.content[0].text
+
+
+# the folder of added architectures (patch 40.13): ADDED_REGISTRY, set only by the API -----------
+
+PAYMENTS_DOC = json.loads(
+    Path("architectures/payments/payments-core.json").read_text(encoding="utf-8")
+)
+
+
+def _add(root: Path, team: str, arch_id: str, **fields) -> None:
+    (root / team).mkdir(parents=True, exist_ok=True)
+    (root / team / f"{arch_id}.json").write_text(
+        json.dumps({**PAYMENTS_DOC, "id": arch_id, "team": team, **fields}),
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def added(monkeypatch, tmp_path):
+    _add(tmp_path, "data-platform", "my-arch")
+    monkeypatch.setenv("ADDED_REGISTRY", str(tmp_path))
+    return tmp_path
+
+
+def test_list_holds_the_added_architectures_after_the_shipped(added):
+    ids = [r["architecture_id"] for r in srv.list_architectures()["architectures"]]
+    assert ids == ["lakehouse-iceberg", "streaming-ingest", "my-arch"]
+
+
+def test_get_reads_an_added_architecture(added):
+    assert srv.get_architecture("my-arch")["id"] == "my-arch"
+
+
+def test_an_added_file_does_not_shadow_a_shipped_one(added):
+    _add(added, "data-platform", "lakehouse-iceberg", name="X")
+    assert srv.get_architecture("lakehouse-iceberg")["name"] != "X"
+    names = [r["name"] for r in srv.list_architectures()["architectures"]]
+    assert "X" not in names
+
+
+def test_another_teams_added_architecture_is_not_found(monkeypatch, added):
+    monkeypatch.setenv("TEAM", "payments")
+    with pytest.raises(ToolError) as error:
+        srv.get_architecture("my-arch")
+    assert str(error.value) == (
+        "architecture 'my-arch' not found in the registry of team 'payments'"
+    )
+
+
+def test_without_added_registry_the_answers_are_the_old_ones(monkeypatch):
+    monkeypatch.delenv("ADDED_REGISTRY", raising=False)
+    assert srv.list_architectures() == {
+        "architectures": list_team(REGISTRY, "data-platform")[0],
+        "unreadable_files": [],
+    }
+
+
+def test_an_empty_added_registry_is_unset(monkeypatch, tmp_path):
+    _add(tmp_path, "data-platform", "my-arch")
+    monkeypatch.chdir(tmp_path)  # "" must not be read as the working directory
+    monkeypatch.setenv("ADDED_REGISTRY", "")
+    ids = [r["architecture_id"] for r in srv.list_architectures()["architectures"]]
+    assert ids == ["lakehouse-iceberg", "streaming-ingest"]
+    assert srv.check_startup() == 0
+
+
+def test_a_relative_added_registry_stops_the_start(monkeypatch, capsys):
+    monkeypatch.setenv("ADDED_REGISTRY", "var/api/architectures")
+    assert srv.check_startup() == 1
+    assert (
+        capsys.readouterr().err
+        == "MCP server: ADDED_REGISTRY must be an absolute path\n"
+    )

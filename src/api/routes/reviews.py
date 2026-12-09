@@ -1,5 +1,5 @@
-"""`POST /v1/reviews`, `GET /v1/jobs/{id}`, `GET /v1/architectures`, `GET /v1/architectures/{id}`
-(spec §3, §9).
+"""`POST /v1/reviews`, `GET /v1/jobs/{id}`, `GET /v1/architectures`, `GET /v1/architectures/{id}`,
+`PUT /v1/architectures/{id}` (spec §3, §9).
 
 A review is admitted like a question: the key, the rate limit and the budget reservation are checked
 in the request, so a refusal is an HTTP error and never a failed job. Its run is a job (`Jobs`): it
@@ -22,11 +22,24 @@ reads it, so the client sees the document the model sees and the registry's chec
 place (ADR-0009). An id that is not the team's is a 404 whatever the reason (not there, another
 team's, a file that is no valid architecture): the answer never says that an id exists elsewhere,
 and the tool's own error text stays inside (F104). No admission and no model call.
+
+**`PUT /v1/architectures/{id}`** (patch 40.13, ADR-0020): a person adds an architecture of the
+caller's team, or replaces one added before. The team comes from the key, the id from the path and
+`updated` is the server's date, so a body that names one of them is FastAPI's 422. In order: the
+body model (422), a text that reads as an instruction to the model (400 `blocked_by_guardrail`,
+naming the field and never repeating the text), then `architectures.save`: an id that ships with
+the service is 409 `shipped_architecture`, a new id past `max_added_architectures` is 409
+`architecture_limit`. 201 for a new architecture, 200 for a replaced one, with the stored document
+(personal data masked). The file is written with the registry module's own checks and read back
+only through the MCP server; no tool of the model writes it. No admission and no model call.
+`GET /v1/architectures` marks each row `added` (true for an architecture written here), so the
+page can tell a replace from a copy; the MCP tool's answer, which the model reads, has no mark.
 """
 
 import json
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, Path, Request
@@ -35,14 +48,15 @@ from redis.exceptions import RedisError
 
 from src.agent.tools import execute
 from src.api.approvals import NO_ANSWER, registry_busy
+from src.api.architectures import added_ids, blocked_field, save
 from src.api.auth import Caller
 from src.api.deps import CallerDep, LlmDep, ResourcesDep, trace_id_of
 from src.api.errors import ApiError
 from src.api.jobs import REVIEW_QUESTION, Job
 from src.api.limits import PREFIX
 from src.api.runs import NOT_READY_RETRY_S, Resources, abandon, admit, handle_ask
-from src.api.schemas import ReviewRequest
-from src.mcp_server.registry import ARCH_ID, Architecture
+from src.api.schemas import ArchitectureBody, ReviewRequest
+from src.mcp_server.registry import ARCH_ID, REGISTRY, Architecture
 
 router = APIRouter()
 log = logging.getLogger("src.api")
@@ -183,7 +197,13 @@ async def architectures(caller: CallerDep, res: ResourcesDep) -> dict:
     if outcome.is_error:
         # no answer, or an error of the server itself (its team folder is unreadable)
         raise registry_busy(TRY_AGAIN)
-    return json.loads(outcome.text)
+    listed = json.loads(outcome.text)
+    added = added_ids(res.settings.added_registry, caller.team)
+    for row in listed["architectures"]:
+        arch_id = row["architecture_id"]
+        shipped = (REGISTRY / caller.team / f"{arch_id}.json").is_file()
+        row["added"] = arch_id in added and not shipped
+    return listed
 
 
 @router.get("/architectures/{architecture_id}")
@@ -212,3 +232,38 @@ async def architecture(
     # not found, another team's, no valid architecture, or another document than the one asked
     # for: one answer for all four, as `approvals.current_hash` reads them
     raise ApiError(404, "not_found", f"no architecture {architecture_id} for your team")
+
+
+@router.put("/architectures/{architecture_id}")
+async def put_architecture(
+    architecture_id: Annotated[str, Path(pattern=ARCH_ID)],
+    body: ArchitectureBody,
+    caller: CallerDep,
+    res: ResourcesDep,
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
+    """Add an architecture of the caller's team, or replace one added before (patch 40.13).
+
+    `If-None-Match: *` asks for a new one only: an id the team already added is 409.
+    """
+    blocked = blocked_field(body)
+    if blocked is not None:
+        field, family = blocked
+        raise ApiError(
+            400,
+            "blocked_by_guardrail",
+            f"{field} reads as an instruction to the model ({family}); "
+            "describe the architecture",
+        )
+    doc, created = save(
+        res.settings.added_registry,
+        caller.team,
+        architecture_id,
+        body,
+        limit=res.settings.api.max_added_architectures,
+        today=datetime.now(UTC).date(),
+        new_only=if_none_match == "*",
+    )
+    return JSONResponse(
+        doc.model_dump(mode="json"), status_code=201 if created else 200
+    )

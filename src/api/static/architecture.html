@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Architecture Advisor · architecture</title>
+<!--
+  The form of patch 40.13 (design 2026-12-09 §5.5): add an architecture of the team, or change one.
+  One file like the main page: no framework, no build step, nothing from another origin, no key.
+  It sends PUT /v1/architectures/{id} with fetch (the policy has form-action 'none': nothing is
+  submitted), then goes back to the main page with the saved id selected; a review is started
+  there, by its own click. Every text from the service is written with textContent.
+  /architecture?id=<id> loads that architecture: an added one is changed in place, a shipped one is
+  saved as a copy under a new id.
+-->
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 20px 0 6px; }
+  .row { display: flex; gap: 8px; margin: 8px 0; align-items: center; flex-wrap: wrap; }
+  .row label { min-width: 7em; }
+  .row input, .row textarea { flex: 1 1 12em; min-width: 0; padding: 6px 8px; font: inherit; }
+  .row.nfr input { flex: 1 1 5em; }
+  .row.nfr label { min-width: 0; }
+  textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font: 13px/1.4 ui-monospace, monospace; }
+  button { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:disabled { cursor: progress; opacity: .6; }
+  .component { border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px 8px; margin: 8px 0; }
+  .muted, #note { color: var(--muted); font-size: 13px; }
+  #form-error { color: #dc2626; white-space: pre-wrap; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AWS Architecture Advisor · architecture</h1>
+  <a id="back" href="/">← Back</a>
+</header>
+<div id="note"></div>
+
+<div class="row">
+  <label for="arch-id">Id</label>
+  <input id="arch-id" maxlength="40" placeholder="my-architecture: a-z, 0-9 and -">
+  <label for="region">Region</label>
+  <input id="region" maxlength="30" placeholder="eu-central-1">
+</div>
+<div class="row">
+  <label for="name">Name</label>
+  <input id="name" maxlength="100">
+</div>
+<div class="row">
+  <label for="description">Description</label>
+  <textarea id="description" rows="3" maxlength="2000"></textarea>
+</div>
+<div class="row nfr">
+  <label for="rpo">RPO min</label><input id="rpo" type="number" min="0" step="1">
+  <label for="rto">RTO min</label><input id="rto" type="number" min="0" step="1">
+  <label for="availability">Availability %</label><input id="availability" type="number" step="any">
+  <label for="budget">Budget $/month</label><input id="budget" type="number" min="0" step="1">
+</div>
+
+<h2>Components</h2>
+<div class="muted">Settings: one "key: value" a line; true / false and numbers keep their type.</div>
+<div id="components"></div>
+<button id="add-component">+ Add component</button>
+
+<div class="row">
+  <button id="save">Save</button>
+  <div id="form-error"></div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+// a refusal of the service: {"error": {code, message}}, or FastAPI's 422 with the field in `loc`
+class ServiceError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status; this.code = code;
+  }
+}
+
+async function refusal(response) {
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON: a proxy's page */ }
+  const error = body && body.error && typeof body.error === "object" ? body.error : {};
+  const first = body && Array.isArray(body.detail) ? body.detail[0] : null;
+  const detail = first && Array.isArray(first.loc)
+    ? `${first.loc.filter((part) => part !== "body").join(".")}: ${first.msg}`
+    : "";
+  const tooLarge = response.status === 413 ? "the architecture is too large" : "";
+  return new ServiceError(
+    response.status,
+    error.code || (response.status === 422 ? "invalid_request" : `http_${response.status}`),
+    tooLarge || error.message || detail || response.statusText,
+  );
+}
+
+async function call(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+  });
+  if (!response.ok) throw await refusal(response);
+  return response.json();
+}
+
+function showError(error, line) {
+  if (error instanceof ServiceError) {
+    let text = `${error.status} ${error.code}: ${error.message}`;
+    if (error.status === 401) text += "\nThe page has no key: the service must run in demo mode (DEMO_KEY_NAME).";
+    $(line).textContent = text;
+  } else {
+    $(line).textContent = `error: ${error && error.message ? error.message : error}`;
+  }
+}
+
+// "key: value" a line → an object; true / false → boolean, a whole number → integer, a decimal
+// number → float, anything else a string (a string that reads as one of those cannot be entered)
+function parseSettings(text) {
+  const settings = Object.create(null);  // a key such as __proto__ is a key, not the prototype
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const at = line.indexOf(":");
+    if (at < 0) return { settings, error: `line ${i + 1} has no ":"` };
+    const key = line.slice(0, at).trim();
+    const raw = line.slice(at + 1).trim();
+    if (!key) return { settings, error: `line ${i + 1} has no key` };
+    if (Object.prototype.hasOwnProperty.call(settings, key)) {
+      return { settings, error: `line ${i + 1} repeats the key ${key}` };
+    }
+    let value = raw;
+    if (raw === "true") value = true;
+    else if (raw === "false") value = false;
+    // a number only when it prints back as typed: 012345678901 (an account id) and 1.10 stay text,
+    // and so does a whole number past a safe integer (final review, 09.12)
+    else if (/^-?\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && String(Number(raw)) === raw) value = Number(raw);
+    else if (/^-?\d+\.\d+$/.test(raw) && String(Number(raw)) === raw) value = Number(raw);
+    settings[key] = value;
+  }
+  return { settings, error: null };
+}
+
+// the text parseSettings reads back to the same object; false and 0 are printed
+function formatSettings(settings) {
+  return Object.entries(settings || {}).map(([key, value]) => `${key}: ${value}`).join("\n");
+}
+
+function field(box, labelText, control) {
+  const row = el("div", undefined, "row");
+  control.ariaLabel = labelText;  // the label has no `for`: the blocks repeat, ids would too
+  row.append(el("label", labelText), control);
+  box.append(row);
+  return control;
+}
+
+// one component block: service, purpose, settings and its Remove button
+function addComponent(c = { service: "", purpose: "", settings: {} }) {
+  const box = el("div", undefined, "component");
+  const service = el("input", undefined, "service");
+  service.maxLength = 100;
+  service.placeholder = "Amazon Aurora";
+  service.value = c.service;
+  const purpose = el("input", undefined, "purpose");
+  purpose.maxLength = 300;
+  purpose.value = c.purpose;
+  const settings = el("textarea", undefined, "settings");
+  settings.rows = 4;
+  settings.placeholder = "reader_replicas: 2\nbackup_retention_days: 7";
+  settings.value = formatSettings(c.settings);
+  settings.ariaLabel = "Settings";
+  const remove = el("button", "Remove", "remove");
+  remove.addEventListener("click", () => {
+    if ($("components").children.length > 1) box.remove();  // an architecture has one at least
+  });
+  field(box, "Service", service);
+  field(box, "Purpose", purpose);
+  box.append(el("div", "Settings", "muted"), settings, remove);
+  $("components").append(box);
+}
+
+function number(id) {
+  const text = $(id).value.trim();
+  return text === "" ? null : Number(text);  // empty is null: the service names the field
+}
+
+// the body of the PUT; a settings line that cannot be read throws with its component named
+function collect() {
+  const components = Array.from($("components").children).map((box, i) => {
+    const parsed = parseSettings(box.querySelector(".settings").value);
+    if (parsed.error) throw new Error(`components.${i}.settings: ${parsed.error}`);
+    return {
+      service: box.querySelector(".service").value,
+      purpose: box.querySelector(".purpose").value,
+      settings: parsed.settings,
+    };
+  });
+  return {
+    name: $("name").value,
+    description: $("description").value,
+    region: $("region").value.trim(),
+    components,
+    nfr: {
+      rpo_minutes: number("rpo"),
+      rto_minutes: number("rto"),
+      availability: number("availability"),
+      budget_usd_month: number("budget"),
+    },
+  };
+}
+
+function fill(a) {
+  $("region").value = a.region;
+  $("name").value = a.name;
+  $("description").value = a.description;
+  $("rpo").value = a.nfr.rpo_minutes;
+  $("rto").value = a.nfr.rto_minutes;
+  $("availability").value = a.nfr.availability;
+  $("budget").value = a.nfr.budget_usd_month;
+  $("components").replaceChildren();
+  for (const c of a.components) addComponent(c);
+}
+
+// ?id=<id>: an added architecture is changed in place, a shipped one is saved as a copy
+async function load() {
+  const id = new URLSearchParams(location.search).get("id");
+  if (!id) { addComponent(); return; }
+  try {
+    const [list, a] = await Promise.all([
+      call("/v1/architectures"),
+      call(`/v1/architectures/${encodeURIComponent(id)}`),
+    ]);
+    const row = (list.architectures || []).find((r) => r.architecture_id === id);
+    fill(a);
+    if (row && row.added) {
+      $("arch-id").value = a.id;
+      $("arch-id").readOnly = true;
+      $("note").textContent = `changing ${a.id}, an architecture your team added`;
+    } else {
+      $("arch-id").value = "";
+      $("arch-id").placeholder = `${a.id}-v2`;
+      $("note").textContent = "a shipped architecture is saved as a copy: give it a new id";
+    }
+  } catch (error) {
+    if (!$("components").children.length) addComponent();
+    showError(error, "form-error");
+  }
+}
+
+async function save() {
+  $("form-error").textContent = "";
+  const id = $("arch-id").value.trim();
+  let body;
+  try {
+    if (!id) throw new Error("id: give the architecture an id");
+    body = collect();
+  } catch (error) {
+    showError(error, "form-error");
+    return;
+  }
+  $("save").disabled = true;
+  try {
+    // New, or a copy of a shipped one: an id the team already added is refused, never replaced
+    await call(`/v1/architectures/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: $("arch-id").readOnly ? {} : { "If-None-Match": "*" },
+      body: JSON.stringify(body),
+    });
+    location.assign("/?architecture=" + encodeURIComponent(id));
+  } catch (error) {
+    showError(error, "form-error");
+  } finally {
+    $("save").disabled = false;
+  }
+}
+
+$("add-component").addEventListener("click", () => addComponent());
+$("save").addEventListener("click", save);
+load();
+</script>
+</body>
+</html>

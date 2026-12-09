@@ -100,6 +100,7 @@ the plan under the same number.
 | 41 | A conversation over the API (D48, replacing D28): `new_conversation` / `conversation_id`, the history, the labels and the architectures read kept in the team's database, a follow-up box on the page; closes F42 | `hw4-step-41-conversation` | — | 10.12 | ✅ PR #85 (bef282f) |
 | 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | 🔄 PR #86 |
 | 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | 🔄 PR #87 |
+| 40.13 | Patch: add and edit an architecture from the page (D49, ADR-0020). `PUT /v1/architectures/{id}` writes an architecture of the caller's team to a second registry folder on the volume, read by the team's MCP server after the shipped ones; a form at `/architecture`, `New` and `Edit` on the main page; texts checked for instructions and stored masked; a shipped id never overwritten, ten added ones a team; the sandbox's moved away at a restart | `hw4-patch-40.13-edit-architecture` | — | 10.12 | 🔄 in progress (branch `hw4-patch-40.13-edit-architecture`) |
 | 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | 🔄 PR #88 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
@@ -1542,6 +1543,99 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   other half of the 503 is covered twice), and the 200 test uses the `payments` key with the
   fake's `data-platform` document (the real-registry test pins the isolation).
 
+### Patch 40.13 — add and edit an architecture from the page
+
+- **Branch:** `hw4-patch-40.13-edit-architecture`, cut from `hw4` at 4745f98 (the merge of PR #87),
+  rebased before its PR onto b586609 (the merge of PR #88, patch 40.14), which had changed the
+  same page, README, spec §14 and tracker; both patches kept.
+- **Why:** for the pitch Petro wants to enter an architecture himself and have the product review it
+  (09.12: "хочу мати можливість додавати або редагувати свою архітектуру на ревью. Напевно краще
+  щоб була окрема сторінка для цього"; "я хочу наприклад показати на Демо що я задаю нову
+  архітектуру на review і наш продукт перевіряє її").
+- **Design and plan:** `docs/superpowers/specs/2026-12-09-hw4-edit-architecture-design.md` and
+  `docs/superpowers/plans/2026-12-09-hw4-edit-architecture.md`. Petro's words of 09.12: where it
+  lives, option 1 of three (a second folder on the volume, over writing into `architectures/` and
+  over the document in the body of a review); who writes, "Так, через API" (over an MCP write tool
+  and over the approval queue); the page, "Форма" (over a JSON text area); the design, "Ok, пиши
+  план"; the execution, "Так, Native". A fresh agent read the design as its builder before the
+  plan; its three questions were settled from the project's rules (the masks of ADR-0019, FastAPI's
+  own 422, limits that fit the body cap).
+- **Task 1, the registry reads two folders.** `find_file` and `list_roots` in
+  `src/mcp_server/registry.py`; the server reads `ADDED_REGISTRY` (absolute, else it does not
+  start) and lists the shipped architectures first, then the added ones, a shipped id hiding an
+  added one. Without the variable every answer is the one before the unit (a test pins it);
+  `server_params` and `McpTools` take `added_registry`, which only the API passes.
+- **Task 2, the service knows the folder.** `Settings.added_registry`
+  (`<var_dir>/architectures`, resolved), `max_added_architectures: 10` in `config/api.yaml`, the
+  service's own MCP factory passes the folder, `team_files_hash` reads the added files after a
+  separator (unchanged when there are none), and `rebuild_sandbox` renames the sandbox team's
+  added folder to `<team>.prev` (one generation; a `.prev` that is a link is unlinked, never
+  followed).
+- **Task 3, the write.** `src/api/architectures.py` (`blocked_field`, `masked`, `added_ids`,
+  `save`) and `PUT /v1/architectures/{id}`; `ArchitectureBody` / `ComponentBody` in
+  `src/api/schemas.py`; `added` on every row of `GET /v1/architectures`. No function of the save
+  awaits, so two saves of one process cannot interleave; a temporary file and a rename.
+- **Task 4, the pages.** `src/api/static/architecture.html` at `GET /architecture` (the same
+  conditions and policy as `/`); `Edit` and `New` on the main page, which selects the id of
+  `?architecture=` only when its list has it. Every static test of the page now runs over both
+  files.
+- **Calls made by the coding agent** (Petro can change them): the length limits; the masks at the
+  write; the two 409 codes; `added` in the list; the "Start from" list of the first sketch dropped
+  (`Edit` of a shipped architecture is the copy); a setting's text length checked after the union
+  (below); accessible names on the component fields; the `New` link drawn like a button.
+- **Found in the browser check and fixed:** a setting value of 101 characters was refused as
+  `components.0.settings.note.bool: Input should be a valid boolean` (a union names its first
+  member); the length is now checked after the union, one 422 entry "a text value has at most 100
+  characters" (`test_a_long_setting_value_is_one_clear_422`, seen failing first).
+- **The browser check** (the service on port 8001 with its own Redis database and state folder,
+  next to Petro's on 8000): `New` with two components and four kinds of value → 201, the main page
+  opened with it selected, `View` showed `false`, `0` and `2.5`; the demo: `Edit` on
+  `streaming-ingest` → a copy `streaming-ingest-v2` with `reader_replicas: 2` → a review
+  ($0.0101): no finding about the single Aurora writer, the Aurora finding only on the one-day
+  backup retention; a request to record the OpenSearch gap ($0.0015) → approval #1 → Approve 200,
+  the finding open for `streaming-ingest-v2`; `Edit` of the added one: the id locked, the settings
+  read back as typed, 200; refusals in the error line: a line without `:` (before any request), a
+  shipped id (409), an instruction in the description (400, the field named, the text not
+  repeated); markup in the name and the description shown as text on both pages (no element
+  made, no script run); 375 px without horizontal scroll on both pages, the dark scheme; a restart
+  moved the three added files to `data-platform.prev`, the list showed the shipped two, and
+  `/?architecture=streaming-ingest-v2` selected the first one without an error; `curl` with the
+  payments key: a `PUT` of `lakehouse-iceberg` was 201 and the `data-platform` page still read its
+  shipped document.
+- **Review of the unit** (a fresh agent on the most capable model, 09.12; no Critical). Important,
+  fixed, each with a test seen failing first: a number JSON cannot hold (`Infinity`, `NaN`, which
+  the body parser reads, or a 400-digit integer) was stored, and the answer was a 500 after the
+  write; the body now has its own `NfrBody` (the type each number has in the registry, a range)
+  and finite, bounded setting numbers, and FastAPI's 422, which repeats the input, writes such a
+  number as text instead of failing (this was a 500 on every route); `New`, or a copy of a shipped
+  one, over an id the team already added replaced it in silence: the form now sends
+  `If-None-Match: *` for an unlocked id and the route answers 409 `architecture_exists`; an
+  instruction split over a setting's key and value, or over the name and the description, passed
+  the check of each text alone: the check also reads each key with its value and the whole
+  document (`document`), and the three shipped files pass it; and, raised from Minor by its effect,
+  the form turned a digit-only value into a number, so an account id `012345678901` lost its zero:
+  a value is a number now only when it prints back as typed (a test runs the form's own function
+  in `node`). Deferred (minor): a link inside the added folder (the cache hash reads through it, a
+  write follows it within the folder); a write error is a 500, not the 503 of the module; masking
+  can lengthen a text past its limit, so a later unchanged Edit is a 422; control characters in
+  the one-line fields; nothing pins the no-await of `save`; a temporary file left by a hard kill;
+  a `.prev` that is a plain file stops the start.
+- **For unit 40.6 (F99):** the new route writes no trace line, request log line or request metric,
+  as `GET /v1/architectures` does today. Whichever of the two units merges second gives
+  `PUT /v1/architectures/{id}` the treatment the list route gets.
+- **Tests:** 2231 before the unit, 2355 after it (2330 before the review's fixes), 2362 after the
+  rebase onto patch 40.14 (2238 there; +51 in `tests/test_api_architectures.py`, +10
+  of the registry, +7 of the server, +1 over stdio, +2 of the client, +2 of the settings, +1 of
+  the service's factory, +3 of the cache hash, +2 of the sandbox, +1 of the limits, +19 of the
+  pages: the static checks over the second file and nine of the form; +25 of the review's
+  fixes). No existing assertion
+  changed; three existing page tests read their file through a parameter now.
+- **Documents:** spec §2 (D49), §3 (the route, the errors), §9 (added architectures), §14 (the
+  form), §22 (no delete, no versions); ADR-0020 and a line in ADR-0009; `GLOSSARY.md` (Shipped
+  Architecture, Added Architecture); README (the curl line, the paragraph on adding, the page, the
+  demo-mode limit); `architectures/README.md`; `CLAUDE.md` (structure, ADR list); `REPORT-hw4.md` (the
+  routes that write no trace line).
+
 ### Patch 40.14 — the tools of each turn stay on the page
 
 - **Branch:** `hw4-patch-40.14-tools-per-turn`, cut from `hw4` at 4745f98 (the merge of PR #87); PR #88.
@@ -1644,11 +1738,12 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the live check of the page and the end-to-end scenario with the conversation | 41 | yes | ≈ $0.02 | ≈ $0.031: the browser ≈ $0.006, the scenario $0.0096 (`evals/e2e/results/2026-12-08.json`, all 19 checks passed) and once more on the service merged with patches 40.11 and 40.4, $0.0149 (09.12, not saved, all 19 passed). No paid gate: a request without a conversation sends the model what it sent before (the design, §3) |
 | three runs of the HW 3 task set after patch 40.5 (`src/agent/llm.py`, `src/agent/tracing.py`, `src/agent/mcp_client.py` changed) | 40.5 | yes (D39) | ≈ $0.27 (`--estimate`: ≈ $0.21 a run) | ≈ $0.47. Kept: `2026-12-09-v3-run4`…`6` $0.2585 ($0.0829 + $0.0859 + $0.0897): mean pass rate 0.906 (0.947, 0.897, 0.872), 0 actions without permission, the gate passed; failures t15 (3 of 3, F78), t32 (3 of 3), t02, t08, t12, t14, t24 once each. Not kept, ≈ $0.212: three runs from the OneDrive checkout, 5 to 8 tasks of each ended in `attempt to write a readonly database` (F76); the kept runs are from a copy of the tree outside the synced folder |
 | one review from the page with the architecture panel open | 40.12 | yes (the browser check of the plan) | < $0.10 | $0.0102 (5 steps, `lakehouse-iceberg`; a throw-away state folder and Redis database) |
+| the browser check of the form: one review of an added copy and one request that records a finding | 40.13 | yes (the browser check of the plan) | ≈ $0.01–0.02 | $0.0116: the review of `streaming-ingest-v2` $0.0101 (4 steps), the request to record $0.0015 (3 steps); a throw-away state folder and Redis database |
 | the browser check of the tools line, seven requests: one question and two follow-ups; after a reload the same question twice from the cache and one follow-up; one review job | 40.14 | yes (the change is in the page's script) | < $0.05 | ≈ $0.014: $0.0033 + $0.0004 + $0.0005, $0 + $0 + $0.0005, $0.0095 (a throw-away state folder and Redis database) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.62** (≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.64** (≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -1739,6 +1834,7 @@ it or the reason it stays open.
 | 07.12 | Petro, repeating the decision of 06.12: everything planned is done by 10.12, the course project (step 40) included, and nothing is dropped; the course's 17.12 is not used. Step 40 is planned now instead of after the pitch: the README's Start here and the problem, the final evals (HW 3 three times, the HW 2 gate, the guardrail eval), an end-to-end scenario through the running service (`scripts/demo_scenario.py`, also the pitch's fallback), `REPORT-Course-Project.md` and `docs/pitch.md` |
 | 08.12 | Petro reversed D28 ("Every request is its own conversation"): a conversation over the API, step 41, decision D48. The idea had been on the list of improvements after the pitch since 05.12; it left the list. The design offered two scopes, the history only (A) and the history with the architecture state (B); Petro chose B, and a 16-character token over a UUID. The design is `docs/superpowers/specs/2026-12-08-hw4-conversation-design.md` |
 | 09.12 | Patch 40.12 added on Petro's word: the page shows the text of the selected architecture (a `View` button and `GET /v1/architectures/{id}`). It is no unit of the plan after the review; its number is the next free one after 40.11, and its own plan is `docs/superpowers/plans/2026-12-09-hw4-view-architecture.md`. The spec's §3 and §14 are amended in the same PR. |
+| 09.12 | Patch 40.13 added on Petro's word: an architecture is added and changed from a page of its own, for the pitch's demo (decision D49, ADR-0020). It is no unit of the plan after the review; its number is the next free one after 40.12, and its design and plan are `docs/superpowers/specs/2026-12-09-hw4-edit-architecture-design.md` and `docs/superpowers/plans/2026-12-09-hw4-edit-architecture.md`. The spec's §2, §3, §9, §14 and §22 are amended in the same PR. |
 | 09.12 | Patch 40.14 added on Petro's word, after he tested the page of `hw4`: every turn keeps the tools it called. It is no unit of the plan after the review; 40.13 is the number of the unit that edits an architecture, planned in another session, so this one is 40.14. |
 
 ## 9. AI-first log

@@ -86,7 +86,8 @@ The layers of the service itself are drawn in "Stage 4" below.
 - **The agent proposes, a person decides:** nothing is written without an approval, and the team's
   memory cannot be changed over the API.
 - **Demo mode** (on in `.env.example`) lets anyone who reaches the port spend the demo key's
-  $0.50 a day; a deployment for real teams turns it off.
+  $0.50 a day and add up to ten architectures to the sandbox team (a restart moves them away); a
+  deployment for real teams turns it off.
 - **Quality is not perfect:** about one agent task run in ten fails (pass rate 0.905 over three
   runs of 40 tasks). Half of those are real: a question outside the corpus answered partly from
   general knowledge, or a review line the critic sent back and the retry did not fix; the other
@@ -635,6 +636,8 @@ curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json'
      -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE: step, token, retry, done | error
 curl localhost:8000/v1/architectures                              # the team's architectures
 curl localhost:8000/v1/architectures/lakehouse-iceberg            # one architecture, as the model reads it
+curl -X PUT localhost:8000/v1/architectures/my-pipeline -H 'Content-Type: application/json' \
+     -d @my-pipeline.json                                         # add one (201) or change an added one (200)
 curl -X POST localhost:8000/v1/reviews -H 'Content-Type: application/json' \
      -H 'Idempotency-Key: my-review-1' \
      -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id; the same key again: the same job
@@ -766,6 +769,21 @@ FastAPI's own 422 (`{"detail": [...]}`).
   `max_concurrent_jobs` run at once. `GET /v1/architectures` lists the team's architectures;
   `GET /v1/architectures/{id}` returns one of them (the page's `View` button), and 404 for an id
   that is not the team's.
+  **Adding an architecture** (patch 40.13, ADR-0020): `PUT /v1/architectures/{id}` with `name`,
+  `description`, `region`, `components` and `nfr` (the fields of `architectures/README.md`, without
+  `id`, `team` and `updated`, which the service sets) writes an architecture of the caller's team
+  to `var/api/architectures/<team>/`, never to Git. The team's MCP server reads it after the shipped
+  ones, so a review, the approvals and a conversation work on it unchanged. Each text is checked for
+  an instruction to the model (400 naming the field) and stored with personal data masked, so an
+  e-mail address in a description comes back as `<EMAIL>`, and the masks' limits apply: a value
+  that reads as a phone (`ami-0671234567`) is stored as `<PHONE>`. A shipped id is never overwritten
+  (409 `shipped_architecture`: save a changed copy under a new id); a team holds at most ten added
+  ones (409 `architecture_limit`); with `If-None-Match: *`, which the page sends for `New` and a
+  copy, an id the team already added is 409 `architecture_exists` rather than replaced; there is no
+  delete. The check for instructions also reads a setting's key with its value and the document as
+  one text. `GET /v1/architectures` marks each row
+  `added`. A change moves the architecture's hash, so a pending approval of the old version is 409
+  `stale_approval`.
   **`Idempotency-Key`** (optional, 1–64 characters of `A–Z a–z 0–9 _ -`, else 422): the same key
   posted again by the same team within a day answers 202 with the first job's id and status, and
   starts, reserves and bills nothing; a first request that was refused does not keep its key, so a
@@ -783,16 +801,23 @@ FastAPI's own 422 (`{"detail": [...]}`).
   (the job is polled every two seconds), shows the sources, the cost, the number of model calls and
   the trace id, keeps under every question of a conversation the tools it called
   (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
-  pending approvals with Approve and Reject (a reject needs a reason). It holds no key: its calls
+  pending approvals with Approve and Reject (a reject needs a reason). `New` and `Edit` open a
+  second page, `/architecture`: a form with the fields of the `PUT` (a component's settings are
+  `key: value` lines; `true` / `false` and numbers keep their type), where `Edit` changes an added
+  architecture in place and saves a shipped one as a copy under a new id; after `Save` the main
+  page opens with the saved one selected, and the review is started there. It holds no key: its calls
   are demo-mode calls, so it works only with `DEMO_KEY_NAME` set, and it acts for the demo key's
   team. Everything the service returns is written as text, never as HTML, and the page is served
   with a Content-Security-Policy that lets it load and call only its own origin, keeps it out of
   frames and runs only its own inline script and style (named by their sha256 hash, no
   `'unsafe-inline'`). One run at a time: Ask and Run a review are off while a run goes. Markdown in an answer is shown as written (`**bold**`), not rendered.
   **The limit, stated plainly:** with demo mode on, anyone who can reach the page can spend the
-  demo key's daily budget (`daily_usd: 0.50` in `config/api.yaml`) and approve or reject the
-  findings of the sandbox team. The damage is bounded: the budget is a daily one, the team's
-  memory cannot be changed over the API (D46), and a restart rebuilds the sandbox (D47).
+  demo key's daily budget (`daily_usd: 0.50` in `config/api.yaml`), approve or reject the
+  findings of the sandbox team, and add or change up to ten of its architectures. The damage is
+  bounded: the budget is a daily one, the team's memory cannot be changed over the API (D46), a
+  shipped architecture cannot be overwritten, and a restart rebuilds the sandbox (D47), its added
+  architectures included (moved to `var/api/architectures/<team>.prev`). For a demo, add the
+  architecture after the last restart.
   A deployment for real teams sets `UI_ENABLED` and `DEMO_KEY_NAME` empty and names its host in
   `ALLOWED_HOSTS`.
 - **The five layers** (spec §4) and where each keeps its state; one process holds all of them,

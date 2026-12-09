@@ -213,7 +213,8 @@ _Avoid_: issue, recommendation, Claim (a Claim is a statement of a stage-2 answe
 
 **Architecture Registry**:
 The folder `architectures/` in Git: one subfolder per Team, one JSON file per Architecture, read only by
-the MCP Server.
+the MCP Server. Since stage 4 (patch 40.13) the MCP Server of the Service also reads a second folder,
+of Added Architectures.
 _Avoid_: Findings Registry (that is where results are written), catalogue
 
 **Findings Registry**:
@@ -408,5 +409,17 @@ _Avoid_: fixture, default memory, profile
 **Sandbox Team**:
 The Team of the demo Key. At every start of the Service its Findings, Rejections and Approvals are
 emptied and its Facts and Feedback Rules are set from the Memory Seed, so what a visitor without a Key
-changed does not last.
+changed does not last. Its Added Architectures are moved away the same way.
 _Avoid_: demo team, test team, guest
+
+**Shipped Architecture**:
+An Architecture whose file is in the Architecture Registry in Git. The Service never writes it: a
+changed copy is saved as an Added Architecture under a new id.
+_Avoid_: built-in architecture, default architecture, original
+
+**Added Architecture**:
+An Architecture a person of the Team wrote over the Service (`PUT /v1/architectures/{id}`, patch
+40.13), kept in `var/api/architectures/<team>/` and never in Git. The MCP Server reads it after the
+Shipped Architectures, and a Review, an Approval and a Conversation treat it as any other
+Architecture. Its texts are stored with Masks.
+_Avoid_: custom architecture, user architecture, uploaded architecture

@@ -108,12 +108,15 @@ class Teams:
         self,
         settings: Settings,
         *,
-        mcp_factory: Callable[[str], Any] = McpTools,
+        mcp_factory: Callable[[str], Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
         seed_dir: Path = SEED_DIR,
     ):
         self.settings = settings
-        self._factory = mcp_factory
+        # the service's own: the team's server also reads the architectures added over the API
+        self._factory = mcp_factory or (
+            lambda team: McpTools(team, added_registry=settings.added_registry)
+        )
         self._clock = clock
         self._seed_dir = seed_dir
         # read now, so a broken seed stops the start instead of failing every request of its team
@@ -778,7 +781,9 @@ async def _lookup(adm: Admission, res: Resources) -> None:
             agent=res.settings.agent,
             corpus_hash=res.corpus_hash,
             # file reads off the event loop; an unreadable file (OneDrive) is an OSError
-            files_hash=await asyncio.to_thread(team_files_hash, team),
+            files_hash=await asyncio.to_thread(
+                team_files_hash, team, added=res.settings.added_registry
+            ),
             seed_hash=res.teams.seed_hash(team),
             state_version=await state_version(res.redis, team),
         )

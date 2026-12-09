@@ -12,6 +12,9 @@ the page itself holds no key, and its calls go to `/v1/*` like any client's (dem
 Content-Security-Policy lets it load and call only this origin, keeps it out of frames and runs only
 the file's own inline script and style, named by their sha256 hash: the page writes model output as
 text, and the policy stops an injected script, or anything foreign, even if that ever slipped.
+
+`/architecture` (patch 40.13) is the form that adds or changes an architecture, a second static file
+served under the same conditions and with the same policy, built from its own inline blocks.
 """
 
 import asyncio
@@ -38,7 +41,9 @@ log = logging.getLogger("src.api")
 
 router = APIRouter()
 
-PAGE = Path(__file__).resolve().parent.parent / "static" / "index.html"
+STATIC = Path(__file__).resolve().parent.parent / "static"
+PAGE = STATIC / "index.html"
+ARCHITECTURE_PAGE = STATIC / "architecture.html"  # patch 40.13
 
 
 def _inline_hash(html: str, tag: str) -> str:
@@ -69,14 +74,23 @@ def page_headers(html: str) -> dict[str, str]:
     }
 
 
-@router.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-async def page(res: ResourcesDep) -> HTMLResponse:
+def _serve(res: ResourcesDep, file: Path) -> HTMLResponse:
     if not res.settings.ui_enabled:
         raise ApiError(404, "not_found", "the page is off (UI_ENABLED is not 1)")
-    html = PAGE.read_text(
+    html = file.read_text(
         encoding="utf-8"
     )  # read per request: the hash always fits the file
     return HTMLResponse(html, headers=page_headers(html))
+
+
+@router.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def page(res: ResourcesDep) -> HTMLResponse:
+    return _serve(res, PAGE)
+
+
+@router.api_route("/architecture", methods=["GET", "HEAD"], include_in_schema=False)
+async def architecture_page(res: ResourcesDep) -> HTMLResponse:
+    return _serve(res, ARCHITECTURE_PAGE)
 
 
 @router.get("/healthz", dependencies=[Depends(require_ready)])

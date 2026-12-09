@@ -121,11 +121,11 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 │   ├── rag/                     # stage 2: ingest/, index.py, search.py, answer.py, llm.py
 │   ├── agent/                   # stage 3: loop, tools, faults, store (SQLite), memory, tracing, cli
 │   ├── mcp_server/              # stage 3: MCP server (list_architectures, get_architecture, get_service_quota)
-│   └── api/                     # stage 4
+│   └── api/                     # stage 4; static/: index.html (the page), architecture.html (the form, 40.13)
 ├── evals/                       # HW 2: testset, scorers, judge, cache/, results/, labels/; agent/ — HW 3 tasks, checks, runner, results;
 │                                # HW 4: bench/ (benchmark), guardrails/ (attack and normal cases), failover/ (recorded failure run)
 ├── var/                         # HW 3: agent.db (SQLite state), traces/ (chat traces); HW 4: api/ (one
-│                                # database per team, approvals), alerts.jsonl; not in Git
+│                                # database per team, approvals, architectures/ added over the API), alerts.jsonl; not in Git
 ├── .github/workflows/
 │   ├── check.yml                # make check on every push to a branch and on every PR; no model call
 │   └── evals.yml                # HW 2: live evals when a PR changes the RAG, weekly after an approval, on demand
@@ -160,5 +160,6 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
                                  # 0015 the agent is asynchronous, 0016 side effects over the API go
                                  # through an approval queue, 0017 one database per team,
                                  # 0018 jobs run inside the API process,
-                                 # 0019 personal data is masked at the model input and the trace writer
+                                 # 0019 personal data is masked at the model input and the trace writer,
+                                 # 0020 the registry is written by the API, never by a tool
 ```

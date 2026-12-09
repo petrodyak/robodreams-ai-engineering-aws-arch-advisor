@@ -47,3 +47,5 @@ after the builder check (spec D12, 24.11).
 - The agent needs an MCP client with its own asyncio loop in a background thread, because the agent loop
   is synchronous (spec §9 "Threads").
 - README "Why MCP" is written from this ADR.
+- Patch 40.13 (ADR-0020): the server reads a second root of architectures added over the API when
+  the API starts it with `ADDED_REGISTRY`. It still has no write tool; the API writes that root.

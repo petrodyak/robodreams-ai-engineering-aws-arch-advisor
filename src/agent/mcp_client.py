@@ -5,7 +5,7 @@
   closed by the task that opened it, and in the service a team's server is opened by a request and
   closed by the shut-down. Calls are awaited from any task; `execute` bounds each with its timeout.
   The background thread and its private loop of HW 3 are gone.
-- The server gets only `TEAM` and `PATH` (plus the few variables the mcp stdio client itself adds,
+- The server gets only `TEAM` and `PATH`, and from the API also `ADDED_REGISTRY` (patch 40.13) (plus the few variables the mcp stdio client itself adds,
   `get_default_environment()`): no Anthropic or Langfuse key reaches it. The command is the agent's own
   Python (`sys.executable -m src.mcp_server`) from the repository root, not `uv run`.
 - Every MCP response is validated with a Pydantic model before the model sees it (spec §7 `schema`):
@@ -42,12 +42,19 @@ SERVER_CMD = [sys.executable, "-m", "src.mcp_server"]
 UNAVAILABLE = "ERROR: MCP server unavailable"
 
 
-def server_params(team: str, cmd: list[str] | None = None) -> StdioServerParameters:
+def server_params(
+    team: str, cmd: list[str] | None = None, *, added_registry: Path | None = None
+) -> StdioServerParameters:
+    """`added_registry` (patch 40.13): the folder of architectures added over the API; only the API
+    passes it, so the CLI and the eval runners start the server on the shipped registry alone."""
     cmd = cmd or SERVER_CMD
+    env = {"TEAM": team, "PATH": os.environ.get("PATH", "")}
+    if added_registry is not None:
+        env["ADDED_REGISTRY"] = str(added_registry)
     return StdioServerParameters(
         command=cmd[0],
         args=cmd[1:],
-        env={"TEAM": team, "PATH": os.environ.get("PATH", "")},
+        env=env,
         cwd=str(ROOT),
     )
 
@@ -124,12 +131,13 @@ class McpTools:
         self,
         team: str,
         *,
+        added_registry: Path | None = None,
         cmd: list[str] | None = None,
         client_factory: Callable[[StdioServerParameters], Any] = Client,
         start_timeout_s: float = 30.0,
     ):
         self.team = team
-        self.params = server_params(team, cmd)
+        self.params = server_params(team, cmd, added_registry=added_registry)
         self._factory = client_factory
         self._start_timeout_s = start_timeout_s
         self._ready: asyncio.Event | None = None

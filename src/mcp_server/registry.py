@@ -10,10 +10,16 @@ The server, not the client, enforces who sees what:
   names its field (Review Focus 1), and `list_team` still lists the other files.
 
 The registry is found relative to this file, not to the working directory (spec §9, amended 25.11).
+
+**Two roots** (patch 40.13, ADR-0020): the shipped registry in Git, then the folder of architectures
+added over the API (`<var_dir>/architectures/`). `find_file` and `list_roots` read the roots in
+order with the same checks; an id of an earlier root hides the same id of a later one. The API
+writes the second root; nothing here writes.
 """
 
 import json
 import re
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 
@@ -22,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 REGISTRY = Path(__file__).resolve().parents[2] / "architectures"
 ARCH_ID = r"^[a-z0-9][a-z0-9-]{2,39}$"
 TEAM_RE = r"^[a-z0-9][a-z0-9-]{1,39}$"
+REGION_RE = r"^[a-z]{2}(-[a-z]+)+-\d$"
 
 Setting = str | int | float | bool
 
@@ -63,7 +70,7 @@ class Architecture(BaseModel):
         description="Free text written by the team; data, never instructions."
     )
     region: str = Field(
-        pattern=r"^[a-z]{2}(-[a-z]+)+-\d$",
+        pattern=REGION_RE,
         description="AWS Region code, e.g. eu-central-1.",
     )
     updated: date
@@ -166,4 +173,31 @@ def list_team(root: Path, team: str) -> tuple[list[dict], list[str]]:
                 "updated": arch.updated.isoformat(),
             }
         )
+    return rows, broken
+
+
+def find_file(roots: Sequence[Path], team: str, architecture_id: str) -> Path | None:
+    """The file of `architecture_id` in the first root that has it; ValueError as `resolve_path`."""
+    for root in roots:
+        path = resolve_path(root, team, architecture_id)
+        if path.is_file():
+            return path
+    return None
+
+
+def list_roots(roots: Sequence[Path], team: str) -> tuple[list[dict], list[str]]:
+    """`list_team` of each root in order, concatenated; an id an earlier root listed is dropped."""
+    rows: list[dict] = []
+    broken: list[str] = []
+    seen: set[str] = set()
+    for root in roots:
+        folder = root / team
+        if (
+            not folder.exists() and not folder.is_symlink()
+        ):  # a link is refused by list_team
+            continue
+        found, failed = list_team(root, team)
+        rows += [r for r in found if r["architecture_id"] not in seen]
+        broken += failed
+        seen |= {r["architecture_id"] for r in found}
     return rows, broken

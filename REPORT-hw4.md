@@ -257,7 +257,7 @@ documents only, and no approval was proposed.
 Every question, stream and review job writes one trace line (`var/traces/api.jsonl`, mirrored to
 Langfuse when its keys are set) with its stages, as in §2.2, and one JSON log line without the
 question or the answer. The other routes (a job's status, the approvals and a decision on one, the
-list of architectures and one architecture) and a request refused before its admission (401, 422, 503 `not_ready`
+list of architectures, one architecture, and an architecture added or changed, patch 40.13) and a request refused before its admission (401, 422, 503 `not_ready`
 while the index loads) write neither and are not in the request counters; uvicorn's access log has them.
 `/metrics` gives latency, traffic, errors and saturation in the Prometheus format. The one alert,
 `provider_failure_rate`, fires when more than 20 % of the model calls of the last five minutes

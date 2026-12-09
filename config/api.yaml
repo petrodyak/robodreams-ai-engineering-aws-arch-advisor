@@ -29,6 +29,9 @@ max_body_bytes: 65536
 # a conversation (step 41, D48): the exchanges it may hold; the next follow-up is 409
 # conversation_full, and the client starts a new conversation
 max_conversation_turns: 20
+# architectures a team may add over the API (patch 40.13, design §5.2): a new id past it is 409
+# architecture_limit; replacing an added one is never refused by it
+max_added_architectures: 10
 
 # concurrency (spec §7, §9)
 max_concurrent_runs: 4      # agent runs in progress at once

@@ -6,6 +6,11 @@ protocol); errors at start-up and logs go to stderr. Tool descriptions are read 
 versioned file as the agent's own tools (`prompts/agent_tools_v1.json`), so they are versioned once.
 
     TEAM=data-platform python -m src.mcp_server     (make mcp-inspect)
+
+`ADDED_REGISTRY` (patch 40.13, ADR-0020): the absolute path of the folder of architectures added
+over the API. Only the API sets it; the HW 3 CLI, `make mcp-inspect` and the eval runners do not, and
+without it every answer is what it was before. With it, the team's added architectures are read
+after the shipped ones, with the same checks, and still no tool writes.
 """
 
 import json
@@ -25,10 +30,10 @@ from src.mcp_server.registry import (
     ARCH_ID,
     REGISTRY,
     InvalidArchitecture,
-    list_team,
+    find_file,
+    list_roots,
     load_architecture,
     owner_of,
-    resolve_path,
     team_dir,
 )
 
@@ -54,6 +59,12 @@ def _team() -> str:
     return os.environ["TEAM"]
 
 
+def _roots() -> list[Path]:
+    """The shipped registry, then the added folder when `ADDED_REGISTRY` names one."""
+    added = os.environ.get("ADDED_REGISTRY", "")
+    return [REGISTRY, Path(added)] if added else [REGISTRY]
+
+
 def check_startup() -> int:
     """0 when `TEAM` names a team folder; otherwise one line on stderr and 1 (spec §9)."""
     team = os.environ.get("TEAM")
@@ -67,6 +78,10 @@ def check_startup() -> int:
     if folder is None or not folder.is_dir():
         sys.stderr.write(f"MCP server: unknown team '{team}'\n")
         return 1
+    added = os.environ.get("ADDED_REGISTRY", "")
+    if added and not Path(added).is_absolute():
+        sys.stderr.write("MCP server: ADDED_REGISTRY must be an absolute path\n")
+        return 1
     return 0
 
 
@@ -75,7 +90,7 @@ def check_startup() -> int:
 )
 def list_architectures() -> dict:
     try:
-        rows, broken = list_team(REGISTRY, _team())
+        rows, broken = list_roots(_roots(), _team())
     except ValueError as error:
         # the team folder became a link after the start (patch 26.2)
         raise ToolError(str(error)) from error
@@ -94,10 +109,10 @@ def get_architecture(
 ) -> dict:
     team = _team()
     try:
-        path = resolve_path(REGISTRY, team, architecture_id)
+        path = find_file(_roots(), team, architecture_id)
     except ValueError as error:
         raise ToolError(str(error)) from error
-    if not path.is_file():
+    if path is None:
         owner = owner_of(REGISTRY, architecture_id)
         if owner is not None and owner != team:
             # the brief's "no access (403)": the id exists, its content is never read (spec §9)

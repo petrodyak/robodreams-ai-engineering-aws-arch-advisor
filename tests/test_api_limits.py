@@ -631,6 +631,17 @@ def test_the_view_of_an_architecture_is_limited(tmp_path):  # patch 40.12
     assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
 
 
+def test_the_write_of_an_architecture_is_limited(tmp_path):  # patch 40.13
+    from tests.test_api_architectures import BODY
+
+    server = FakeServer()
+    _fill(server, "key:pay-ci", 120)
+    with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, _app):
+        r = c.put("/v1/architectures/my-arch", json=BODY, headers=KEY)
+    assert r.status_code == 429 and r.json()["error"]["code"] == "rate_limited"
+    assert not (tmp_path / "var" / "api" / "architectures" / "payments").exists()
+
+
 def test_the_page_fits_its_bucket(tmp_path):  # Review Focus 2: two tabs polling a job
     server = FakeServer()
     with app_client(tmp_path, redis=FakeAsyncRedis(server=server)) as (c, _app):

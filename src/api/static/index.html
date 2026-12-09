@@ -9,6 +9,8 @@
   It holds no key: in demo mode a request without one is the demo key's (spec §7).
   Every text that comes from the service (answers, sources, findings, errors, the text of an
   architecture) is written with textContent, never as HTML.
+  New and Edit (patch 40.13) open the form, /architecture; it comes back with ?architecture=<id>,
+  and the list selects that id when it has it.
 -->
 <style>
   :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
@@ -43,6 +45,8 @@
   #arch .settings { color: var(--muted); font-size: 13px; padding-left: 16px; }
   #arch-error { color: #dc2626; white-space: pre-wrap; }
   a { color: var(--accent); }
+  /* a link that looks like the buttons beside it, in both schemes (system colours) */
+  #new { padding: 6px 12px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; white-space: nowrap; background: ButtonFace; color: ButtonText; }
 </style>
 </head>
 <body>
@@ -59,6 +63,8 @@
   <label for="architecture">Architecture:</label>
   <select id="architecture"><option value="">loading…</option></select>
   <button id="view">View</button>
+  <button id="edit">Edit</button>
+  <a id="new" href="/architecture">New</a>
   <button id="review">Run a review</button>
 </div>
 <div id="arch-error"></div>
@@ -354,6 +360,9 @@ async function loadArchitectures() {
       select.append(option);
     }
     if (!select.options.length) select.append(placeholder("no architectures for this team"));
+    // back from the form: select what was saved, if the list has it (a restart may have taken it)
+    const wanted = new URLSearchParams(location.search).get("architecture");
+    if (wanted && Array.from(select.options).some((o) => o.value === wanted)) select.value = wanted;
   } catch (error) {
     select.replaceChildren(placeholder("not available"));
     showError(error);
@@ -534,6 +543,11 @@ $("send").addEventListener("click", send);
 $("followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) send(); });
 $("review").addEventListener("click", review);
 $("view").addEventListener("click", () => viewArchitecture(true));
+// the form: an added architecture is changed in place, a shipped one is saved as a copy (40.13)
+$("edit").addEventListener("click", () => {
+  const id = $("architecture").value;
+  if (id) location.assign("/architecture?id=" + encodeURIComponent(id));
+});
 $("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
 loadArchitectures();
 loadApprovals();

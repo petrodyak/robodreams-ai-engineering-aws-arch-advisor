@@ -46,11 +46,23 @@ def normalise(question: str) -> str:
     return " ".join(question.split()).lower()
 
 
-def team_files_hash(team: str, registry: Path = REGISTRY) -> str:
-    """The sha256 over the sorted (name, bytes) of the team's architecture files."""
+def team_files_hash(
+    team: str, registry: Path = REGISTRY, added: Path | None = None
+) -> str:
+    """The sha256 over the sorted (name, bytes) of the team's architecture files.
+
+    `added` (patch 40.13): the folder of architectures added over the API. Its files of the team
+    follow a separator, so a write moves every cache key of the team; with none the value is the
+    one before the patch.
+    """
     digest = hashlib.sha256()
     for path in sorted((registry / team).glob("*.json")):
         digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+    extra = sorted((added / team).glob("*.json")) if added is not None else []
+    if extra:
+        digest.update(b"\0added\0")
+        for path in extra:
+            digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
     return digest.hexdigest()
 
 

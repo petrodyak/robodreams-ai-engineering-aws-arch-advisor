@@ -361,3 +361,17 @@ async def test_a_second_start_is_refused_and_the_first_session_stays():
     assert await mcp.call("list_architectures", {}, timeout=5)
     await mcp.close()
     assert fake.closed
+
+
+def test_server_params_pass_the_added_registry_only_when_given(tmp_path):  # 40.13
+    assert "ADDED_REGISTRY" not in server_params("payments").env
+    params = server_params("payments", added_registry=tmp_path)
+    assert params.env["ADDED_REGISTRY"] == str(tmp_path)
+    assert set(params.env) == {"TEAM", "PATH", "ADDED_REGISTRY"}
+
+
+def test_mcp_tools_hand_the_added_registry_to_the_server(tmp_path):  # 40.13
+    assert McpTools("payments", added_registry=tmp_path).params.env[
+        "ADDED_REGISTRY"
+    ] == str(tmp_path)
+    assert "ADDED_REGISTRY" not in McpTools("payments").params.env

@@ -22,7 +22,9 @@
 """
 
 import asyncio
+import json
 import logging
+import math
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -30,6 +32,8 @@ from typing import Any
 import redis.asyncio as aioredis
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
@@ -57,6 +61,30 @@ from src.api.settings import Settings, load_settings
 from src.rag.config import load_config
 
 log = logging.getLogger("src.api")
+
+
+def _json_safe(value: Any) -> Any:
+    """A float JSON cannot hold, as the text JSON readers write for it (`Infinity`, `NaN`)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return json.dumps(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+async def validation_error_handler(
+    request: Request, error: RequestValidationError
+) -> JSONResponse:
+    """FastAPI's own 422 body, which repeats the input; an `Infinity` there made it a 500.
+
+    The body parser reads `Infinity` and `NaN` (final review of patch 40.13, 09.12).
+    """
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(error.errors()))},
+    )
 
 
 async def api_error_handler(request: Request, error: ApiError) -> JSONResponse:
@@ -222,6 +250,7 @@ def create_app(
     app.add_middleware(HostCheckMiddleware)
     app.add_middleware(TraceIdMiddleware)
     app.add_exception_handler(ApiError, api_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_ready)])
     v1.include_router(ask.router)
     v1.include_router(approvals.router)
