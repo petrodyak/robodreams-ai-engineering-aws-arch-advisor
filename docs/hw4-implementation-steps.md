@@ -99,10 +99,11 @@ the plan under the same number.
 | 40.4 | Patch: limits that hold, unit 40.4 of the plan after the review. A request cancelled during a model call settles at least $0.001 (F95); every route with a key and every refused key is rate-limited; a key holds at most its share of the run and job slots; all keys together spend at most $5 a day; `Idempotency-Key` on `POST /v1/reviews`; `config/api.yaml` refuses values that cannot work (F103); a reservation over the limit adds nothing (F110) | `hw4-patch-40.4-limits` | — | 10.12 | ✅ PR #84 (643ec2d) |
 | 41 | A conversation over the API (D48, replacing D28): `new_conversation` / `conversation_id`, the history, the labels and the architectures read kept in the team's database, a follow-up box on the page; closes F42 | `hw4-step-41-conversation` | — | 10.12 | ✅ PR #85 (bef282f) |
 | 40.5 | Patch: the process survives, unit 40.5 of the plan after the review. A dead MCP server is started again (F43); every team's stores are opened at the start; one process, held by a lease in Redis; `/v1/ask` stops when its client is gone; a provider that sends nothing for 20 s is a provider failure, and a request cut off by one is a 503; Langfuse is flushed once, at the stop (F97); a slow probe of the circuit no longer lets a second one through (F83); a stored job of another shape is a 404 (F111) | `hw4-patch-40.5-process` | — | 10.12 | ✅ PR #86 (bfe16b9) |
-| 40.6 | Patch: seen from outside, unit 40.6 of the plan after the review. The service's log lines have a time and a level (F98); every request writes one JSON log line and is counted by route (F99); a rate-limited request writes no trace line (Q6); cache hits and degraded answers are counted; a second alert for the service's own failures, the provider alert held while the circuit is open, the webhook tried three times (F96); a trace file per day and `make backup` | `hw4-patch-40.6-observability` | — | 10.12 | 🔄 PR #89 |
-| 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | 🔄 PR #87 |
-| 40.13 | Patch: add and edit an architecture from the page (D49, ADR-0020). `PUT /v1/architectures/{id}` writes an architecture of the caller's team to a second registry folder on the volume, read by the team's MCP server after the shipped ones; a form at `/architecture`, `New` and `Edit` on the main page; texts checked for instructions and stored masked; a shipped id never overwritten, ten added ones a team; the sandbox's moved away at a restart | `hw4-patch-40.13-edit-architecture` | — | 10.12 | 🔄 PR #90 |
-| 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | 🔄 PR #88 |
+| 40.6 | Patch: seen from outside, unit 40.6 of the plan after the review. The service's log lines have a time and a level (F98); every request writes one JSON log line and is counted by route (F99); a rate-limited request writes no trace line (Q6); cache hits and degraded answers are counted; a second alert for the service's own failures, the provider alert held while the circuit is open, the webhook tried three times (F96); a trace file per day and `make backup` | `hw4-patch-40.6-observability` | — | 10.12 | ✅ PR #89 (852f2fd) |
+| 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | ✅ PR #87 (4745f98) |
+| 40.13 | Patch: add and edit an architecture from the page (D49, ADR-0020). `PUT /v1/architectures/{id}` writes an architecture of the caller's team to a second registry folder on the volume, read by the team's MCP server after the shipped ones; a form at `/architecture`, `New` and `Edit` on the main page; texts checked for instructions and stored masked; a shipped id never overwritten, ten added ones a team; the sandbox's moved away at a restart | `hw4-patch-40.13-edit-architecture` | — | 10.12 | ✅ PR #90 (20c2f12) |
+| 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | ✅ PR #88 (b586609) |
+| 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | 🔄 PR #91 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1787,6 +1788,87 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   that ends without `done` the page clears it ("the preview of a run that failed is not an
   answer"). The `catch` of `stream` does not.
 
+### Patch 40.15 — a result survives a reload and can be saved
+
+- **Branch:** `hw4-patch-40.15-result-survives-reload`, cut from `hw4` at 20c2f12 (the merge of
+  PR #90); PR #91. The same PR sets the status rows of 40.6, 40.12, 40.13 and 40.14 to their merge
+  commits (PR #89 852f2fd, PR #87 4745f98, PR #90 20c2f12, PR #88 b586609).
+- **Why:** Petro ran a review of an architecture he had added (`my-arch`, six findings), pressed
+  F5 and the result was gone (09.12: "якщо перезапустити сторінку (F5) то цей результат зникає.
+  Мала би бути кнопка Save або щось інше"). The result itself was not lost: the job record stays
+  in Redis for `job_ttl_s` (a day) and `GET /v1/jobs/{id}` returned it. The page held the answer
+  in the memory of the tab only and kept no job id, so after a reload it had nothing to ask for.
+  An answer of `Ask` has no such second way: no route returns the turns of a conversation.
+- **Plan:** four options were named in the chat: (1) the page keeps what it shows in
+  `sessionStorage` and draws it again at load; (2) the page keeps the id of the last job in
+  `localStorage` and reads `GET /v1/jobs/{id}` at load, which covers reviews only; (3) a
+  `Download` button that saves the result as a Markdown file; (4) a history of reviews: a table
+  in the team's database, `GET /v1/reviews` and a list on the page. Petro took 1 and 3 (09.12,
+  "давай це", "ОК"). Option 4 is the lasting answer and a unit of its own (a table, a route, a
+  schema, the spec); it was not taken a day before the deadline.
+- **The change** (`src/api/static/index.html` only; no route, no schema).
+  - A turn that got its answer goes to `kept`: its question, the `AskResponse`, and the two lines
+    under the answer as shown (the tools line is not part of the result). `keepTurn` is called by
+    the `done` event of the stream and by a finished job, and by nothing else, so a turn whose
+    run failed is not kept.
+  - `saveKept` writes `{turns, steps, open}` under one name in the tab's `sessionStorage`:
+    `steps` is the shared line (the state of the job), `open` says whether the conversation can
+    still be continued. With nothing kept it removes the entry. `clearResult` empties `kept`, so
+    a new question or review drops what the tab held, as it drops it from the page.
+  - `restore` runs once at load, before the two lists are read. `readKept` returns the stored
+    text as `{turns, steps, open}` or `null` when the page could not draw it (no JSON, no turns,
+    a turn without a text question, a text answer, or its two lines); each kept turn then goes
+    through `newTurn` and `render`, the one way a result reaches the page, so the same
+    `textContent` and the same https check apply. `render` got a second argument, `live`: a kept
+    result does not read the approvals again (the page reads them once at its end). If drawing
+    throws, the half-drawn result is cleared.
+  - `Download .md` builds a Markdown file from `kept` in the browser (`markdown`, then a `Blob`
+    and a link with `download`): a heading per question, the answer, a `Sources:` list (an
+    address only when it is https, as on the page), the cost line and the tools line. The file is
+    `advisor-<first 8 characters of the last trace id>.md`. It makes no request, so it is not
+    disabled during a run. The row with the button is hidden until a turn is kept.
+- **Why the tab's storage and not `localStorage`:** an answer can hold the asker's own values:
+  the service masks them at the model input and puts them back at the output (ADR-0019). The
+  browser drops `sessionStorage` with the tab; `localStorage` would leave them on the machine. A
+  test pins that the page names neither `localStorage` nor `document.cookie`.
+- **Limits, stated on the page's own row and here.** A closed tab keeps nothing: `Download` is
+  for that. A turn without an answer is not kept, so after a reload a failed follow-up is gone
+  from the conversation. A run that is going when the page is reloaded is not picked up again: a
+  review job still ends on the service and `GET /v1/jobs/{id}` has its result for a day, but the
+  page does not know its id after the reload (the option that was not taken). The decision line
+  of an approval (`▸ approval #3: approved`) is not kept. A private mode or a full quota makes
+  the storage calls throw; the page then works as it did before the patch.
+- **The browser check** (a tab of its own on the service at 8000; one paid request, $0.0011; in
+  the other cases `fetch` was replaced in the tab by prepared answers, so nothing reached the
+  service). A real question (`search_corpus`, four sources): after a reload the text of the turn
+  is the same character for character, the four links are there with `noopener noreferrer`, the
+  follow-up row and the Download row are shown, and the reload sent `GET /v1/architectures` and
+  `GET /v1/approvals` only. A follow-up answered without a tool: two turns kept, two after a
+  reload, `tools: none` under the second, and its source with a `javascript:` address drawn
+  without a link. A follow-up whose run failed after a tool call: shown with `(the run failed)`,
+  not kept. A follow-up refused with `conversation_not_found`: the follow-up row goes, and it
+  stays gone after a reload while the two turns are shown. A review job: one turn, the shared
+  line `▸ review of lakehouse-iceberg: job … done` there again after a reload, no follow-up row,
+  no tools line in the file. A new question refused with 429: the page and the storage are
+  empty. A stored text that is no kept result: an empty page, no error, the lists loaded. The
+  console had no error in any case.
+- **Not checked in the browser:** the save of the file to the disk. The click was run with the
+  save held back in the tab, and the file's name, type and whole text were read from what the
+  page handed over; the write itself is the browser's, and Petro's click checks it.
+- **Tests:** 2406 before the unit, 2433 after it (+27 in `tests/test_api_page.py`). Seventeen
+  run the page's own two pure functions under node, as the form's settings parser is tested
+  since patch 40.13 (skipped where node is missing): `markdown` for one turn, for a source
+  without an https address, for two turns in their order and for an answer without sources, and
+  `readKept` for a kept result read back as written and for twelve texts it must refuse. Ten read
+  the file's text: the tab's storage and no longer one; the storage calls are inside `try`; only
+  `done` and a finished job keep a turn; a new question or review drops what was kept; the kept
+  result is drawn at load by `render`; a restored result asks the service nothing; a
+  conversation that ended stays ended; the button and its hidden row; the download makes no
+  request and is not in `busy`. Each was seen failing before the change, except the test of an
+  answer without sources, which pins an absence. No existing assertion changed.
+- **Documents:** spec §14 (one paragraph), README (the page paragraph), the comment at the top
+  of the page.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -1809,10 +1891,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | one review from the page with the architecture panel open | 40.12 | yes (the browser check of the plan) | < $0.10 | $0.0102 (5 steps, `lakehouse-iceberg`; a throw-away state folder and Redis database) |
 | the browser check of the form: one review of an added copy and one request that records a finding | 40.13 | yes (the browser check of the plan) | ≈ $0.01–0.02 | $0.0116: the review of `streaming-ingest-v2` $0.0101 (4 steps), the request to record $0.0015 (3 steps); a throw-away state folder and Redis database |
 | the browser check of the tools line, seven requests: one question and two follow-ups; after a reload the same question twice from the cache and one follow-up; one review job | 40.14 | yes (the change is in the page's script) | < $0.05 | ≈ $0.014: $0.0033 + $0.0004 + $0.0005, $0 + $0 + $0.0005, $0.0095 (a throw-away state folder and Redis database) |
+| the browser check of the kept result: one question, then reloads | 40.15 | yes (the change is in the page's script) | ≈ $0.003 | $0.0011 (2 model calls, `search_corpus`; the service on port 8000, the other cases with prepared answers in the tab) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.64** (≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.64** (≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -1907,6 +1990,7 @@ it or the reason it stays open.
 | 09.12 | Patch 40.12 added on Petro's word: the page shows the text of the selected architecture (a `View` button and `GET /v1/architectures/{id}`). It is no unit of the plan after the review; its number is the next free one after 40.11, and its own plan is `docs/superpowers/plans/2026-12-09-hw4-view-architecture.md`. The spec's §3 and §14 are amended in the same PR. |
 | 09.12 | Patch 40.13 added on Petro's word: an architecture is added and changed from a page of its own, for the pitch's demo (decision D49, ADR-0020). It is no unit of the plan after the review; its number is the next free one after 40.12, and its design and plan are `docs/superpowers/specs/2026-12-09-hw4-edit-architecture-design.md` and `docs/superpowers/plans/2026-12-09-hw4-edit-architecture.md`. The spec's §2, §3, §9, §14 and §22 are amended in the same PR. |
 | 09.12 | Patch 40.14 added on Petro's word, after he tested the page of `hw4`: every turn keeps the tools it called. It is no unit of the plan after the review; 40.13 is the number of the unit that edits an architecture, planned in another session, so this one is 40.14. |
+| 09.12 | Patch 40.15 added on Petro's word, after a reload of the page lost the review he had just run: the page keeps its finished turns for a reload of the tab and saves them as a file. It is no unit of the plan after the review; its number is the next free one after 40.14. A history of reviews kept by the service (a table, `GET /v1/reviews`, a list on the page) was named as the lasting answer and not taken before the deadline. |
 
 ## 9. AI-first log
 
