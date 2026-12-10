@@ -802,8 +802,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
   the trace id, keeps under every question of a conversation the tools it called
   (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
   pending approvals with Approve and Reject (a reject needs a reason). A reload of the tab shows
-  the finished turns again (they are kept in the tab's `sessionStorage`, which the browser drops
-  with the tab; a new question or review replaces them), and `Download .md` saves them as a
+  the finished turns again (they are kept in the tab's `sessionStorage`: the question as typed, the
+  answer and the conversation token, until the tab's session ends, which a browser can bring back
+  with a reopened tab; a new question or review replaces them), and `Download .md` saves them as a
   Markdown file. `New` and `Edit` open a
   second page, `/architecture`: a form with the fields of the `PUT` (a component's settings are
   `key: value` lines; `true` / `false` and numbers keep their type), where `Edit` changes an added
@@ -971,7 +972,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
   | Private data | yes: a team's architectures, its memory, its findings |
   | Untrusted content | yes: the client's question and every retrieved document (the HW 3 overlay plants one) |
   | An external channel | closed by design: no tool sends anything out or fetches a URL; the only outbound calls are the model provider and the optional Langfuse mirror, both made by code with masked text; the page shows output as plain text, and the answer loses links outside the corpus |
-  | The conversation token | a capability inside a team: 96 random bits, never in a trace or a log line; a wrong token is 404 and so is another team's. In demo mode every visitor is the demo team, so the token is the only thing between two visitors |
+  | The conversation token | a capability inside a team: 96 random bits, never in a trace or a log line; a wrong token is 404 and so is another team's. In demo mode every visitor is the demo team, so the token is the only thing between two visitors. The page keeps it in the tab's `sessionStorage` with the result it came in (patch 40.15), so it is as private as the browser profile: a reopened tab has it again |
 
   The combination is broken at the third condition, and the one side effect that remains (a
   finding) needs a person. The summary of a pending approval is shown as the model wrote it, links

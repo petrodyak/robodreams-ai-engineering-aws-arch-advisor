@@ -103,7 +103,8 @@ the plan under the same number.
 | 40.12 | Patch: view an architecture on the page. `GET /v1/architectures/{id}` returns one architecture of the caller's team, read through the team's MCP server; the page has a `View` button that shows the selected architecture (components, settings, NFR) in a panel that follows the selection and stays open during a run; the row of the architecture wraps on a narrow screen | `hw4-patch-40.12-view-architecture` | — | 10.12 | ✅ PR #87 (4745f98) |
 | 40.13 | Patch: add and edit an architecture from the page (D49, ADR-0020). `PUT /v1/architectures/{id}` writes an architecture of the caller's team to a second registry folder on the volume, read by the team's MCP server after the shipped ones; a form at `/architecture`, `New` and `Edit` on the main page; texts checked for instructions and stored masked; a shipped id never overwritten, ten added ones a team; the sandbox's moved away at a restart | `hw4-patch-40.13-edit-architecture` | — | 10.12 | ✅ PR #90 (20c2f12) |
 | 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | ✅ PR #88 (b586609) |
-| 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | 🔄 PR #91 |
+| 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | ✅ PR #91 (64b6a9c) |
+| 40.16 | Patch: the findings of the review of patch 40.15, which finished after PR #91 was opened. What the tab keeps now matches what the page shows (the shared line after a follow-up and after a decision; nothing left behind by a stored text that cannot be read or by a full storage), a line break in a question or a source cannot start a block of its own in the saved file, `restore` and its neighbours are tested by running them, and the wording on what the storage holds and how long is corrected in the spec, the README and the page | `hw4-patch-40.16-kept-result-review` | — | 10.12 | 🔄 PR #92 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1868,6 +1869,123 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   answer without sources, which pins an absence. No existing assertion changed.
 - **Documents:** spec §14 (one paragraph), README (the page paragraph), the comment at the top
   of the page.
+- **After the merge:** the review of the unit finished after PR #91 was opened, and the PR was
+  merged before its findings were fixed; they are patch 40.16 below. Three statements of this
+  section are corrected there and left here as they were merged: "the browser drops
+  `sessionStorage` with the tab" (too strong), the split of the tests (18 run under node, 13
+  refused texts and 9 text tests; not 17, 12 and 10), and "the decision line of an approval is
+  not kept" (it was kept when a run ended after the decision).
+
+### Patch 40.16 — the review of patch 40.15: what the tab keeps matches what the page shows
+
+- **Branch:** `hw4-patch-40.16-kept-result-review`, cut from `hw4` at 64b6a9c (the merge of
+  PR #91).
+- **Why:** the review of patch 40.15 by a fresh agent (09.12) finished after PR #91 was opened:
+  no Critical and no Important defect in the code, three Important findings in the documents
+  and the tests, six Minor. It confirmed the state in the normal paths, that no turn is kept
+  twice, that what comes back from the storage reaches the page only through `textContent` and
+  the https check, that the policy of the page needs no change and that ADR-0019 is not
+  contradicted. Petro's word on the findings (10.12, "Так, виправ 1–8"): fix 1–8, and of 9 the
+  double save only. The fixes were meant for PR #91; it was merged meanwhile, so they are a unit
+  of their own.
+- **The findings and what was done** (`src/api/static/index.html`, `tests/test_api_page.py`,
+  spec §14, README; no route, no schema).
+  - Important 1, spec §14: "the service keeps no history of results beyond the job record" was
+    false: the turns of a conversation are in the team database (D48), answers in the cache, a
+    trace per run. The sentence now says what is true: no route returns a past result, except
+    the job record.
+  - Important 2, the wording on privacy (spec, README, the comments of the page): "the browser
+    drops this storage with the tab" was too strong, and it left out what else the tab holds.
+    The tab holds the question as typed, the whole `AskResponse` and the lines under it; the
+    response carries the conversation token (D48), which in demo mode is the only thing between
+    two visitors. `sessionStorage` ends with the tab's session, where `localStorage` has no
+    end; but Chrome and Firefox bring the session back with a reopened tab or a restored
+    window, and a duplicated tab gets a copy (the behaviour the storage is documented with: a
+    session "survives over page reloads and restores"; it was not tried in a browser in this
+    unit). So the kept result is as private as the browser profile, not more. The threat table
+    of the README now says where the token is kept.
+  - Important 3, the core of `restore` was pinned by no test: the lines that set the tools line,
+    hold the turn again and set the shared line could go with every test green. Without the
+    second one the Download row is gone after a reload and the next follow-up overwrites the
+    tab with one turn. `restore` now runs under node with the page around it replaced (as do
+    `saveKept`, `handleEvent`, `send` and `decide`), and the tests read what it did, not its
+    text.
+  - Minor 4, the split of the tests of patch 40.15 was miscounted in its record, in the body of
+    PR #91 and in the message of commit 25875b9 (17, 12 and 10 for 18, 13 and 9; the sum, +27,
+    was right). The record of 40.15 has a pointer; the commit message stays as it is.
+  - Minor 5, the shared line in the tab could differ from the one on the page: a follow-up
+    clears the line on the page, and when its run failed the tab still held the old one, which a
+    reload brought back; the outcome of a decision was kept only when a run happened to end
+    after it. `send` and `decide` now save, so the tab holds the line as shown: cleared by a
+    follow-up whatever its run does, and with the outcome of a decision.
+  - Minor 6, the tab could hold what the page does not show: a stored text the page cannot read
+    stayed until the next question, and a write refused by a full quota left the value before
+    it. `restore` now removes what it cannot read, and `saveKept` removes the entry when the
+    write fails. The Download row stays in that case: the file is made from the page's own
+    turns, not from the storage.
+  - Minor 7, weak tests: four changes of `readKept` and one of `markdown` passed unseen, the
+    test of a refusing storage looked for the words `try` and `catch`, the order of `keepTurn`
+    after the tools line and the name of the file were not tested. Added: two more refused
+    texts and four cases of the defaults for `readKept`; the whole text of a file without a
+    tools line; `fileName`, taken out of `download` as a pure function, with four cases;
+    `handleEvent` run for five lists of events. The text test of `try` / `catch` is replaced by
+    runs of `saveKept` with a storage that is full and one that refuses every call.
+  - Minor 8, the file: a line break in a question or in a source's label, title, section or
+    address started a block of its own in the Markdown (a heading, a list item). They are folded
+    to one line each. The review asked for this against a title that carries a link; folding
+    does not stop that, and nothing here does: the answer is the model's Markdown and is written
+    as it came, so a viewer that renders the file makes a link of any link in it, where the page
+    shows the answer as plain text.
+  - Minor 9, simplifications. Taken: `restore` saved twice for an ended conversation. Left as
+    they are, a day before the deadline: `readKept` checks more than `render` needs, the cost
+    line is kept as text and not rebuilt from the result, and the `live` argument of `render`
+    could go by moving the read of the approvals to the `done` branch.
+- **Limits after the unit.** As in patch 40.15, with two changes: the decision line of an
+  approval is kept with the turns it stands under, and the error line is not kept.
+- **Tests:** 2433 before the unit, 2463 after it (+30 in `tests/test_api_page.py`: 31 cases
+  added, one text test replaced; 2462 after the first commit, one more after the review of the
+  unit). The page's tests of the kept result are now 57 cases: 49 run the page's own functions
+  under node (22 test functions) and 8 read the file's text. Seen failing before the change: 12
+  of the new cases (four of them are the cases of `fileName`, which failed because the function
+  did not exist yet, not because a behaviour changed) and the existing test of the download,
+  whose assertion changed with the code it reads (`link.download = ` became
+  `link.download = fileName(kept);`). The tests that pin what the code already did were checked
+  the other way: 22 one-line changes of the page (each line the first review named, and each
+  line added here), run one at a time, and every one fails a test. The review of this unit made
+  its own changes and found two of `line()` in `markdown` that passed; see the last bullet.
+- **The browser check** (a tab of its own on the service at 8000, no model call, $0: the answers
+  of `POST /v1/ask/stream` and of a decision were prepared in the tab). A stored text that is no
+  JSON: an empty page and the entry gone from the tab. A kept turn with line breaks in its
+  question and its source: drawn, with its link. A follow-up refused with 503: the shared line
+  empty on the page and in the tab, the kept turn still there. A decision: its line in the tab,
+  and there again after a reload. The file after that reload: named `advisor-abcdef01.md` from
+  a trace id with dots and slashes, the heading and the source one line each. A storage whose
+  write throws: nothing thrown by the page, the entry gone, the Download row still shown. No
+  error in the console.
+- **Not checked:** the save of the file to the disk (as in patch 40.15), and a reopened tab in
+  a browser (the wording of Important 2 rests on the documented behaviour).
+- **Review of the unit** (a fresh agent, 10.12, after the first commit; no Critical, no
+  Important). It read the whole script: every write to the shared line and to the conversation
+  is followed by a save or happens with nothing kept, no exception leaves `saveKept` or
+  `restore`, and `ask`, `send`, `review`, `decide` and `restore` have no regression; each new
+  test runs the page's own function, and the counts above match. Five Minor; Petro's word
+  (10.12, "Так, виправ 1–3"): fix the first three.
+  - Minor 1, fixed: the new sentence of spec §14 said the service serves no cached answer to
+    the page. It does: a first question asked again is answered from the cache, and the page
+    shows it. The sentence now keeps to what holds: no route returns a past result.
+  - Minor 2, fixed: "13 cases seen failing first" counted the existing download test among the
+    new ones and did not say that four cases failed for a missing function. The Tests bullet
+    says both now.
+  - Minor 3, fixed: two one-line changes of `line()` passed every test: `\r` taken out of the
+    class (the `\r\n` of the test was still eaten as white space around `\n`) and `.trim()`
+    dropped. One test more, with a lone carriage return inside a question and a line break at
+    each end; both changes fail it now.
+  - Minor 4, left: `line()` folds `\r` and `\n` only. U+2028, U+2029, U+0085 and the form feed
+    stay; they end no line in CommonMark. A source with an empty label and a title that starts
+    with `# ` would be a heading inside its list item; a label is always `S<n>`.
+  - Minor 5, left: the expression of `line()` takes time in the square of a long run of white
+    space without a line break (100 000 characters: 4.6 s). A question is at most 4 000
+    characters (8 ms), and the fields of a source come from the corpus.
 
 ## 5. Run matrix and budget
 
@@ -1991,6 +2109,7 @@ it or the reason it stays open.
 | 09.12 | Patch 40.13 added on Petro's word: an architecture is added and changed from a page of its own, for the pitch's demo (decision D49, ADR-0020). It is no unit of the plan after the review; its number is the next free one after 40.12, and its design and plan are `docs/superpowers/specs/2026-12-09-hw4-edit-architecture-design.md` and `docs/superpowers/plans/2026-12-09-hw4-edit-architecture.md`. The spec's §2, §3, §9, §14 and §22 are amended in the same PR. |
 | 09.12 | Patch 40.14 added on Petro's word, after he tested the page of `hw4`: every turn keeps the tools it called. It is no unit of the plan after the review; 40.13 is the number of the unit that edits an architecture, planned in another session, so this one is 40.14. |
 | 09.12 | Patch 40.15 added on Petro's word, after a reload of the page lost the review he had just run: the page keeps its finished turns for a reload of the tab and saves them as a file. It is no unit of the plan after the review; its number is the next free one after 40.14. A history of reviews kept by the service (a table, `GET /v1/reviews`, a list on the page) was named as the lasting answer and not taken before the deadline. |
+| 10.12 | Patch 40.16 added: the fixes of the findings of the review of patch 40.15. They were meant for PR #91 (Petro, 10.12: 'Так, виправ 1–8'); the PR was merged while they were being made, so they are a unit of their own with the next free number. |
 
 ## 9. AI-first log
 

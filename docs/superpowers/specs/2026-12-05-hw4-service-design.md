@@ -754,16 +754,24 @@ line says `(failed run; cached answer shown)`. The shared line under the turns h
 a review job (`▸ review of <id>: job … done`; a review clears the turns first) or the outcome of a
 decision; a new question clears it.
 The finished turns survive a reload of the tab (patch 40.15). A turn that got its answer is kept
-in the tab's `sessionStorage` with the two lines under it, together with the state of a review
-job and whether the conversation is still open; at load the page draws the kept turns again
-through the function that draws a new result, and asks the service nothing for them. A new
-question or review drops them, a turn whose run failed is never kept, and a run that is going
-during the reload is not picked up again. The storage is the tab's on purpose: an answer can hold
-the asker's own values, put back at the output (ADR-0019), and the browser drops this storage with
-the tab; the page writes to none that outlives it. `Download .md` saves the kept turns as one
-Markdown file made in the browser (question, answer, sources with their https addresses, the cost
-line, the tools line); that is the copy that outlives the tab. The service keeps no history of
-results beyond the job record of §9 (`job_ttl_s`).
+in the tab's `sessionStorage` with the two lines under it, together with the shared line as the
+page shows it (the state of a review job, the outcome of a decision) and whether the conversation
+is still open; at load the page draws the kept turns again through the function that draws a new
+result, and asks the service nothing for them. A new question or review drops them, a turn whose
+run failed is never kept, and a run that is going during the reload is not picked up again. What
+the tab holds is the question as it was typed, the whole `AskResponse` (an answer can hold the
+asker's own values, put back at the output (ADR-0019), and the response carries the conversation
+token of D48) and the lines under it. The storage is the tab's on purpose: it ends with the tab's
+session, where `localStorage` has no end. That is weaker than "gone when the tab is closed": a
+browser brings the session back with a reopened tab or a restored window, a duplicated tab gets a
+copy, and whoever uses that browser profile reads it, as they read the page. `Download .md` saves
+the kept turns as one Markdown file made in the browser (question, answer, sources with their
+https addresses, the cost line, the tools line; the answer is the model's Markdown as it came, a
+question and a source are one line each); that is the copy the user keeps. No route returns a
+past result, except the job record of §9 (`job_ttl_s`): the service does hold the turns of a
+conversation in the team database (D48) and the trace of every run (§11), and no route reads
+them back. The cache (§8) is no such way either: it answers a first question that is asked
+again, as a new result marked `cached`, and has no list of what it holds.
 `New` and `Edit` (patch 40.13) open the form. It has the fields of `PUT /v1/architectures/{id}`;
 a component's settings are a text area of `key: value` lines, where `true` / `false` and numbers
 keep their type (a number only when it prints back as typed: `012345678901` and `1.10` stay text).
