@@ -12,8 +12,9 @@
   New and Edit (patch 40.13) open the form, /architecture; it comes back with ?architecture=<id>,
   and the list selects that id when it has it.
   The finished turns are kept in the tab's own storage (patch 40.15), so a reload, and the way to
-  the form and back, shows them again; the browser drops that storage with the tab, and the page
-  writes to no storage that outlives it. Download saves the same turns as a Markdown file.
+  the form and back, shows them again. That storage ends with the tab's session, which a browser
+  can bring back with a reopened tab; the page writes to none that has no end. Download saves the
+  same turns as a Markdown file.
 -->
 <style>
   :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
@@ -183,8 +184,10 @@ function keepTurn(result) {
   saveKept();
 }
 
-// the storage of the tab, never one that outlives it: an answer can hold the asker's own values.
-// A private mode or a full quota throws here; the page then works as it did before the patch
+// the storage of the tab, never one without an end: a turn holds the question as typed, an answer
+// that can hold the asker's own values, and the token of the conversation. A private mode or a
+// full quota throws here; the page then works as it did before the patch, and a write that failed
+// must not leave the value before it
 function saveKept() {
   $("keep-row").hidden = !kept.length;
   try {
@@ -192,7 +195,9 @@ function saveKept() {
     else sessionStorage.setItem(KEEP, JSON.stringify({
       turns: kept, steps: $("steps").textContent, open: conversationId !== null,
     }));
-  } catch { /* nothing is kept */ }
+  } catch {
+    try { sessionStorage.removeItem(KEEP); } catch { /* the storage is off: nothing is kept */ }
+  }
 }
 
 // the stored text as {turns, steps, open}, or null when the page could not draw it: it is read
@@ -217,7 +222,7 @@ function readKept(text) {
 function restore() {
   let state = null;
   try { state = readKept(sessionStorage.getItem(KEEP)); } catch { /* the storage is off */ }
-  if (!state) return;
+  if (!state) { saveKept(); return; }  // nothing is shown, so nothing stays in the tab
   try {
     for (const t of state.turns) {
       newTurn(t.question);
@@ -226,39 +231,47 @@ function restore() {
       kept.push(t);
     }
     $("steps").textContent = state.steps;
-    if (!state.open) endConversation();
-    saveKept();  // shows the Download row
+    if (!state.open) endConversation();  // saves, and so shows the Download row
+    else saveKept();
   } catch {
     clearResult();  // a half-drawn result is worse than none
   }
 }
 
 // the kept turns as Markdown: the question, the answer, its sources and the two lines under it.
-// A source gets its address under the rule of `render`: https only
+// A source gets its address under the rule of `render`: https only. The answer is the model's
+// Markdown as it came; a question and the fields of a source are one line each, so a line break
+// in one of them cannot start a block of its own in the file
 function markdown(turns) {
+  const line = (value) => String(value).replace(/\s*[\r\n]+\s*/g, " ").trim();
   const out = ["# AWS Architecture Advisor", ""];
   for (const t of turns) {
-    out.push(`## ${t.question}`, "", t.result.answer, "");
+    out.push(`## ${line(t.question)}`, "", t.result.answer, "");
     const sources = t.result.sources || [];
     // a label of their own: an answer often ends with a list, and Markdown would join the two
     if (sources.length) out.push("Sources:", "");
     for (const s of sources) {
-      const name = `${s.label} ${s.title}${s.section ? " › " + s.section : ""}`;
-      out.push(/^https:\/\//.test(s.url) ? `- ${name} — ${s.url}` : `- ${name}`);
+      const name = line(`${s.label} ${s.title}${s.section ? " › " + s.section : ""}`);
+      out.push(/^https:\/\//.test(s.url) ? `- ${name} — ${line(s.url)}` : `- ${name}`);
     }
     if (sources.length) out.push("");
-    for (const line of [t.meta, t.tools]) if (line) out.push(line, "");
+    for (const under of [t.meta, t.tools]) if (under) out.push(under, "");
   }
   return out.join("\n");
+}
+
+// the name of the file: the start of the last trace id, letters and digits only (a name, no path)
+function fileName(turns) {
+  const trace = String(turns[turns.length - 1].result.trace_id || "").replace(/[^A-Za-z0-9]/g, "");
+  return `advisor-${trace.slice(0, 8) || "result"}.md`;
 }
 
 // a file made in the browser from what the page already has: no request, so it works during a run
 function download() {
   if (!kept.length) return;
-  const trace = String(kept[kept.length - 1].result.trace_id || "").replace(/[^A-Za-z0-9]/g, "");
   const link = el("a");
   link.href = URL.createObjectURL(new Blob([markdown(kept)], { type: "text/markdown;charset=utf-8" }));
-  link.download = `advisor-${trace.slice(0, 8) || "result"}.md`;
+  link.download = fileName(kept);
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
@@ -391,6 +404,7 @@ async function send() {
   if (!question || running || !conversationId) return;
   $("steps").textContent = "";
   $("error").textContent = "";
+  saveKept();  // the tab keeps the shared line as the page shows it: cleared, whatever the run does
   if (await stream(question, { question, conversation_id: conversationId })) $("followup").value = "";
 }
 
@@ -604,6 +618,7 @@ async function decide(id, decision, reason, buttons) {
     const result = await call(`/v1/approvals/${id}`, { method: "POST", body: JSON.stringify(body) });
     $("error").textContent = "";
     step(`approval #${id}: ${result.status}${result.outcome ? " (" + result.outcome + ")" : ""}`);
+    saveKept();  // the line is kept with the turns it stands under (none on the page: nothing kept)
   } catch (error) {
     showError(error);
   }

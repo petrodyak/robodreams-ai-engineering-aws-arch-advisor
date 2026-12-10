@@ -481,11 +481,13 @@ KEPT_TURN = {
 }
 
 
-def _run(head: str, call: str, argument: str) -> str:
-    """Run one function of the main page under node; `call` prints from process.argv[1]."""
-    script = _function(PAGE.read_text(encoding="utf-8"), head) + "\n}\n" + call
+def _run(heads: str | tuple[str, ...], call: str, *arguments: str) -> str:
+    """Run functions of the main page under node; `call` reads its input from process.argv."""
+    html = PAGE.read_text(encoding="utf-8")
+    heads = (heads,) if isinstance(heads, str) else heads
+    script = "".join(_function(html, head) + "\n}\n" for head in heads) + call
     out = subprocess.run(
-        ["node", "-e", script, argument], capture_output=True, text=True, check=True
+        ["node", "-e", script, *arguments], capture_output=True, text=True, check=True
     )
     return out.stdout
 
@@ -508,6 +510,84 @@ def test_the_file_of_a_result_holds_what_the_page_shows_under_it():
         lines.index("Sources:")
         == lines.index("- S1 Reliability Pillar › Back up data — " + URL) - 2
     )
+
+
+@node
+def test_the_file_of_a_turn_without_a_tools_line_has_no_empty_place_for_it():
+    # a review job names no tools: its turn has an empty tools line, and the file ends at the cost
+    job = {**KEPT_TURN, "question": "Review of my-arch", "tools": ""}
+    job["result"] = {"answer": "Six findings."}
+    text = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([job]),
+    )
+    assert text == "\n".join(
+        [
+            "# AWS Architecture Advisor",
+            "",
+            "## Review of my-arch",
+            "",
+            "Six findings.",
+            "",
+            KEPT_TURN["meta"],
+            "",
+        ]
+    )
+
+
+@node
+def test_a_line_break_in_a_question_or_a_source_stays_on_its_line_of_the_file():
+    # a heading and a list item are one line each: a break in a title would start a new block
+    # (a heading, a list) under the name of a source. The answer is the model's Markdown, as it is
+    broken = {
+        "question": "How to back up\na data lake?",
+        "result": {
+            "answer": "Line one.\nLine two.",
+            "sources": [
+                {
+                    "label": "S1\n",
+                    "title": "Reliability\r\n# Pillar",
+                    "section": "Back up\n- data",
+                    "url": URL + "\n# x",
+                }
+            ],
+        },
+        "meta": "m",
+        "tools": "",
+    }
+    lines = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([broken]),
+    ).split("\n")
+    assert "## How to back up a data lake?" in lines
+    assert "- S1 Reliability # Pillar › Back up - data — " + URL + " # x" in lines
+    assert "Line one." in lines and "Line two." in lines
+    assert not [
+        line for line in lines if line.startswith(("# x", "# Pillar", "- data"))
+    ]
+
+
+@node
+@pytest.mark.parametrize(
+    ("trace", "name"),
+    [
+        ("2d6f7ae9ab4e47de8ae01ac29210b802", "advisor-2d6f7ae9.md"),
+        ("../../etc/passwd", "advisor-etcpassw.md"),  # a name, never a path
+        ("", "advisor-result.md"),
+        (None, "advisor-result.md"),
+    ],
+)
+def test_the_file_is_named_after_the_trace_of_the_last_turn(trace, name):
+    first = {**KEPT_TURN, "result": {"answer": "a", "trace_id": "ffffffffffff"}}
+    last = {**KEPT_TURN, "result": {"answer": "a", "trace_id": trace}}
+    out = _run(
+        "function fileName(turns)",
+        "process.stdout.write(fileName(JSON.parse(process.argv[1])));",
+        json.dumps([first, last]),
+    )
+    assert out == name
 
 
 @node
@@ -583,6 +663,11 @@ def test_what_the_tab_kept_is_read_back_as_it_was_written():
             '{"turns": [{"question": "q", "result": {"answer": "a", "sources": [null]},'
             ' "meta": "", "tools": ""}]}'
         ),
+        (
+            '{"turns": [{"question": "q", "result": {"answer": "a", "sources": [5]},'
+            ' "meta": "", "tools": ""}]}'
+        ),
+        '{"turns": [{"question": "q", "result": {"answer": "a"}, "meta": ""}]}',  # no tools
     ],
 )
 def test_a_kept_result_the_page_cannot_draw_is_not_read(stored):
@@ -594,23 +679,257 @@ def test_a_kept_result_the_page_cannot_draw_is_not_read(stored):
     assert out == "null"
 
 
+@node
+@pytest.mark.parametrize(
+    ("extra", "steps", "is_open"),
+    [
+        ({}, "", False),  # an older page wrote neither
+        ({"steps": 5, "open": "yes"}, "", False),
+        ({"steps": "▸ job done", "open": 1}, "▸ job done", False),
+        ({"steps": "▸ job done", "open": True}, "▸ job done", True),
+    ],
+)
+def test_a_kept_result_without_its_line_or_its_state_reads_as_none_and_ended(
+    extra, steps, is_open
+):
+    # the follow-up row comes back only for a conversation the tab itself marked as open
+    out = _run(
+        "function readKept(text)",
+        "process.stdout.write(JSON.stringify(readKept(process.argv[1])));",
+        json.dumps({"turns": [KEPT_TURN], **extra}),
+    )
+    assert json.loads(out) == {"turns": [KEPT_TURN], "steps": steps, "open": is_open}
+
+
+NAME = "advisor.result.v1"
+# `saveKept` with the page around it replaced: argv is the kept turns, the conversation id, and
+# what the storage does ("full": setItem throws; "off": every call throws)
+SAVE = """
+const KEEP = "advisor.result.v1";
+const mode = process.argv[3];
+const nodes = {};
+const $ = (id) => (nodes[id] ??= { textContent: "", hidden: null });
+let kept = JSON.parse(process.argv[1]);
+let conversationId = process.argv[2] || null;
+const calls = [];
+const sessionStorage = {
+  setItem(name, text) {
+    if (mode) throw new Error("quota");
+    calls.push(["set", name, JSON.parse(text)]);
+  },
+  removeItem(name) {
+    if (mode === "off") throw new Error("denied");
+    calls.push(["remove", name]);
+  },
+};
+$("steps").textContent = "▸ review of my-arch: job 2c9dd020… done";
+saveKept();
+process.stdout.write(JSON.stringify({ calls, hidden: $("keep-row").hidden }));
+"""
+
+
+def _saved(kept: list, conversation: str = "", mode: str = "") -> dict:
+    return json.loads(
+        _run("function saveKept()", SAVE, json.dumps(kept), conversation, mode)
+    )
+
+
+@node
+@pytest.mark.parametrize(("conversation", "is_open"), [("c1", True), ("", False)])
+def test_the_tab_keeps_the_turns_the_shared_line_and_whether_the_conversation_is_open(
+    conversation, is_open
+):
+    out = _saved([KEPT_TURN], conversation)
+    stored = {
+        "turns": [KEPT_TURN],
+        "steps": "▸ review of my-arch: job 2c9dd020… done",
+        "open": is_open,
+    }
+    assert out == {"calls": [["set", NAME, stored]], "hidden": False}
+
+
+@node
+def test_with_no_turn_on_the_page_the_tab_keeps_nothing():
+    assert _saved([]) == {"calls": [["remove", NAME]], "hidden": True}
+
+
+@node
+def test_a_storage_that_is_full_does_not_keep_an_older_result():
+    # the write that failed leaves the earlier value: a reload would show a page that is gone
+    out = _saved([KEPT_TURN], "c1", "full")
+    # the row stays: Download reads the page's own turns, not the storage
+    assert out == {"calls": [["remove", NAME]], "hidden": False}
+
+
+@node
+def test_a_storage_that_refuses_every_call_leaves_the_page_working():
+    # a private mode: `check=True` of the run is the assertion that nothing was thrown
+    assert _saved([KEPT_TURN], "c1", "off") == {"calls": [], "hidden": False}
+
+
+# `restore` with the page around it replaced: argv is the stored text and a mode ("off": the
+# storage throws; "broken": drawing throws)
+RESTORE = """
+const KEEP = "advisor.result.v1";
+const mode = process.argv[2];
+const nodes = {};
+const $ = (id) => (nodes[id] ??= { textContent: "" });
+let kept = [], turn = null, asked = null;
+const calls = [], drawn = [];
+const sessionStorage = { getItem(name) {
+  if (mode === "off") throw new Error("denied");
+  asked = name;
+  return process.argv[1];
+} };
+function newTurn(question) {
+  turn = { question, tools: { textContent: "" } };
+  drawn.push(turn);
+}
+function render(result, live) {
+  if (mode === "broken") throw new Error("no such element");
+  turn.answer = result.answer; turn.live = live;
+}
+function endConversation() { calls.push("end"); }
+function saveKept() { calls.push("save " + kept.length); }
+function clearResult() { calls.push("clear"); }
+restore();
+process.stdout.write(JSON.stringify({
+  asked, kept, calls, steps: $("steps").textContent,
+  drawn: drawn.map((t) => [t.question, t.answer, t.live, t.tools.textContent]),
+}));
+"""
+
+
+def _restored(stored: str, mode: str = "") -> dict:
+    heads = ("function readKept(text)", "function restore()")
+    return json.loads(_run(heads, RESTORE, stored, mode))
+
+
+@node
+def test_a_reload_draws_every_kept_turn_with_its_tools_line_and_the_shared_line():
+    second = {**KEPT_TURN, "question": "And across regions?", "tools": "tools: none"}
+    line = "▸ approval #1: approved"
+    out = _restored(
+        json.dumps({"turns": [KEPT_TURN, second], "steps": line, "open": True})
+    )
+    answer = KEPT_TURN["result"]["answer"]
+    assert out["asked"] == NAME
+    # `false`: a kept result does not make the page read the approvals once more
+    assert out["drawn"] == [
+        [KEPT_TURN["question"], answer, False, KEPT_TURN["tools"]],
+        ["And across regions?", answer, False, "tools: none"],
+    ]
+    assert out["steps"] == line
+    # the page holds the turns again: Download has them, the next follow-up is saved after them
+    assert out["kept"] == [KEPT_TURN, second]
+    assert out["calls"] == ["save 2"]
+
+
+@node
+def test_a_reload_of_an_ended_conversation_ends_it_again_and_saves_once():
+    out = _restored(json.dumps({"turns": [KEPT_TURN], "steps": "", "open": False}))
+    assert out["kept"] == [KEPT_TURN]
+    # `endConversation` saves (test_a_new_question_or_review_drops_what_was_kept)
+    assert out["calls"] == ["end"]
+
+
+@node
+@pytest.mark.parametrize(
+    ("stored", "mode"), [("not json", ""), ('{"turns": []}', ""), ("{}", "off")]
+)
+def test_a_kept_result_the_page_cannot_read_is_dropped_from_the_tab(stored, mode):
+    # else the tab holds what the page does not show, until the next question
+    out = _restored(stored, mode)
+    assert out["drawn"] == [] and out["kept"] == []
+    assert out["calls"] == ["save 0"]  # with no turn held, `saveKept` removes the entry
+
+
+@node
+def test_a_kept_result_that_fails_to_draw_leaves_an_empty_page():
+    stored = json.dumps({"turns": [KEPT_TURN], "steps": "", "open": True})
+    assert _restored(stored, "broken")["calls"] == ["clear"]
+
+
+# `handleEvent` with the page around it replaced: argv is a list of [name, data] events; the
+# output is the tools line as it stood each time a turn was kept
+EVENTS = """
+let turn = { used: new Map(), tools: { textContent: "" }, answer: { textContent: "" } };
+const seen = [];
+class ServiceError {}
+function render() {}
+function failedRun() {}
+function showError() {}
+function usedTool(name) { turn.used.set(name, 1); turn.tools.textContent = "tools: " + name; }
+function keepTurn() { seen.push(turn.tools.textContent); }
+for (const [name, data] of JSON.parse(process.argv[1])) handleEvent(name, data);
+process.stdout.write(JSON.stringify(seen));
+"""
+STEP = ["step", {"tool": "search_corpus"}]
+
+
+@node
+@pytest.mark.parametrize(
+    ("events", "seen"),
+    [
+        ([["done", {}]], ["tools: none"]),
+        ([["done", {"cached": True}]], ["tools: none (cached answer)"]),
+        ([STEP, ["done", {}]], ["tools: search_corpus"]),
+        (
+            [STEP, ["done", {"cached": True}]],
+            ["tools: search_corpus (failed run; cached answer shown)"],
+        ),
+        ([STEP, ["error", {"code": "model_unavailable", "message": "m"}]], []),
+    ],
+)
+def test_a_turn_is_kept_after_its_tools_line_is_final_and_not_when_the_run_failed(
+    events, seen
+):
+    out = _run("function handleEvent(name, data)", EVENTS, json.dumps(events))
+    assert json.loads(out) == seen
+
+
+@node
+def test_a_follow_up_saves_the_cleared_shared_line_before_it_asks():
+    # else a follow-up that fails leaves the old line in the tab, and a reload brings it back
+    script = """
+const nodes = {};
+const $ = (id) => (nodes[id] ??= { textContent: "", value: "" });
+let running = false, conversationId = "c1";
+const order = [];
+$("followup").value = "and across regions?";
+$("steps").textContent = "▸ approval #1: approved";
+function saveKept() { order.push("save:" + $("steps").textContent); }
+async function stream() { order.push("stream"); return false; }
+send().then(() => process.stdout.write(JSON.stringify(order)));
+"""
+    assert json.loads(_run("async function send()", script)) == ["save:", "stream"]
+
+
+@node
+def test_the_outcome_of_a_decision_is_kept_with_the_turns_it_stands_under():
+    script = """
+const nodes = {};
+const $ = (id) => (nodes[id] ??= { textContent: "" });
+const order = [];
+async function call() { return { status: "approved", outcome: "recorded" }; }
+function step(text) { order.push(text); }
+function saveKept() { order.push("save"); }
+function loadApprovals() { order.push("load"); }
+function showError() { order.push("error"); }
+decide(3, "approve", undefined, []).then(() => process.stdout.write(JSON.stringify(order)));
+"""
+    out = _run("async function decide(id, decision, reason, buttons)", script)
+    assert json.loads(out) == ["approval #3: approved (recorded)", "save", "load"]
+
+
 def test_a_result_is_kept_in_the_tab_and_nowhere_longer():
-    # an answer can hold the asker's own values, put back at the output (ADR-0019): they stay in
-    # the tab's storage, which the browser drops with the tab, never in the one that outlives it
+    # an answer can hold the asker's own values, put back at the output (ADR-0019): they go to
+    # the tab's storage, which ends with the tab's session, never to the one that has no end
     html = PAGE.read_text(encoding="utf-8")
     assert "localStorage" not in html and "document.cookie" not in html
     save = _function(html, "function saveKept()")
     assert "sessionStorage.setItem(KEEP, JSON.stringify(" in save
     assert "sessionStorage.removeItem(KEEP)" in save  # nothing shown: nothing kept
-
-
-def test_a_storage_that_refuses_leaves_the_page_working():
-    # private modes and a full quota throw from the storage calls
-    html = PAGE.read_text(encoding="utf-8")
-    save = _function(html, "function saveKept()")
-    assert "try {" in save and "catch" in save
-    restore = _function(html, "function restore()")
-    assert "try {" in restore and "catch" in restore
 
 
 def test_only_a_turn_with_an_answer_is_kept():
@@ -684,7 +1003,8 @@ def test_the_page_has_a_download_button_hidden_until_a_result_is_kept():
 def test_the_download_is_made_in_the_browser_and_stays_usable_during_a_run():
     html = PAGE.read_text(encoding="utf-8")
     download = _function(html, "function download()")
-    assert "new Blob([markdown(kept)]" in download and "link.download = " in download
+    assert "new Blob([markdown(kept)]" in download
+    assert "link.download = fileName(kept);" in download
     assert "URL.revokeObjectURL(" in download
     assert (
         "call(" not in download and "fetch(" not in download
