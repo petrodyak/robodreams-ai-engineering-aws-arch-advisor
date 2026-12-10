@@ -17,10 +17,18 @@
   same turns as a Markdown file.
 -->
 <style>
-  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 16px; }
-  header { display: flex; justify-content: space-between; align-items: baseline; }
-  h1 { font-size: 20px; margin: 0 0 12px; }
+  /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
+     panels on a blue-grey page. The page does not follow a dark system scheme: it
+     looks the same on every machine, and there is one set of colours to keep. */
+  :root { color-scheme: light; --bg: #eef3f9; --card: #fff; --text: #16191f; --line: #c9d3e0; --field: #7d8998;
+          --muted: #5f6b7a; --accent: #0969c3; --navy: #232f3e; --primary: #f90; --danger: #b91c1c; }
+  html { background: var(--bg); }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--text); margin: 0 auto; max-width: 860px; padding: 16px; }
+  /* the navy band: the header keeps the width of the text, and a shadow wider than any screen,
+     cut to the header's own height, carries its colour to both edges of the window */
+  header { display: flex; justify-content: space-between; align-items: baseline; margin: -16px 0 16px; padding: 12px 0; background: var(--navy); color: #fff; box-shadow: 0 0 0 100vmax var(--navy); clip-path: inset(0 -100vmax); }
+  header .muted { color: #c3cbd6; }
+  h1 { font-size: 20px; margin: 0; }
   h2 { font-size: 15px; margin: 20px 0 6px; }
   .row { display: flex; gap: 8px; margin: 8px 0; align-items: center; }
   /* min-width 0: a select is as wide as its longest option unless told it may shrink, and on a
@@ -29,28 +37,36 @@
   /* the architecture row: below 12em for the list its buttons go to a second line (patch 40.12) */
   .row.wrap { flex-wrap: wrap; }
   .row.wrap select { flex: 1 1 12em; }
-  button { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
-  button:disabled { cursor: progress; opacity: .6; }
+  input, select, textarea { background: var(--card); color: var(--text); border: 1px solid var(--field); border-radius: 6px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* New is a link that looks like the buttons beside it */
+  button, #new { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; text-decoration: none; background: var(--card); color: var(--navy); border: 1px solid var(--navy); border-radius: 6px; }
+  button:hover:not(:disabled), #new:hover { background: #e3eaf3; }
+  /* orange for the two buttons that send a question; Run a review asks the model too and stays
+     white: one orange button in a row */
+  #ask, #send { background: var(--primary); border-color: var(--primary); color: var(--text); font-weight: 600; }
+  #ask:hover:not(:disabled), #send:hover:not(:disabled) { background: #ec7211; border-color: #ec7211; }
+  button:disabled { cursor: progress; }
+  /* a field has colours of its own now, so the browser no longer greys a disabled one */
+  button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: .6; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   [hidden] { display: none !important; }
   #steps { color: var(--muted); font-size: 13px; min-height: 1.5em; }
-  .turn { margin: 0 0 16px; }
+  .turn { margin: 0 0 12px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
   .q { font-weight: 600; white-space: pre-wrap; }
   .answer { white-space: pre-wrap; min-height: 2em; }
   .sources { font-size: 13px; padding-left: 18px; }
   .meta, .muted, .tools { color: var(--muted); font-size: 13px; }
-  #error { color: #dc2626; white-space: pre-wrap; }
-  #approvals li { margin: 6px 0; list-style: none; border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
+  #error { color: var(--danger); white-space: pre-wrap; }
+  #approvals li { margin: 6px 0; list-style: none; background: var(--card); border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
   #approvals ul { padding: 0; }
   .sev { font-weight: 600; }
-  #arch { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+  #arch { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; overflow-wrap: anywhere; }
   #arch .head { font-weight: 600; }
   #arch .component { margin-top: 8px; }
   #arch .settings { color: var(--muted); font-size: 13px; padding-left: 16px; }
-  #arch-error { color: #dc2626; white-space: pre-wrap; }
+  #arch-error { color: var(--danger); white-space: pre-wrap; }
   a { color: var(--accent); }
-  /* a link that looks like the buttons beside it, in both schemes (system colours) */
-  #new { padding: 6px 12px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; white-space: nowrap; background: ButtonFace; color: ButtonText; }
 </style>
 </head>
 <body>

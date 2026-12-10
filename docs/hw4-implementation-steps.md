@@ -105,6 +105,7 @@ the plan under the same number.
 | 40.14 | Patch: the tools of each turn stay on the page. Every question and follow-up keeps the tools it called as the last line of its turn (`tools: get_architecture, search_corpus ×3`), written live and left there when the next follow-up comes; `tools: none` for a streamed answer without a tool; the count under an answer is named "model calls" | `hw4-patch-40.14-tools-per-turn` | — | 10.12 | ✅ PR #88 (b586609) |
 | 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | ✅ PR #91 (64b6a9c) |
 | 40.16 | Patch: the findings of the review of patch 40.15, which finished after PR #91 was opened. What the tab keeps now matches what the page shows (the shared line after a follow-up and after a decision; nothing left behind by a stored text that cannot be read or by a full storage), a line break in a question or a source cannot start a block of its own in the saved file, `restore` and its neighbours are tested by running them, and the wording on what the storage holds and how long is corrected in the spec, the README and the page | `hw4-patch-40.16-kept-result-review` | — | 10.12 | ✅ PR #92 (268f90f) |
+| 40.17 | Patch: the palette of the page. Both pages get one fixed light palette in place of the browser's own colours: a navy header, orange for the button that asks the model (`Ask`, `Send`) and for `Save` on the form, white panels on a blue-grey page. They no longer follow a dark system scheme. Style blocks only: no script, no markup, no route and no test changed | `hw4-patch-40.17-page-palette` | — | 10.12 | 🔄 branch `hw4-patch-40.17-page-palette` |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -1987,6 +1988,86 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     space without a line break (100 000 characters: 4.6 s). A question is at most 4 000
     characters (8 ms), and the fields of a source come from the corpus.
 
+### Patch 40.17 — the palette of the page
+
+- **Branch:** `hw4-patch-40.17-page-palette`, cut from `hw4` at 4a062c8 (the merge of PR #93).
+- **Why:** Petro, 10.12, after using the page: "мені не подобається біло сірий Web UI набір
+  кольорів". The page set four colours of its own (`--line`, `--muted`, `--accent` and the red
+  of an error line, `#dc2626`), gave the `New` link the system's button colours, and left the
+  background, the buttons and the fields to the browser (`color-scheme: light dark`), so it was
+  white and grey. Three palettes were shown as mockups of the page: A, navy and orange; B, a
+  dark one; C, cream and teal. Petro chose A.
+- **What changed** (`src/api/static/index.html`, `src/api/static/architecture.html`: the
+  `<style>` block of each; no script, no markup, no route, no schema).
+  - Ten colours are variables of `:root`, the same in both files: page `#eef3f9`, panel `#fff`,
+    text `#16191f`, panel border `#c9d3e0`, field border `#7d8998`, muted text `#5f6b7a`, link
+    and focus ring `#0969c3`, header and button text `#232f3e`, the main button `#f90`, error
+    text `#b91c1c`. Three more are written in the rules that use them: the hover of the main
+    button `#ec7211`, the hover of a white button `#e3eaf3`, and the team label on the header
+    `#c3cbd6`. White as the text of the header and as the focus ring of its link is `#fff`.
+  - The header is a navy band from edge to edge of the window. The markup is unchanged: the
+    header keeps the width of the text, and a shadow wider than any screen, cut to the header's
+    height (`box-shadow` with `clip-path`), carries its colour to both edges.
+  - Orange is kept for the button a click on which asks the model (`Ask`, `Send`) and for
+    `Save` on the form. Every other button, and the `New` link, is white with a navy border.
+    `Run a review` also costs money and stays white: one orange button next to the question it
+    belongs to reads better than two side by side.
+  - A turn, the panel of an architecture, a pending approval and a component of the form are
+    white panels on the page's blue-grey.
+  - The changes of layout: a turn had no box before and has a border and a padding now, with
+    12 px under it for 16; the header has a padding of its own and reaches the top of the
+    window, and the title's bottom margin went to the header.
+  - Fields and buttons show a focus ring (`:focus-visible`); with colours of their own the
+    browser's ring was no longer a given.
+  - `color-scheme: light`: the pages no longer follow a dark system scheme. Decided with the
+    palette (offered with it, not objected to): the demo looks the same on every machine, and
+    there is one set of colours to keep, not two. The plans of patches 40.12 and 40.13 checked
+    "the dark scheme reads well"; that check has no subject now.
+  - Two colours were corrected after the first look, by their computed contrast: the link from
+    `#0972d3` to `#0969c3` (4.32 to 4.93 on the page; `#steps` and the errors stand on the page,
+    not on a panel) and the border of a field from the panel's `#c9d3e0` to `#7d8998` (1.36 to
+    3.19 on the page).
+  - The `Back` link of the form does not wrap on a narrow screen (`white-space: nowrap`).
+- **Contrast** (WCAG ratio, computed from the hex values; 4.5 is the bar for text, 3 for the
+  border of a control): text on the page 15.78; muted text 4.86 on the page and 5.43 on a
+  panel; a link 4.93 and 5.50; error text on the page 5.80; the text of the orange button 8.22,
+  5.85 on hover; navy on a white button 13.57; the white title on the header 13.57 and the team
+  label 8.29; a field's border 3.19 on the page and 3.56 against its own white.
+- **The policy of the page** needs no change: `style-src` carries the hash of the file's own
+  `<style>` block, computed from the file at each request (`page_headers` in
+  `src/api/routes/ops.py`), and the pages still set no inline `style` attribute.
+- **Tests:** 2463 before and after. No test reads a colour; the tests of the policy
+  (`test_the_policy_allows_exactly_the_inline_script_and_style_of_the_file`) hash the new
+  blocks and pass.
+- **The browser check** (the two files opened as files, not through the service: the service
+  at 8000 runs from another worktree and serves the page of `hw4`; no model call, $0). The main
+  page with a turn, a source link, the architecture panel, the follow-up and download rows, an
+  error line and a pending approval put in by hand: as in the mockup. The form with one
+  component: as on the main page. 375 px wide: no horizontal scroll on either page
+  (`scrollWidth` 375), the header's band reaches both edges.
+- **Not checked:** the pages as served by the service (the policy with the new hashes is
+  covered by the tests only) and the look in Safari and Firefox.
+- **Review of the unit** (a fresh agent, 10.12, before the first commit; no Critical, no
+  Important, six Minor). It read both files whole, recomputed the fifteen contrast values and
+  found them exact, and confirmed: the palettes of the two files are the same, nothing outside
+  the `<style>` blocks changed, one block a file, no horizontal scroll at 844 and 375 px, and
+  the order and weight of the rules for hover, disabled and the orange buttons. Petro's word
+  (10.12, "Так, виправ усі"): fix all six.
+  - Minor 1, fixed: a disabled field did not look disabled. The new rule that gives a field its
+    background and text colour overrides the grey the browser draws for `disabled`, so during a
+    run `#question` and `#followup` looked ready for input. A disabled field, list or button now
+    has the opacity a disabled button had (0.6); seen in the browser, 1 before and 0.6 after
+    `disabled` is set.
+  - Minor 2, fixed: the focus ring of the `Back` link was the link blue on the navy header, 2.47
+    against it. On the header the ring is white (13.57); seen in the browser with the Tab key.
+  - Minor 3–5, fixed in this record: the turn's box was called the one change of layout (the
+    header's padding and margins and a turn's bottom margin changed too); the old page was said
+    to set three colours (it set a fourth for errors and the system's button colours on `New`);
+    all colours were said to be variables (three are written in their rules).
+  - Minor 6, fixed: the spec and a comment of the main page said orange marks the button that
+    asks the model. `Save` on the form asks no model and is orange, `Run a review` asks it and
+    is white. Both now say what the page does: orange for the main button of a page.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2110,6 +2191,7 @@ it or the reason it stays open.
 | 09.12 | Patch 40.14 added on Petro's word, after he tested the page of `hw4`: every turn keeps the tools it called. It is no unit of the plan after the review; 40.13 is the number of the unit that edits an architecture, planned in another session, so this one is 40.14. |
 | 09.12 | Patch 40.15 added on Petro's word, after a reload of the page lost the review he had just run: the page keeps its finished turns for a reload of the tab and saves them as a file. It is no unit of the plan after the review; its number is the next free one after 40.14. A history of reviews kept by the service (a table, `GET /v1/reviews`, a list on the page) was named as the lasting answer and not taken before the deadline. |
 | 10.12 | Patch 40.16 added: the fixes of the findings of the review of patch 40.15. They were meant for PR #91 (Petro, 10.12: 'Так, виправ 1–8'); the PR was merged while they were being made, so they are a unit of their own with the next free number. |
+| 10.12 | Patch 40.17 added on Petro's word ("мені не подобається біло сірий Web UI набір кольорів"): the pages get a palette of their own. Of three shown (navy and orange, dark, cream and teal) he chose the first. It is no unit of the plan after the review; its number is the next free one after 40.16.1. |
 
 ## 9. AI-first log
 

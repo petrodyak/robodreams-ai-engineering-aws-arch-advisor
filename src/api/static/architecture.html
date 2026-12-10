@@ -14,10 +14,17 @@
   saved as a copy under a new id.
 -->
 <style>
-  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2563eb; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 860px; padding: 16px; }
-  header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  h1 { font-size: 20px; margin: 0 0 12px; }
+  /* the palette of the main page (patch 40.17): the same colours, kept in step by hand */
+  :root { color-scheme: light; --bg: #eef3f9; --card: #fff; --text: #16191f; --line: #c9d3e0; --field: #7d8998;
+          --muted: #5f6b7a; --accent: #0969c3; --navy: #232f3e; --primary: #f90; --danger: #b91c1c; }
+  html { background: var(--bg); }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--text); margin: 0 auto; max-width: 860px; padding: 16px; }
+  /* the navy band: the header keeps the width of the text, and a shadow wider than any screen,
+     cut to the header's own height, carries its colour to both edges of the window */
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: -16px 0 16px; padding: 12px 0; background: var(--navy); color: #fff; box-shadow: 0 0 0 100vmax var(--navy); clip-path: inset(0 -100vmax); }
+  header a { color: #fff; white-space: nowrap; }
+  header a:focus-visible { outline-color: #fff; }  /* the blue ring is lost on navy */
+  h1 { font-size: 20px; margin: 0; }
   h2 { font-size: 15px; margin: 20px 0 6px; }
   .row { display: flex; gap: 8px; margin: 8px 0; align-items: center; flex-wrap: wrap; }
   .row label { min-width: 7em; }
@@ -25,11 +32,19 @@
   .row.nfr input { flex: 1 1 5em; }
   .row.nfr label { min-width: 0; }
   textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font: 13px/1.4 ui-monospace, monospace; }
-  button { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
-  button:disabled { cursor: progress; opacity: .6; }
-  .component { border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px 8px; margin: 8px 0; }
+  input, select, textarea { background: var(--card); color: var(--text); border: 1px solid var(--field); border-radius: 6px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; background: var(--card); color: var(--navy); border: 1px solid var(--navy); border-radius: 6px; }
+  button:hover:not(:disabled) { background: #e3eaf3; }
+  /* orange for the one button that writes the architecture */
+  #save { background: var(--primary); border-color: var(--primary); color: var(--text); font-weight: 600; }
+  #save:hover:not(:disabled) { background: #ec7211; border-color: #ec7211; }
+  button:disabled { cursor: progress; }
+  /* a field has colours of its own now, so the browser no longer greys a disabled one */
+  button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: .6; }
+  .component { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px 8px; margin: 8px 0; }
   .muted, #note { color: var(--muted); font-size: 13px; }
-  #form-error { color: #dc2626; white-space: pre-wrap; }
+  #form-error { color: var(--danger); white-space: pre-wrap; }
   a { color: var(--accent); }
 </style>
 </head>
