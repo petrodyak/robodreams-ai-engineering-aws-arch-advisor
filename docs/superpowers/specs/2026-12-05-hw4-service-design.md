@@ -715,6 +715,10 @@ Two files, `src/api/static/index.html` and, since patch 40.13, `src/api/static/a
 (the form, at `/architecture`), each with its script inline; no framework and no build step. They
 are served only when `UI_ENABLED` is on.
 
+Since patch 40.17 both pages have one fixed light palette of their own (a navy header; orange for
+the main button of a page, `Ask` and `Send` on the main one and `Save` on the form; white panels
+on a blue-grey page), set in each file's `<style>` block; they do not follow a dark system scheme.
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │ AWS Architecture Advisor                    team: data-platform │
