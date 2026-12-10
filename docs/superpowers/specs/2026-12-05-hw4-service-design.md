@@ -769,8 +769,9 @@ the kept turns as one Markdown file made in the browser (question, answer, sourc
 https addresses, the cost line, the tools line; the answer is the model's Markdown as it came, a
 question and a source are one line each); that is the copy the user keeps. No route returns a
 past result, except the job record of §9 (`job_ttl_s`): the service does hold the turns of a
-conversation in the team database (D48), answers in the cache (§8) and the trace of every run
-(§11), and serves none of them to the page.
+conversation in the team database (D48) and the trace of every run (§11), and no route reads
+them back. The cache (§8) is no such way either: it answers a first question that is asked
+again, as a new result marked `cached`, and has no list of what it holds.
 `New` and `Edit` (patch 40.13) open the form. It has the fields of `PUT /v1/architectures/{id}`;
 a component's settings are a text area of `key: value` lines, where `true` / `false` and numbers
 keep their type (a number only when it prints back as typed: `012345678901` and `1.10` stay text).

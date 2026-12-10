@@ -570,6 +570,19 @@ def test_a_line_break_in_a_question_or_a_source_stays_on_its_line_of_the_file():
 
 
 @node
+def test_a_heading_of_the_file_has_no_bare_carriage_return_and_no_space_at_its_ends():
+    # a lone CR ends a line in Markdown as a line feed does; a break at an end leaves no space
+    odd = {**KEPT_TURN, "question": "\nHow to back up\ra data lake?\n"}
+    text = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([odd]),
+    )
+    assert "\r" not in text
+    assert text.split("\n")[2] == "## How to back up a data lake?"
+
+
+@node
 @pytest.mark.parametrize(
     ("trace", "name"),
     [

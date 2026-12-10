@@ -1942,14 +1942,17 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     could go by moving the read of the approvals to the `done` branch.
 - **Limits after the unit.** As in patch 40.15, with two changes: the decision line of an
   approval is kept with the turns it stands under, and the error line is not kept.
-- **Tests:** 2433 before the unit, 2462 after it (+29 in `tests/test_api_page.py`: 30 cases
-  added, one text test replaced). The page's tests of the kept result are now 56 cases: 48 run
-  the page's own functions under node (21 test functions) and 8 read the file's text. Each new
-  test of a changed behaviour was seen failing first (13 cases). The tests that pin what the
-  code already did were checked the other way: 22 one-line changes of the page (each line the
-  review named, and each line added here), run one at a time, and every one fails a test. One
-  existing assertion changed with the code it reads: `link.download = ` became
-  `link.download = fileName(kept);`.
+- **Tests:** 2433 before the unit, 2463 after it (+30 in `tests/test_api_page.py`: 31 cases
+  added, one text test replaced; 2462 after the first commit, one more after the review of the
+  unit). The page's tests of the kept result are now 57 cases: 49 run the page's own functions
+  under node (22 test functions) and 8 read the file's text. Seen failing before the change: 12
+  of the new cases (four of them are the cases of `fileName`, which failed because the function
+  did not exist yet, not because a behaviour changed) and the existing test of the download,
+  whose assertion changed with the code it reads (`link.download = ` became
+  `link.download = fileName(kept);`). The tests that pin what the code already did were checked
+  the other way: 22 one-line changes of the page (each line the first review named, and each
+  line added here), run one at a time, and every one fails a test. The review of this unit made
+  its own changes and found two of `line()` in `markdown` that passed; see the last bullet.
 - **The browser check** (a tab of its own on the service at 8000, no model call, $0: the answers
   of `POST /v1/ask/stream` and of a decision were prepared in the tab). A stored text that is no
   JSON: an empty page and the entry gone from the tab. A kept turn with line breaks in its
@@ -1961,7 +1964,28 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   error in the console.
 - **Not checked:** the save of the file to the disk (as in patch 40.15), and a reopened tab in
   a browser (the wording of Important 2 rests on the documented behaviour).
-- **Review of the unit:** not run yet when this was written; its outcome goes to the PR.
+- **Review of the unit** (a fresh agent, 10.12, after the first commit; no Critical, no
+  Important). It read the whole script: every write to the shared line and to the conversation
+  is followed by a save or happens with nothing kept, no exception leaves `saveKept` or
+  `restore`, and `ask`, `send`, `review`, `decide` and `restore` have no regression; each new
+  test runs the page's own function, and the counts above match. Five Minor; Petro's word
+  (10.12, "Так, виправ 1–3"): fix the first three.
+  - Minor 1, fixed: the new sentence of spec §14 said the service serves no cached answer to
+    the page. It does: a first question asked again is answered from the cache, and the page
+    shows it. The sentence now keeps to what holds: no route returns a past result.
+  - Minor 2, fixed: "13 cases seen failing first" counted the existing download test among the
+    new ones and did not say that four cases failed for a missing function. The Tests bullet
+    says both now.
+  - Minor 3, fixed: two one-line changes of `line()` passed every test: `\r` taken out of the
+    class (the `\r\n` of the test was still eaten as white space around `\n`) and `.trim()`
+    dropped. One test more, with a lone carriage return inside a question and a line break at
+    each end; both changes fail it now.
+  - Minor 4, left: `line()` folds `\r` and `\n` only. U+2028, U+2029, U+0085 and the form feed
+    stay; they end no line in CommonMark. A source with an empty label and a title that starts
+    with `# ` would be a heading inside its list item; a label is always `S<n>`.
+  - Minor 5, left: the expression of `line()` takes time in the square of a long run of white
+    space without a line break (100 000 characters: 4.6 s). A question is at most 4 000
+    characters (8 ms), and the fields of a source come from the corpus.
 
 ## 5. Run matrix and budget
 
