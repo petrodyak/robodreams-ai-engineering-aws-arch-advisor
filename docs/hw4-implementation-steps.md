@@ -106,7 +106,7 @@ the plan under the same number.
 | 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | ✅ PR #91 (64b6a9c) |
 | 40.16 | Patch: the findings of the review of patch 40.15, which finished after PR #91 was opened. What the tab keeps now matches what the page shows (the shared line after a follow-up and after a decision; nothing left behind by a stored text that cannot be read or by a full storage), a line break in a question or a source cannot start a block of its own in the saved file, `restore` and its neighbours are tested by running them, and the wording on what the storage holds and how long is corrected in the spec, the README and the page | `hw4-patch-40.16-kept-result-review` | — | 10.12 | ✅ PR #92 (268f90f) |
 | 40.17 | Patch: the palette of the page. Both pages get one fixed light palette in place of the browser's own colours: a navy header, orange for the button that asks the model (`Ask`, `Send`) and for `Save` on the form, white panels on a blue-grey page. They no longer follow a dark system scheme. Style blocks only: no script, no markup, no route and no test changed | `hw4-patch-40.17-page-palette` | — | 10.12 | 🔄 PR #94 |
-| 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | 🔄 branch `hw4-patch-40.18-page-stats` |
+| 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | 🔄 PR #95 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2073,7 +2073,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 - **Branch:** `hw4-patch-40.18-page-stats`, cut from `hw4` at 358d6d5 (the merge of PR #94), in a
   worktree of its own (`.claude/worktrees/hw4-patch-40.18-page-stats`): the main checkout held
-  the uncommitted row of patch 40.17.1, and this unit leaves row 40.17 to that patch.
+  the uncommitted row of patch 40.17.1, and this unit leaves row 40.17 to that patch. PR #95.
 - **Why:** Petro, 10.12, with a screenshot of another project's page (bars "rerank · 3.6 s, model
   · 3.0 s, search · 525 ms, cache · 29 ms …" and a panel "Service since start" with efficiency,
   speed and reliability): "чи можна додати цю дебаг інформацію до мого проекту … Аналогічну
