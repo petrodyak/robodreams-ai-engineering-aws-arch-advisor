@@ -106,6 +106,7 @@ the plan under the same number.
 | 40.15 | Patch: a result survives a reload of the page and can be saved. The finished turns of the page are kept in the tab's `sessionStorage` and drawn again at load (a reload, the way to the form and back); `Download .md` saves them as one Markdown file made in the browser. No route and no schema change | `hw4-patch-40.15-result-survives-reload` | — | 10.12 | ✅ PR #91 (64b6a9c) |
 | 40.16 | Patch: the findings of the review of patch 40.15, which finished after PR #91 was opened. What the tab keeps now matches what the page shows (the shared line after a follow-up and after a decision; nothing left behind by a stored text that cannot be read or by a full storage), a line break in a question or a source cannot start a block of its own in the saved file, `restore` and its neighbours are tested by running them, and the wording on what the storage holds and how long is corrected in the spec, the README and the page | `hw4-patch-40.16-kept-result-review` | — | 10.12 | ✅ PR #92 (268f90f) |
 | 40.17 | Patch: the palette of the page. Both pages get one fixed light palette in place of the browser's own colours: a navy header, orange for the button that asks the model (`Ask`, `Send`) and for `Save` on the form, white panels on a blue-grey page. They no longer follow a dark system scheme. Style blocks only: no script, no markup, no route and no test changed | `hw4-patch-40.17-page-palette` | — | 10.12 | 🔄 PR #94 |
+| 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | 🔄 branch `hw4-patch-40.18-page-stats` |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2068,6 +2069,156 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     asks the model. `Save` on the form asks no model and is orange, `Run a review` asks it and
     is white. Both now say what the page does: orange for the main button of a page.
 
+### Patch 40.18 — where the time and the money went, on the page
+
+- **Branch:** `hw4-patch-40.18-page-stats`, cut from `hw4` at 358d6d5 (the merge of PR #94), in a
+  worktree of its own (`.claude/worktrees/hw4-patch-40.18-page-stats`): the main checkout held
+  the uncommitted row of patch 40.17.1, and this unit leaves row 40.17 to that patch.
+- **Why:** Petro, 10.12, with a screenshot of another project's page (bars "rerank · 3.6 s, model
+  · 3.0 s, search · 525 ms, cache · 29 ms …" and a panel "Service since start" with efficiency,
+  speed and reliability): "чи можна додати цю дебаг інформацію до мого проекту … Аналогічну
+  інформацію (+ додаткову якщо треба)". Most of it was already counted: the trace line of a
+  request has its stages (spec §11) and `/metrics` has the counters. Neither reached the page:
+  `AskResponse` had `usage`, `cost_usd` and `trace_id` only, and `/metrics` is Prometheus text.
+  Petro chose both parts in one patch, with the sums done in the service ("Так, обидві частини").
+- **Two ways to give the page the counters.** A, a route that returns them as JSON, summed in
+  Python; B, the page reads `/metrics` and sums in its script. A was taken: the sums (a share, a
+  mean, a quantile out of histogram buckets) are tested as the counters are, a second client
+  gets them too, and the page only writes text.
+- **What changed.**
+  - `src/api/metrics.py`: `stage_times` (one request's stages by name; a `search_corpus` call by
+    its parts `embed`, `retrieve`, `rerank`, and `tool` keeps the rest of every tool call);
+    `Metrics.observe` also observes the three parts in `aaa_stage_seconds` (the call itself
+    stays in `stage="tool"`: before, the reranker's time was inside one number for the whole
+    call); `Metrics.summary` and the reader `_Samples` (sums, means and the bound of a quantile's
+    bucket, all read from the registry that `/metrics` renders, so the two cannot disagree).
+  - `src/api/schemas.py`: `StageTime`, `AskResponse.stages` (default empty: a job record stored
+    before the patch still parses), `Stats` with its four groups and `Bound`.
+  - `src/api/runs.py`: `_stages`, set in `_unmasked`, the one function every answer leaves
+    through (a run, a hit at the admission, a stored answer in an outage). `stages` is not in
+    `CACHED_FIELDS`: a hit names the stages of the request that read it.
+  - `src/api/routes/stats.py` (new): `GET /v1/stats`. `src/api/routes/ops.py`: the gauges are
+    read by `read_gauges`, called by `/metrics` and by `/v1/stats`.
+  - `src/api/static/index.html`: the bars under an answer (`stageRows`, `drawStages`), the same
+    stages as one line of the saved file (`stageLine`, kept with the turn as `time`), the panel
+    (`statsGroups`, `loadStats`), read at load, when a run ends and on `Refresh`.
+  - The spec (§3: the route, `stages`; §11; §14 with the drawing) and the README.
+- **Decisions.**
+  - *A quantile is a bound, not a value.* A histogram keeps counts by bucket, so p50 and p95 are
+    known as "at most the bound of the bucket" (`≤ 50 ms`, `≤ 20.0 s`), and past the last bucket
+    as "more than" (`> 300.0 s`, `over: true`). The page writes the sign; it invents no number.
+  - *`total` of an answer ends where the answer is ready.* The trace's own `total` stage is
+    written when the request closes, after the response is built, so the response measures up
+    to itself; the two differ by the settle of the budget. The stages do not add up to `total`:
+    the wait for a run slot and the agent's work between its calls are no stage.
+  - *A number that does not exist yet is `null` and a dash*, not 0: a mean before the first
+    call, the cache hit rate before the first question, the budget share before its first read
+    (a gauge keeps its last value, so a read that fails later shows the share of the last one).
+  - *The numbers are the whole service's*, every key together, as `/metrics` gives them to
+    anyone without a key; the one number of the caller's own is the share of its daily budget.
+    The route needs a key and is counted in the key's bucket of every route (patch 40.4).
+  - *No timer.* The panel is read at load, after a run and on `Refresh`: a poll every few seconds
+    from every open tab would be counted against `requests_per_minute_all`, next to the job poll.
+    The read at the end of a run needs no wait: the service counts a request in the `finally` of
+    `handle_ask`, before the stream queues its `done` or `error` and before a job's record is
+    saved (a first version waited 500 ms on a wrong reason; review, I1).
+  - *A server failure is what the service alert calls one* (review, M1): a 500, or a 503 other
+    than `busy` (load shedding) and `provider_unavailable` (an outage), counted per request in
+    `aaa_failed_requests_total` with `REFUSALS_ON_PURPOSE` of the middleware. A first version
+    counted every 5xx, so a demo of load shedding showed each refusal twice, under "Refused by a
+    limit" and under "Server errors".
+  - *A failed read keeps the last numbers* (Petro, 10.12, after a `Refresh` against the stopped
+    service of the browser check showed "not available" and `error: Failed to fetch`: "Чому воно
+    не повернуло те що було раніше, куди зникло?"; his word on the fix: "Так, додай"). The
+    counters are the process's and are kept nowhere else, so the panel's last read is the only
+    copy. A failure now leaves the numbers and writes `stale: the numbers above are as of <time>;
+    at <time> <why>` in the panel's note; `<why>` is "the service is not reachable" for a fetch
+    with no response (the browser's own "Failed to fetch"), `<status> <code>: <message>` for a
+    refusal and `the answer could not be read: <error>` for a response that is no JSON or of
+    another shape (review, M5: a first version called that one "not reachable" too). "not
+    available" stays for a first read that fails. To tell the cases apart the panel reads the
+    route with its own `fetch`, not with `call`.
+  - *The tools line stays the last of a turn* (patch 40.14): the bars are between the sources
+    and the cost line, so `turn.meta, turn.tools` is unchanged and its test with it.
+  - *A bar's width is set through the element's style object* (`bar.style.width`). The policy's
+    `style-src` has the hash of the `<style>` block and no `'unsafe-inline'`; that blocks a
+    `style` attribute in markup and leaves the style object alone. Seen in the browser: the bars
+    have their widths and the console has no policy error.
+- **Not built, on purpose.**
+  - The screenshot's `budget` stage: the reservation of the daily budget is one Redis call and
+    is not timed in the trace; a stage for it would change every trace line for a millisecond.
+  - "Failovers to backup": the service has no second model (spec §12 answers an outage from the
+    cache or with 503), so the panel shows the fallback's decisions as "Degraded answers".
+  - History: the counters are the process's, and a restart starts them at zero. A chart over
+    time is a scraper's job (`/metrics`).
+- **Tests:** 2463 → 2515 (52 new; 40 before the fixes of the review below). `tests/test_api_stats.py` (new, 20 with their
+  parameters): `stage_times` (sums by name, a search by its parts, the rest never negative, no
+  `total` and no running stage), an answer's stages and those of a cache hit (`rate_limit`,
+  `guard_input`, `cache`, `total`: none of the stored run), the three parts in
+  `aaa_stage_seconds`, the summary (no means before the first request, the bound of a quantile
+  in four cases, the last one past the last bucket, means per call, a review is no question for
+  the cache hit rate, a retry apart from a provider error, a 5xx), `GET /v1/stats` against
+  `/metrics` of the same process, a blocked question and a rate limit, 401 without a key with
+  demo mode off, 503 while the index loads. `tests/test_api_page.py` (18 more, run under node
+  where they run the page's functions): the rows of the bars and four shapes that draw nothing,
+  a duration, the line of the file and its place, a kept turn without the line, every number
+  of the panel, the dash, and where `loadStats` is called. One existing value was extended, not
+  weakened: `ROUTES`, the list of `/v1` routes the page may call, has `/v1/stats`. Two more run `loadStats`
+  under node with the call and the clock replaced: a failed read after a good one keeps the
+  numbers and marks them stale (no response, then a 503, then a good read again), and a failed
+  first read says "not available". One of the
+  new tests was wrong as first written and was corrected before any commit: it claimed `total`
+  is at least every stage, and failed in a full run. The scripted model of the tests says 5 ms
+  a call without reading a clock, so two calls are 10 ms in a request that took 9: the claim
+  compared a scripted time with a measured one. The test now checks the sum of the two scripted
+  calls. A real case of the same shape is left as it is: `rate_limit` is measured before the
+  trace opens, so it is not inside `total` (the trace's own `total` stage has the same start).
+- **The browser check** (the service of this branch on port 8018, its own Redis database and a
+  state folder outside the synced one; ≈ $0.012). A question: ten bars, `model · 13.2 s` first,
+  `total 13.7 s`, the panel with one answer of $0.0027. The same question again: `cached: yes`,
+  three bars (`cache · 10 ms`, `rate_limit`, `guard_input`), `Cache hit rate 50%`,
+  `Avg cost per answer $0.0013`, p50 `≤ 50 ms` and p95 `≤ 20.0 s`. A reload: the bars are drawn
+  again from the kept turn. A review of `lakehouse-iceberg` (a job): nine bars, `model · 29.6 s`,
+  `rerank · 2.0 s`, `total 31.8 s`, $0.0095, the panel after it. After a restart of the service:
+  zeros and dashes. The first review, run with the state in the OneDrive checkout, ended in
+  `attempt to write a readonly database` before any model call (the class of F76, $0); the
+  panel counted it as one server error.
+  The stale panel (no model call, $0): the service started, the panel read (21 rows, `as of
+  8:20:55 PM`), the service stopped, `Refresh`: the 21 rows stay and the note reads `stale: the
+  numbers above are as of 8:20:55 PM; at 8:21:03 PM the service is not reachable`; the run's
+  error line stays empty.
+- **Not checked:** the downloaded file in the browser (its text is tested under node), Safari
+  and Firefox, a narrow screen.
+- **Review of the unit** (a fresh agent, 10.12, before the first commit; no Critical, one
+  Important, seven Minor). It ran the suite and the linters, confirmed the order of the count
+  and the last event with a throw-away script, and found correct: the reader of the registry
+  (sample names, label subsets, the bound of a quantile over summed buckets, `None` before the
+  first observation), every exit of `handle_ask` through `_unmasked`, no stages in the cache or
+  the conversation store, `/v1/stats` behind the key and the readiness check, nothing in it that
+  the keyless `/metrics` does not give, the page writing text only, `bar.style.width` allowed by
+  the policy, the restore of turns kept before the patch, the stale panel. Petro's word (10.12,
+  "Так, виправ усі"): fix all eight.
+  - Important 1, fixed: the reason given for the 500 ms wait after a run was false in three
+    places (the page, the spec, this record): the service counts a request before the last
+    event, not after it. The wait is gone; `loadStats` is called when a run ends.
+  - Minor 1, fixed: "Server errors (5xx)" counted load shedding and an outage a second time. It
+    is `server_failures` now, a new counter `aaa_failed_requests_total` with the rule of the
+    service alert; the test of the old definition (`test_a_5xx_is_a_server_error_and_no_answer`,
+    written in this unit and never committed) is replaced by one over seven statuses and codes.
+  - Minor 2–4, fixed in the wording (schema comments, the spec, this record): a 429
+    `rate_limited` is in `requests` and not in p50 / p95, a 401 and a 422 are in neither;
+    `model_retries` are those of the calls that returned; a `null` budget share means "never
+    read", a later failed read keeps the last share.
+  - Minor 5, fixed: a response that could not be read is named as one, not as a service that
+    is not reachable; tested with a 200 that is no JSON.
+  - Minor 6, fixed: tests of `stages` in the stream's `done` event and in a review job's
+    result, `drawStages` run under node (widths, the heading, a result without stages), and
+    the test that `/v1/stats` names no key now asks a question first.
+  - Minor 7, fixed: `duration(999.6)` was "1000 ms"; the value is rounded first, now "1.0 s".
+  - The browser check of the stale panel was made before these fixes; they change no drawn
+    text of the panel except the label "Server failures (500, 503)", and are covered by the
+    tests above. No second browser check was made.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2091,10 +2242,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the browser check of the form: one review of an added copy and one request that records a finding | 40.13 | yes (the browser check of the plan) | ≈ $0.01–0.02 | $0.0116: the review of `streaming-ingest-v2` $0.0101 (4 steps), the request to record $0.0015 (3 steps); a throw-away state folder and Redis database |
 | the browser check of the tools line, seven requests: one question and two follow-ups; after a reload the same question twice from the cache and one follow-up; one review job | 40.14 | yes (the change is in the page's script) | < $0.05 | ≈ $0.014: $0.0033 + $0.0004 + $0.0005, $0 + $0 + $0.0005, $0.0095 (a throw-away state folder and Redis database) |
 | the browser check of the kept result: one question, then reloads | 40.15 | yes (the change is in the page's script) | ≈ $0.003 | $0.0011 (2 model calls, `search_corpus`; the service on port 8000, the other cases with prepared answers in the tab) |
+| the browser check of the stage bars and the panel: one question, the same from the cache, one review job | 40.18 | yes (the change is in the page's script and the response) | < $0.03 | $0.0122: the question $0.0027 (3 model calls), its repeat $0 (cached), the review of `lakehouse-iceberg` $0.0095 (5 model calls); its own Redis database and a state folder outside the synced one |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.64** (≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.65** (≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 

@@ -60,7 +60,7 @@ from src.api.middleware import (
     TraceIdMiddleware,
     error_body,
 )
-from src.api.routes import approvals, ask, ops, reviews
+from src.api.routes import approvals, ask, ops, reviews, stats
 from src.api.runs import Resources, RunSlots, Teams
 from src.api.seed import rebuild_sandbox
 from src.api.settings import Settings, load_settings
@@ -274,6 +274,7 @@ def create_app(
     v1.include_router(ask.router)
     v1.include_router(approvals.router)
     v1.include_router(reviews.router)
+    v1.include_router(stats.router)
     app.include_router(v1)
     app.include_router(ops.router)
     return app

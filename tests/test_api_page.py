@@ -29,6 +29,7 @@ ROUTES = {  # the /v1 calls the page may make (spec §3)
     "/v1/jobs/",
     "/v1/approvals",
     "/v1/approvals/",
+    "/v1/stats",  # patch 40.18: the panel "Service since start"
 }
 
 
@@ -1023,3 +1024,377 @@ def test_the_download_is_made_in_the_browser_and_stays_usable_during_a_run():
         "call(" not in download and "fetch(" not in download
     )  # no request: the page has it
     assert '"download"' not in _function(html, "function busy(on)")
+
+
+# --- patch 40.18: the stages of a request under its answer, and the service's counters -----------
+
+STAGES = [
+    {"name": "rate_limit", "ms": 1},
+    {"name": "model", "ms": 3000},
+    {"name": "rerank", "ms": 3600},
+    {"name": "retrieve", "ms": 525},
+    {"name": "total", "ms": 7400},
+]
+STAGE_HEADS = ("function duration(ms)", "function stageRows(result)")
+STATS = {
+    "efficiency": {
+        "spend_usd": 0.021853,
+        "avg_cost_usd": 0.001987,
+        "cache_hit_rate": 0.6667,
+        "tokens_in": 10946,
+        "tokens_out": 812,
+    },
+    "speed": {
+        "p50": {"s": 0.05, "over": False},
+        "p95": {"s": 300, "over": True},
+        "avg_ttft_s": 2.4,
+        "avg_model_s": 2.4,
+        "avg_embed_s": 0.021,
+        "avg_retrieve_s": 0.5,
+        "avg_rerank_s": 3.6,
+    },
+    "reliability": {
+        "requests": 12,
+        "answered": 11,
+        "server_failures": 0,
+        "provider_errors": 1,
+        "model_retries": 2,
+        "degraded": {"cached": 1},
+        "circuit": "closed",
+        "stops": {"answer": 10, "max_steps": 1},
+        "not_found": 1,
+    },
+    "limits": {
+        "guardrail_blocks": 1,
+        "rejections": {},
+        "budget_used_share": 0.04,
+        "budget_used_share_total": None,
+        "runs_running": 1,
+        "runs_waiting": 0,
+        "jobs_queued": 0,
+        "jobs_running": 1,
+    },
+}
+
+
+def _stage_rows(result: dict) -> dict:
+    return json.loads(
+        _run(
+            STAGE_HEADS,
+            "process.stdout.write(JSON.stringify(stageRows(JSON.parse(process.argv[1]))));",
+            json.dumps(result),
+        )
+    )
+
+
+def _groups(stats: dict) -> dict:
+    out = _run(
+        ("function duration(ms)", "function statsGroups(stats)"),
+        "process.stdout.write(JSON.stringify(statsGroups(JSON.parse(process.argv[1]))));",
+        json.dumps(stats),
+    )
+    return {title: dict(rows) for title, rows in json.loads(out)}
+
+
+@node
+def test_the_stages_are_drawn_slowest_first_with_the_total_apart():
+    out = _stage_rows({"stages": STAGES})
+    assert out["total"] == 7400
+    assert [r["name"] for r in out["rows"]] == [
+        "rerank",
+        "model",
+        "retrieve",
+        "rate_limit",
+    ]
+    # a bar is as long as the stage's share of the slowest one
+    assert out["rows"][0]["share"] == 1
+    assert out["rows"][1]["share"] == pytest.approx(3000 / 3600)
+
+
+@node
+@pytest.mark.parametrize(
+    "result",
+    [
+        {},  # a job stored before the patch, a turn kept by an older page
+        {"stages": "model"},
+        {"stages": [None, {"name": 7, "ms": 1}, {"name": "x", "ms": "1"}]},
+        {"stages": [{"name": "x", "ms": -1}, {"name": "y"}]},
+    ],
+)
+def test_stages_of_another_shape_draw_nothing(result):
+    assert _stage_rows(result) == {"rows": [], "total": None}
+
+
+@node
+def test_a_request_of_zero_milliseconds_has_bars_of_no_length():
+    out = _stage_rows({"stages": [{"name": "cache", "ms": 0}]})
+    assert out["rows"] == [{"name": "cache", "ms": 0, "share": 0}]
+
+
+@node
+@pytest.mark.parametrize(
+    ("ms", "text"),
+    [
+        (0, "0 ms"),
+        (29.4, "29 ms"),
+        (999, "999 ms"),
+        (999.6, "1.0 s"),  # rounded first: never "1000 ms" (review of patch 40.18, M7)
+        (1000, "1.0 s"),
+        (3649, "3.6 s"),
+    ],
+)
+def test_a_duration_is_milliseconds_below_a_second(ms, text):
+    out = _run(
+        "function duration(ms)",
+        "process.stdout.write(duration(Number(process.argv[1])));",
+        str(ms),
+    )
+    assert out == text
+
+
+@node
+def test_the_stages_as_one_line_for_the_file():
+    line = _run(
+        (*STAGE_HEADS, "function stageLine(result)"),
+        "process.stdout.write(stageLine(JSON.parse(process.argv[1])));",
+        json.dumps({"stages": STAGES}),
+    )
+    assert line == (
+        "time: rerank 3.6 s · model 3.0 s · retrieve 525 ms · rate_limit 1 ms"
+        " · total 7.4 s"
+    )
+    none = _run(
+        (*STAGE_HEADS, "function stageLine(result)"),
+        "process.stdout.write(stageLine(JSON.parse(process.argv[1])));",
+        json.dumps({}),
+    )
+    assert none == ""
+
+
+@node
+def test_the_file_of_a_result_has_its_stages_between_the_cost_and_the_tools():
+    timed = {**KEPT_TURN, "time": "time: model 3.0 s · total 3.1 s"}
+    lines = _run(
+        "function markdown(turns)",
+        "process.stdout.write(markdown(JSON.parse(process.argv[1])));",
+        json.dumps([timed, KEPT_TURN]),  # the second was kept before the patch: no line
+    ).splitlines()
+    assert lines.count(timed["time"]) == 1
+    at = lines.index(timed["time"])
+    assert lines.index(KEPT_TURN["meta"]) < at < lines.index(KEPT_TURN["tools"])
+
+
+def test_a_turn_draws_its_stages_as_text_and_keeps_them_for_the_file():
+    html = PAGE.read_text(encoding="utf-8")
+    assert "drawStages(result);" in _function(
+        html, "function render(result, live = true)"
+    )
+    new_turn = _function(html, "function newTurn(")
+    # hidden until a result names stages; the tools line stays the last of the turn (40.14)
+    assert "turn.stages.hidden = true;" in new_turn
+    assert "turn.sources, turn.stages, turn.meta, turn.tools);" in new_turn
+    draw = _function(html, "function drawStages(result)")
+    assert "box.hidden = !rows.length;" in draw
+    assert "bar.style.width" in draw  # the style object: the policy has no inline style
+    assert "time: stageLine(result)" in _function(html, "function keepTurn(result)")
+
+
+@node
+def test_a_kept_turn_may_lack_its_stage_line_but_not_hold_another_type():
+    read = "process.stdout.write(JSON.stringify(readKept(process.argv[1])));"
+    old = json.dumps({"turns": [KEPT_TURN]})
+    assert json.loads(_run("function readKept(text)", read, old)) is not None
+    odd = json.dumps({"turns": [{**KEPT_TURN, "time": 7}]})
+    assert json.loads(_run("function readKept(text)", read, odd)) is None
+
+
+@node
+def test_the_panel_of_the_service_reads_every_number_of_the_stats():
+    groups = _groups(STATS)
+    assert list(groups) == ["Efficiency", "Speed", "Reliability", "Safety and limits"]
+    assert groups["Efficiency"] == {
+        "Spend since start": "$0.0219",
+        "Avg cost per answer": "$0.0020",
+        "Cache hit rate (questions)": "67%",
+        "Tokens in / out": "10,946 / 812",
+    }
+    speed = groups["Speed"]
+    # a quantile is the bound of its bucket: "at most", and "more than" past the last one
+    assert speed["Latency p50 / p95"] == "≤ 50 ms / > 300.0 s"
+    assert speed["Avg time to first token"] == "2.4 s"
+    assert speed["Avg search: embed / retrieve / rerank"] == "21 ms / 500 ms / 3.6 s"
+    reliability = groups["Reliability"]
+    assert reliability["Answered (200)"] == "92% of 12"
+    assert reliability["Degraded answers"] == "cached 1"
+    assert reliability["Answers by stop"] == "answer 10 · max_steps 1"
+    assert reliability["Circuit breaker"] == "closed"
+    limits = groups["Safety and limits"]
+    assert limits["Refused by a limit"] == "0"
+    assert limits["Daily budget used: this key / all keys"] == "4% / —"
+    assert limits["Runs: running / waiting"] == "1 / 0"
+
+
+@node
+def test_a_number_that_does_not_exist_yet_is_a_dash_not_a_zero():
+    empty = json.loads(json.dumps(STATS))
+    empty["efficiency"].update(avg_cost_usd=None, cache_hit_rate=None)
+    empty["speed"] = dict.fromkeys(STATS["speed"])
+    empty["reliability"].update(requests=0, answered=0)
+    groups = _groups(empty)
+    assert groups["Efficiency"]["Avg cost per answer"] == "—"
+    assert groups["Efficiency"]["Cache hit rate (questions)"] == "—"
+    assert groups["Speed"]["Latency p50 / p95"] == "— / —"
+    assert groups["Speed"]["Avg model call"] == "—"
+    assert groups["Reliability"]["Answered (200)"] == "—"
+
+
+def test_the_stats_are_read_at_load_after_a_run_and_on_refresh_never_on_a_timer():
+    html = PAGE.read_text(encoding="utf-8")
+    assert 'id="stats-body"' in html and 'id="refresh"' in html
+    assert '$("refresh").addEventListener("click", loadStats);' in html
+    assert "loadApprovals();\nloadStats();\n</script>" in html
+    for run in ("async function stream(question, body)", "async function review()"):
+        assert "loadStats();" in _function(html, run)
+    # the service counts a request before its last event: there is nothing to wait for
+    assert "STATS_DELAY_MS" not in html
+    assert "setInterval" not in html
+    load = _function(html, "async function loadStats()")
+    assert 'fetch("/v1/stats")' in load
+    # a failure stays in the panel: the shared error line belongs to a run
+    assert '$("stats-note")' in load and '"error"' not in load
+
+
+# a read of the stats that fails, with the panel's two elements and the clock replaced: argv is
+# the answer of the call as JSON, or "throw" for a fetch with no response, or a ServiceError
+STATS_FAIL = """
+const nodes = {};
+const $ = (id) => (nodes[id] ??= {
+  textContent: "", children: [],
+  replaceChildren(...c) { this.children = c; this.textContent = c.map((n) => n.textContent).join(""); },
+  append(...c) { this.children.push(...c); },
+});
+const el = (tag, text) => ({ tag, textContent: text ?? "", append() {} });
+let clock = 0;
+Date.prototype.toLocaleTimeString = () => `T${clock}`;
+const answers = process.argv.slice(1);
+// "throw": no response; "busy": a 503 with the service's body; "html": a 200 that is no JSON
+async function fetch() {
+  const a = answers.shift();
+  if (a === "throw") throw new TypeError("Failed to fetch");
+  const error = { error: { code: "not_ready", message: "the search index is still loading" } };
+  return {
+    ok: a !== "busy", status: a === "busy" ? 503 : 200, statusText: "",
+    headers: { get: () => null },
+    json: async () => {
+      if (a === "html") throw new SyntaxError("Unexpected token '<'");
+      return a === "busy" ? error : JSON.parse(a);
+    },
+  };
+}
+const statsGroups = () => [["Efficiency", [["Spend since start", "$0.0027"]]]];
+(async () => {
+  const seen = [];
+  for (let i = 0; i < answers.length + seen.length; i++) {
+    clock += 1;
+    await loadStats();
+    seen.push({ rows: $("stats-body").children.length, note: $("stats-note").textContent });
+  }
+  process.stdout.write(JSON.stringify(seen));
+})();
+"""
+
+
+def _stats_reads(*answers: str) -> list:
+    return json.loads(
+        _run(
+            (
+                "class ServiceError extends Error",
+                "async function refusal(response)",
+                "function statsFailure(error, reached)",
+                "async function loadStats()",
+            ),
+            "let statsAt = null;\n" + STATS_FAIL,
+            *answers,
+        )
+    )
+
+
+@node
+def test_a_failed_read_keeps_the_numbers_read_before_and_marks_them_stale():
+    ok = json.dumps(STATS)
+    seen = _stats_reads(ok, "throw", "busy", ok)
+    assert seen[0]["rows"] == 1 and seen[0]["note"].startswith("as of T1 ")
+    # the service stopped: the numbers of T1 stay, and the note says so in words, not the
+    # browser's "Failed to fetch"
+    assert seen[1] == {
+        "rows": 1,
+        "note": "stale: the numbers above are as of T1; at T2 the service is not reachable",
+    }
+    assert seen[2]["rows"] == 1
+    assert seen[2]["note"] == (
+        "stale: the numbers above are as of T1; "
+        "at T3 503 not_ready: the search index is still loading"
+    )
+    assert seen[3]["rows"] == 1 and seen[3]["note"].startswith("as of T4 ")
+
+
+@node
+def test_a_failed_first_read_has_nothing_to_keep():
+    seen = _stats_reads("throw")
+    assert seen == [{"rows": 1, "note": "the service is not reachable (T1)"}]
+
+
+@node
+def test_an_answer_that_is_no_json_is_named_as_an_answer_not_as_no_service():
+    # a proxy's page with a 200: the service, or something in front of it, answered (M5)
+    seen = _stats_reads(json.dumps(STATS), "html")
+    assert seen[1]["rows"] == 1
+    assert seen[1]["note"] == (
+        "stale: the numbers above are as of T1; "
+        "at T2 the answer could not be read: Unexpected token '<'"
+    )
+
+
+# `drawStages` run under node (review of patch 40.18, M6): the elements are plain objects
+DRAW = """
+function el(tag, text, cls) {
+  return { tag, textContent: text ?? "", className: cls, children: [], style: {},
+    append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.children = c; } };
+}
+let turn = { stages: el("details") };
+drawStages(JSON.parse(process.argv[1]));
+const box = turn.stages;
+process.stdout.write(JSON.stringify({
+  hidden: box.hidden,
+  summary: box.children.length ? box.children[0].textContent : null,
+  rows: box.children.slice(1).map((line) => [line.children[0].textContent, line.children[1].style.width]),
+}));
+"""
+
+
+def _drawn(result: dict) -> dict:
+    return json.loads(
+        _run((*STAGE_HEADS, "function drawStages(result)"), DRAW, json.dumps(result))
+    )
+
+
+@node
+def test_the_bars_are_drawn_as_text_with_a_width_by_the_slowest_stage():
+    drawn = _drawn({"stages": STAGES})
+    assert drawn["hidden"] is False
+    assert drawn["summary"] == "time by stage · total 7.4 s"
+    assert drawn["rows"] == [
+        ["rerank · 3.6 s", "100.0%"],
+        ["model · 3.0 s", "83.3%"],
+        ["retrieve · 525 ms", "14.6%"],
+        ["rate_limit · 1 ms", "0.0%"],
+    ]
+
+
+@node
+def test_a_result_without_stages_hides_the_block_and_draws_no_bar():
+    assert _drawn({}) == {"hidden": True, "summary": None, "rows": []}
+    # no total: the heading has none either
+    assert (
+        _drawn({"stages": [{"name": "cache", "ms": 3}]})["summary"] == "time by stage"
+    )

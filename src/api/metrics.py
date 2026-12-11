@@ -19,6 +19,9 @@ one) and `GET /metrics` renders them. What moves them:
   calls it, once per model call after its retries (step 35.3).
 - `set_gauges` is called by `GET /metrics` before it renders: runs in progress and waiting, jobs,
   the circuit (step 36), the share of each key's daily budget used today.
+- `summary` (patch 40.18) is the same counters as sums, means and shares, for `GET /v1/stats` and
+  the page: it reads this registry and keeps no number of its own, so the page and a scraper
+  cannot disagree. `stage_times` is one request's stages by name, for its response.
 
 No label holds a key, a question or a trace id: the labels are the endpoint's path, the status,
 the stage, the stop reason, the rule family, the error code and kind, and the key's name. The
@@ -35,6 +38,9 @@ from prometheus_client import (
     generate_latest,
 )
 
+from src.api.limits import TOTAL
+from src.api.middleware import REFUSALS_ON_PURPOSE
+
 # the `_created` series double every counter and say nothing the scraper does not know
 disable_created_metrics()
 
@@ -43,6 +49,101 @@ REJECTIONS = {"rate_limited", "budget_exhausted", "busy"}
 # seconds: a cache hit is milliseconds, a review is minutes
 REQUEST_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300)
 STAGE_BUCKETS = (0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
+# the parts of a `search_corpus` call: its `tool` stage names each as `<part>_ms` (spec §11)
+SEARCH_PARTS = ("embed", "retrieve", "rerank")
+REVIEWS = (
+    "/v1/reviews"  # the endpoint without a cache: a review is never a hit (spec §8)
+)
+
+
+def stage_times(stages: list[dict]) -> dict[str, int]:
+    """Milliseconds of one request by stage name, summed over its calls (patch 40.18).
+
+    A `search_corpus` call is counted by its parts (`embed`, `retrieve`, `rerank`); `tool` keeps
+    the rest of every tool call: the tools of the MCP server, and what a search does around its
+    three parts. `total` is left out: the trace writes it when the request closes, after the
+    response is built, so the caller adds the time it knows. The sum of the stages is less than
+    the total: the wait for a run slot and the agent's own work between calls are no stage.
+    """
+    times: dict[str, int] = {}
+    for stage in stages:
+        name = stage["name"]
+        if name == "total" or "ms" not in stage:  # no "ms": a stage still running
+            continue
+        ms = stage["ms"]
+        if name == "tool":
+            for part in SEARCH_PARTS:
+                part_ms = stage.get(f"{part}_ms")
+                if part_ms is not None:
+                    times[part] = times.get(part, 0) + part_ms
+                    ms -= part_ms
+        times[name] = times.get(name, 0) + max(ms, 0)
+    return times
+
+
+class _Samples:
+    """The samples of a registry, read once: sums over the series that a set of labels selects."""
+
+    def __init__(self, registry: CollectorRegistry) -> None:
+        self._all = [s for family in registry.collect() for s in family.samples]
+
+    def total(self, name: str, **labels: str) -> float:
+        return sum(
+            s.value
+            for s in self._all
+            if s.name == name and labels.items() <= s.labels.items()
+        )
+
+    def by(self, name: str, label: str, **labels: str) -> dict[str, float]:
+        """The sum of `name` for each value of `label`."""
+        sums: dict[str, float] = {}
+        for s in self._all:
+            if s.name == name and labels.items() <= s.labels.items():
+                sums[s.labels[label]] = sums.get(s.labels[label], 0.0) + s.value
+        return sums
+
+    def one(self, name: str, **labels: str) -> float | None:
+        """A gauge's value; None when it was never set since the process started.
+
+        A gauge keeps its last value: the budget share of a key whose read failed after a good
+        one is the share of that read, not None.
+        """
+        found = [
+            s.value
+            for s in self._all
+            if s.name == name and labels.items() <= s.labels.items()
+        ]
+        return found[0] if found else None
+
+    def mean(self, histogram: str, **labels: str) -> float | None:
+        """The mean of a histogram's observations, in its unit; None before the first."""
+        count = self.total(f"{histogram}_count", **labels)
+        if not count:
+            return None
+        return round(self.total(f"{histogram}_sum", **labels) / count, 3)
+
+    def bound(self, histogram: str, q: float) -> dict | None:
+        """The upper bound of the bucket the q-quantile falls in, over every label of the family.
+
+        A histogram keeps counts by bucket, not values, so a quantile is known only as "at most
+        this bound": `{"s": bound, "over": False}`. Past the last bucket it is `{"s": the last
+        bound, "over": True}` ("more than"). None before the first observation.
+        """
+        buckets = {
+            float(le): count
+            for le, count in self.by(f"{histogram}_bucket", "le").items()
+        }
+        total = buckets.pop(float("inf"), 0.0)
+        if not total or not buckets:
+            return None
+        for le in sorted(buckets):  # a bucket's count is cumulative
+            if buckets[le] >= q * total:
+                return {"s": le, "over": False}
+        return {"s": max(buckets), "over": True}
+
+
+def _ints(sums: dict[str, float]) -> dict[str, int]:
+    return {name: round(value) for name, value in sorted(sums.items())}
 
 
 def error_kind(error: BaseException) -> str:
@@ -145,6 +246,13 @@ class Metrics:
         self.internal_errors = Counter(
             "aaa_internal_errors", "Requests that ended in a bug (500)", registry=r
         )
+        # patch 40.18: what the service alert calls a failure (`service_failure` of the
+        # middleware), counted per request: a 500, or a 503 that is no refusal on purpose
+        self.failed_requests = Counter(
+            "aaa_failed_requests",
+            "Requests that failed: a 500, or a 503 other than busy and provider_unavailable",
+            registry=r,
+        )
         # the cache and the degraded mode (patch 40.6): how often the stored answer saved a request
         self.cache_hits = Counter(
             "aaa_cache_hits",
@@ -209,6 +317,14 @@ class Metrics:
             self.ttft_seconds.labels(endpoint).observe(ttft_s)
         for stage in stages:
             self.stage_seconds.labels(stage["name"]).observe(stage["ms"] / 1000)
+            if stage["name"] == "tool":
+                # a search also by its parts (patch 40.18): the reranker is the slow one, and
+                # the whole call hid it. The call itself stays in the `tool` series
+                for part in SEARCH_PARTS:
+                    if stage.get(f"{part}_ms") is not None:
+                        self.stage_seconds.labels(part).observe(
+                            stage[f"{part}_ms"] / 1000
+                        )
             if stage["name"] == "guard_input" and stage.get("blocked"):
                 self.guardrail_block(stage.get("family") or "unknown")
         calls = trace_line.get("model_calls", [])
@@ -225,6 +341,11 @@ class Metrics:
             self.rejection(stop)
         if status == 500:
             self.internal_error()
+        # A refusal's stop is its error code (`Admission.close`). `not_ready` here is never the
+        # index loading (the `/v1` router refuses that before an admission): it is Redis down
+        # inside the admission, which the service alert counts as well
+        if status == 500 or (status == 503 and stop not in REFUSALS_ON_PURPOSE):
+            self.failed_requests.inc()
 
     def http(self, route: str, method: str, status: int, seconds: float) -> None:
         """One HTTP response, whatever route answered it (the outermost middleware)."""
@@ -268,3 +389,73 @@ class Metrics:
         self.circuit_open.set(1 if circuit_open else 0)
         for key, share in budget_shares.items():
             self.budget_used.labels(key).set(share)
+
+    def summary(self, *, key: str) -> dict:
+        """The counters since the process started, as `GET /v1/stats` returns them (patch 40.18).
+
+        Every number is read from the registry that `/metrics` renders. The counters are the
+        whole service's, every key together; `key` picks the one number that is a key's own, the
+        share of its daily budget. The gauges are as fresh as the last `set_gauges`: the route
+        calls it first. A request is one that was admitted or refused by its rate (`aaa_requests`:
+        a question or a review); a job poll, a list or `/metrics` is none.
+        """
+        read = _Samples(self.registry)
+        by_status = read.by("aaa_requests_total", "status")
+        requests = sum(by_status.values())
+        answered = by_status.get("200", 0.0)
+        # questions only: a review never reads the cache, so it cannot be a hit
+        asked = answered - read.total(
+            "aaa_requests_total", status="200", endpoint=REVIEWS
+        )
+        spend = read.total("aaa_cost_usd_total")
+        model_calls = read.total("aaa_stage_seconds_count", stage="model")
+        return {
+            "efficiency": {
+                "spend_usd": round(spend, 6),
+                "avg_cost_usd": round(spend / answered, 6) if answered else None,
+                "cache_hit_rate": (
+                    round(read.total("aaa_cache_hits_total") / asked, 4)
+                    if asked
+                    else None
+                ),
+                "tokens_in": round(read.total("aaa_tokens_total", direction="in")),
+                "tokens_out": round(read.total("aaa_tokens_total", direction="out")),
+            },
+            "speed": {
+                "p50": read.bound("aaa_request_seconds", 0.5),
+                "p95": read.bound("aaa_request_seconds", 0.95),
+                "avg_ttft_s": read.mean("aaa_ttft_seconds"),
+                "avg_model_s": read.mean("aaa_stage_seconds", stage="model"),
+                **{
+                    f"avg_{part}_s": read.mean("aaa_stage_seconds", stage=part)
+                    for part in SEARCH_PARTS
+                },
+            },
+            "reliability": {
+                "requests": round(requests),
+                "answered": round(answered),
+                # as the service alert counts them: load shedding and an outage are not in it
+                "server_failures": round(read.total("aaa_failed_requests_total")),
+                "provider_errors": round(read.total("aaa_provider_errors_total")),
+                # attempts past the first of a call that returned: a retry that worked is no
+                # provider error. A call that failed for good is in no trace line's model calls,
+                # so its retries are not here
+                "model_retries": round(
+                    max(read.total("aaa_model_attempts_total") - model_calls, 0)
+                ),
+                "degraded": _ints(read.by("aaa_degraded_total", "choice")),
+                "circuit": "open" if read.one("aaa_circuit_open") else "closed",
+                "stops": _ints(read.by("aaa_answers_total", "stop")),
+                "not_found": round(read.total("aaa_not_found_answers_total")),
+            },
+            "limits": {
+                "guardrail_blocks": round(read.total("aaa_guardrail_blocks_total")),
+                "rejections": _ints(read.by("aaa_rejections_total", "code")),
+                "budget_used_share": read.one("aaa_budget_used_share", key=key),
+                "budget_used_share_total": read.one("aaa_budget_used_share", key=TOTAL),
+                "runs_running": round(read.total("aaa_runs", state="running")),
+                "runs_waiting": round(read.total("aaa_runs", state="waiting")),
+                "jobs_queued": round(read.total("aaa_jobs", state="queued")),
+                "jobs_running": round(read.total("aaa_jobs", state="running")),
+            },
+        }

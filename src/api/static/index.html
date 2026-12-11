@@ -15,6 +15,9 @@
   the form and back, shows them again. That storage ends with the tab's session, which a browser
   can bring back with a reopened tab; the page writes to none that has no end. Download saves the
   same turns as a Markdown file.
+  Two panels say where the time and the money went (patch 40.18): under an answer, the stages of
+  its own request as bars (AskResponse.stages); at the end of the page, the service's counters
+  since it started (GET /v1/stats).
 -->
 <style>
   /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
@@ -67,6 +70,17 @@
   #arch .settings { color: var(--muted); font-size: 13px; padding-left: 16px; }
   #arch-error { color: var(--danger); white-space: pre-wrap; }
   a { color: var(--accent); }
+  /* the stages of a request (patch 40.18): a name with its time, and a bar as long as its share
+     of the slowest stage; the width is set by the script through the element's style object */
+  .stages { color: var(--muted); font-size: 13px; margin: 6px 0; }
+  .stages summary { cursor: pointer; }
+  .stage { margin: 4px 0 0; }
+  .bar { height: 6px; min-width: 2px; border-radius: 3px; background: var(--accent); }
+  #stats h2 { margin: 0; flex: 1; }
+  #stats-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 4px 32px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+  #stats h3 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 6px 0 2px; }
+  #stats dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; }
+  #stats dd { margin: 0; font-weight: 600; text-align: right; }
 </style>
 </head>
 <body>
@@ -109,6 +123,16 @@
   <ul id="pending"></ul>
 </section>
 
+<hr>
+<section id="stats">
+  <div class="row">
+    <h2>Service since start</h2>
+    <button id="refresh">Refresh</button>
+  </div>
+  <div id="stats-body"></div>
+  <div id="stats-note" class="muted"></div>
+</section>
+
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -117,11 +141,11 @@ const MAX_POLLS = 300;       // ten minutes of a job at two seconds: then the pa
 const MAX_WAIT_S = 30;       // the longest Retry-After the page waits out while it polls
 let running = false;         // one paid run at a time: a second Ask or review waits for the first
 let conversationId = null;   // the conversation the follow-up box continues (from a `done` event)
-let turn = null;             // the turn being written: {answer, sources, meta, tools} elements, {used} counts
+let turn = null;             // the turn being written: {answer, sources, stages, meta, tools} elements, {used} counts
 let shown = null;            // the id of the architecture the panel shows or loads; null: closed
 let viewSeq = 0;             // the number of the last View request: an answer to an earlier one is dropped
 const KEEP = "advisor.result.v1";  // the name of what the tab keeps (sessionStorage, patch 40.15)
-let kept = [];               // the finished turns on the page: {question, result, meta, tools}
+let kept = [];               // the finished turns on the page: {question, result, meta, time, tools}
 
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -192,10 +216,12 @@ function endConversation() {
 // --- What the tab keeps (patch 40.15): the finished turns, for a reload and for Download ---------
 
 // a turn that got its answer, with the two lines under it as shown (the tools line is not part of
-// the result). A turn without an answer is not kept: after a reload it is gone
+// the result). A turn without an answer is not kept: after a reload it is gone. `time` is the
+// stages as one line, for the file: the page itself draws the bars again from the result
 function keepTurn(result) {
   kept.push({
-    question: turn.question, result, meta: turn.meta.textContent, tools: turn.tools.textContent,
+    question: turn.question, result, meta: turn.meta.textContent, time: stageLine(result),
+    tools: turn.tools.textContent,
   });
   saveKept();
 }
@@ -225,6 +251,7 @@ function readKept(text) {
   for (const t of state.turns) {
     if (!t || typeof t.question !== "string" || typeof t.meta !== "string") return null;
     if (typeof t.tools !== "string" || !t.result || typeof t.result.answer !== "string") return null;
+    if (t.time !== undefined && typeof t.time !== "string") return null;  // none before patch 40.18
     const sources = t.result.sources === undefined ? [] : t.result.sources;
     if (!Array.isArray(sources) || sources.some((s) => !s || typeof s !== "object")) return null;
   }
@@ -254,7 +281,7 @@ function restore() {
   }
 }
 
-// the kept turns as Markdown: the question, the answer, its sources and the two lines under it.
+// the kept turns as Markdown: the question, the answer, its sources and the lines under it.
 // A source gets its address under the rule of `render`: https only. The answer is the model's
 // Markdown as it came; a question and the fields of a source are one line each, so a line break
 // in one of them cannot start a block of its own in the file
@@ -271,7 +298,7 @@ function markdown(turns) {
       out.push(/^https:\/\//.test(s.url) ? `- ${name} — ${line(s.url)}` : `- ${name}`);
     }
     if (sources.length) out.push("");
-    for (const under of [t.meta, t.tools]) if (under) out.push(under, "");
+    for (const under of [t.meta, t.time, t.tools]) if (under) out.push(under, "");
   }
   return out.join("\n");
 }
@@ -298,10 +325,66 @@ function newTurn(question) {
   turn = {
     question,
     answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta"),
+    stages: el("details", undefined, "stages"),  // filled by `render`; hidden while there is none
     tools: el("div", "", "tools"), used: new Map(),  // the tools this turn called, with their counts
   };
-  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.meta, turn.tools);
+  turn.stages.hidden = true;
+  turn.stages.open = true;
+  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.stages, turn.meta, turn.tools);
   $("turns").append(box);
+}
+
+// --- Where the time of a request went (patch 40.18): AskResponse.stages -------------------------
+
+// 3.6 s, 525 ms: a duration as both panels write it. Rounded first, so 999.6 ms is 1.0 s, not
+// "1000 ms"
+function duration(ms) {
+  const whole = Math.round(ms);
+  return whole >= 1000 ? `${(whole / 1000).toFixed(1)} s` : `${whole} ms`;
+}
+
+// the stages of a result as rows, the slowest first, each with its share of the slowest; `total`
+// is not a row. A kept result comes through here too, and a job stored before the patch has no
+// stages: an entry of another shape is left out, so the page draws what it can read
+function stageRows(result) {
+  const rows = [];
+  let total = null;
+  for (const s of Array.isArray(result.stages) ? result.stages : []) {
+    if (!s || typeof s.name !== "string" || !Number.isFinite(s.ms) || s.ms < 0) continue;
+    if (s.name === "total") total = s.ms;
+    else rows.push({ name: s.name, ms: s.ms });
+  }
+  rows.sort((a, b) => b.ms - a.ms);
+  const slowest = rows.length ? rows[0].ms : 0;
+  for (const row of rows) row.share = slowest ? row.ms / slowest : 0;
+  return { rows, total };
+}
+
+// the same stages as one line, for the saved file; "" when the result names none
+function stageLine(result) {
+  const { rows, total } = stageRows(result);
+  if (!rows.length) return "";
+  const parts = rows.map((row) => `${row.name} ${duration(row.ms)}`);
+  if (total !== null) parts.push(`total ${duration(total)}`);
+  return `time: ${parts.join(" · ")}`;
+}
+
+// the bars of the turn being written. The stages do not add up to the total: the wait for a run
+// slot and the agent's own work between its calls are no stage
+function drawStages(result) {
+  const box = turn.stages;
+  const { rows, total } = stageRows(result);
+  box.replaceChildren();
+  box.hidden = !rows.length;
+  if (!rows.length) return;
+  box.append(el("summary", `time by stage${total === null ? "" : ` · total ${duration(total)}`}`));
+  for (const row of rows) {
+    const line = el("div", undefined, "stage");
+    const bar = el("div", undefined, "bar");
+    bar.style.width = `${(row.share * 100).toFixed(1)}%`;
+    line.append(el("div", `${row.name} · ${duration(row.ms)}`), bar);
+    box.append(line);
+  }
 }
 
 // a tool call of the turn being written (patch 40.14): its last line, kept when the next turn
@@ -358,6 +441,7 @@ function render(result, live = true) {
   if (result.cached_age_s != null) parts.push(`age ${result.cached_age_s} s`);
   if (result.partial) parts.push(`partial (${result.stop})`);
   turn.meta.textContent = parts.join(" · ");
+  drawStages(result);
   if (result.conversation_id) {  // the follow-up box continues this conversation
     conversationId = result.conversation_id;
     $("followup-row").hidden = false;
@@ -473,6 +557,9 @@ async function stream(question, body) {
     // a frame that did not parse leaves the stream open: close it, so the run is not left going
     if (reader) reader.cancel().catch(() => {});
     busy(false);
+    // the service counts a request before its last event (`done`, `error`) or its refusal, so
+    // the counters already have it; a refused or failed request is counted too
+    loadStats();
   }
 }
 
@@ -622,6 +709,7 @@ async function review() {
   } finally {
     busy(false);
     loadApprovals();
+    loadStats();  // a job is counted before its record says done or failed
   }
 }
 
@@ -677,6 +765,104 @@ async function loadApprovals() {
   }
 }
 
+// --- Service since start: GET /v1/stats (patch 40.18) -------------------------------------------
+// The counters of /metrics as the service sums them: of the whole service, every key together,
+// since the process started. Read at load, after every run and on Refresh; never on a timer.
+
+// the panel as [title, [[label, value], …]]: texts only. "—" is a number that does not exist yet
+// (a mean before the first call), not a zero
+function statsGroups(stats) {
+  const e = stats.efficiency, v = stats.speed, r = stats.reliability, l = stats.limits;
+  const usd = (x) => (x == null ? "—" : `$${Number(x).toFixed(4)}`);
+  const share = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
+  const secs = (x) => (x == null ? "—" : duration(x * 1000));
+  // a quantile of a histogram is known as "at most the bound of its bucket"
+  const bound = (b) => (b ? `${b.over ? ">" : "≤"} ${duration(b.s * 1000)}` : "—");
+  const count = (n) => Number(n || 0).toLocaleString("en-US");
+  const counts = (o) => Object.entries(o || {}).map(([name, n]) => `${name} ${n}`).join(" · ") || "0";
+  return [
+    ["Efficiency", [
+      ["Spend since start", usd(e.spend_usd)],
+      ["Avg cost per answer", usd(e.avg_cost_usd)],
+      ["Cache hit rate (questions)", share(e.cache_hit_rate)],
+      ["Tokens in / out", `${count(e.tokens_in)} / ${count(e.tokens_out)}`],
+    ]],
+    ["Speed", [
+      ["Latency p50 / p95", `${bound(v.p50)} / ${bound(v.p95)}`],
+      ["Avg time to first token", secs(v.avg_ttft_s)],
+      ["Avg model call", secs(v.avg_model_s)],
+      ["Avg search: embed / retrieve / rerank",
+        `${secs(v.avg_embed_s)} / ${secs(v.avg_retrieve_s)} / ${secs(v.avg_rerank_s)}`],
+    ]],
+    ["Reliability", [
+      ["Answered (200)", r.requests ? `${share(r.answered / r.requests)} of ${count(r.requests)}` : "—"],
+      ["Server failures (500, 503)", count(r.server_failures)],  // not load shedding, not an outage
+      ["Model provider errors", count(r.provider_errors)],
+      ["Model retries", count(r.model_retries)],
+      ["Degraded answers", counts(r.degraded)],
+      ["Circuit breaker", String(r.circuit)],
+      ["Answers by stop", counts(r.stops)],
+      ["Answers without a relevant hit", count(r.not_found)],  // no search found a chunk in the high band
+    ]],
+    ["Safety and limits", [
+      ["Guardrail blocks", count(l.guardrail_blocks)],
+      ["Refused by a limit", counts(l.rejections)],
+      ["Daily budget used: this key / all keys",
+        `${share(l.budget_used_share)} / ${share(l.budget_used_share_total)}`],
+      ["Runs: running / waiting", `${count(l.runs_running)} / ${count(l.runs_waiting)}`],
+      ["Review jobs: queued / running", `${count(l.jobs_queued)} / ${count(l.jobs_running)}`],
+    ]],
+  ];
+}
+
+let statsAt = null;  // when the numbers in the panel were read; null: none was read yet
+
+// why a read of the stats failed, as one line. A fetch that got no response (the service is
+// stopped, the network is down) is a TypeError with the browser's own words ("Failed to fetch");
+// `reached` is false only for that one. A body that is no JSON (a proxy's page) or of another
+// shape is an answer, and its own message is said
+function statsFailure(error, reached) {
+  if (error instanceof ServiceError) {
+    return `${error.status ? error.status + " " : ""}${error.code}: ${error.message}`;
+  }
+  if (!reached) return "the service is not reachable";
+  return `the answer could not be read: ${error && error.message ? error.message : error}`;
+}
+
+// A failure keeps the numbers read before and marks them stale: they are what the service said
+// last, and the counters are not kept anywhere else (a restart starts them at zero). It is
+// written in the panel's own note: the shared error line belongs to a run
+async function loadStats() {
+  let reached = false;  // a response came, whatever it was
+  try {
+    const response = await fetch("/v1/stats");
+    reached = true;
+    if (!response.ok) throw await refusal(response);
+    const groups = statsGroups(await response.json());
+    $("stats-body").replaceChildren();
+    for (const [title, rows] of groups) {
+      const group = el("div");
+      const list = el("dl");
+      for (const [label, value] of rows) list.append(el("dt", label), el("dd", value));
+      group.append(el("h3", title), list);
+      $("stats-body").append(group);
+    }
+    statsAt = new Date().toLocaleTimeString();
+    $("stats-note").textContent = `as of ${statsAt} · every key together · `
+      + "counters of the process: a restart starts them at zero";
+  } catch (error) {
+    const why = statsFailure(error, reached);
+    const now = new Date().toLocaleTimeString();
+    if (statsAt === null) {
+      $("stats-body").replaceChildren(el("div", "not available", "muted"));
+      $("stats-note").textContent = `${why} (${now})`;
+    } else {
+      $("stats-note").textContent = `stale: the numbers above are as of ${statsAt}; `
+        + `at ${now} ${why}`;
+    }
+  }
+}
+
 $("ask").addEventListener("click", ask);
 $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) ask(); });
 $("send").addEventListener("click", send);
@@ -690,9 +876,11 @@ $("edit").addEventListener("click", () => {
 });
 $("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
 $("download").addEventListener("click", download);
+$("refresh").addEventListener("click", loadStats);
 restore();
 loadArchitectures();
 loadApprovals();
+loadStats();
 </script>
 </body>
 </html>

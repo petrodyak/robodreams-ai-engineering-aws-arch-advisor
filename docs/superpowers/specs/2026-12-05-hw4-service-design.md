@@ -94,6 +94,7 @@ GET  /v1/architectures/{id} → 200 JSON one architecture of the caller's team (
 PUT  /v1/architectures/{id} → 201 | 200 JSON add an architecture of the team, or change an added one (patch 40.13)
 GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team
 POST /v1/approvals/{id}  → 200 JSON    {"decision": "approve" | "reject", "reason": "…"}
+GET  /v1/stats           → 200 JSON    the counters of /metrics since the start, as sums and shares (patch 40.18)
 GET  /healthz            → 200 | 503   ready, or still loading the index
 GET  /metrics            → 200 text    Prometheus text format
 GET  /                   → the page    (only when the page is enabled)
@@ -109,8 +110,18 @@ that does not fit gets 422 with the field named.
 {"answer": "…[S1]…", "sources": [{"label": "S1", "title": "…", "section": "…", "url": "…"}],
  "stop": "answer", "partial": false, "cached": false, "degraded": false,
  "pending_approvals": [], "usage": {"input_tokens": 0, "output_tokens": 0, "steps": 0},
- "cost_usd": 0.0, "trace_id": "…", "conversation_id": null}
+ "cost_usd": 0.0, "trace_id": "…", "conversation_id": null,
+ "stages": [{"name": "model", "ms": 3000}, {"name": "rerank", "ms": 395}, {"name": "total", "ms": 3600}]}
 ```
+
+`stages` (patch 40.18) is where the time of this request went: the stages of its own trace (§11)
+by name, in milliseconds, summed over the calls of a stage. A `search_corpus` call is counted by
+its parts (`embed`, `retrieve`, `rerank`), and `tool` keeps the rest of every tool call. `total` is
+the time from the opening of the request's trace to this answer, as the trace's own `total` stage
+measures it; the stages do not add up to it, because the wait for a run slot and the agent's own
+work between its calls are no stage, and `rate_limit` is measured before the trace opens. A cached answer names the stages
+of the request that read it (`rate_limit`, `guard_input`, `cache`), never those of the run that
+was stored: `stages` is not part of a cache entry. A job record stored before the patch has none.
 
 `conversation_id` is `null` unless the request asked for a conversation (D48); then it is the 16-character token to send with the next turn. The rules: `2026-12-08-hw4-conversation-design.md`.
 
@@ -142,6 +153,33 @@ is closed, so no more tokens are paid for.
 `202 {"job_id": "…", "status": "queued"}`. `GET /v1/jobs/{id}` returns the status and, when done, the
 same fields as `/v1/ask`. A job is visible only to keys of the team that created it; another team
 gets 404.
+
+**`GET /v1/stats`** (patch 40.18) — what the service did since its process started, read from the
+registry that `/metrics` renders (§11), in four groups:
+
+- `efficiency`: `spend_usd`, `avg_cost_usd` (spend over the answers, cached ones included),
+  `cache_hit_rate` (cached answers over the answers to questions; a review is never cached),
+  `tokens_in`, `tokens_out`;
+- `speed`: `p50` and `p95` of a request's duration from its admission (a 429 `rate_limited`
+  opens no trace and has none), each `{"s": <seconds>, "over": false}`: the
+  upper bound of the histogram bucket the quantile falls in ("at most"), and with `over` the last
+  bound ("more than"); the means `avg_ttft_s`, `avg_model_s` (one model call) and `avg_embed_s`,
+  `avg_retrieve_s`, `avg_rerank_s` (the parts of one search);
+- `reliability`: `requests` (questions and reviews that reached the admission, refused ones
+  included, a 429 `rate_limited` too; a refused key and a 422 never reach it), `answered` (200),
+  `server_failures` (a 500, or a 503 other than `busy` and `provider_unavailable`: what the
+  service alert counts, §11; load shedding is in `rejections` and an outage in `degraded`),
+  `provider_errors`, `model_retries` (attempts past the first, of the model calls that returned;
+  the retries of a call that failed for good are in no trace line), `degraded` by choice, `circuit` (`closed` | `open`), `stops` (answers by stop reason),
+  `not_found` (answers after searches that found nothing in the high band);
+- `limits`: `guardrail_blocks`, `rejections` by code, `budget_used_share` (of the caller's key,
+  today; `null` only before the first read of the process: a read that fails later keeps the
+  share of the last good one) and `budget_used_share_total` (of `daily_usd_total`), `runs_running`, `runs_waiting`,
+  `jobs_queued`, `jobs_running`.
+
+A mean or a share that has no observation yet is `null`, not 0. The numbers are the whole
+service's, every key together, as `/metrics` gives them without a key; the route itself needs a
+key as every `/v1` route does. They are counters of the process and start at zero at a restart.
 
 **`GET /v1/architectures/{id}`** (patch 40.12) — the registry's document of one architecture (the
 registry of the HW 3 spec, §9):
@@ -596,11 +634,15 @@ the job's status, while its HTTP response is counted as the 202 it was.
 
 | Signal | Metrics |
 |---|---|
-| Latency | request duration and time to first token as histograms by endpoint; stage duration by stage |
+| Latency | request duration and time to first token as histograms by endpoint; stage duration by stage, and since patch 40.18 also by the parts of a search (`stage="embed"`, `"retrieve"`, `"rerank"`; the call itself stays in `stage="tool"`) |
 | Traffic | requests by endpoint and status; every HTTP response by route template, method and status, with its duration (`aaa_http_requests_total`, `aaa_http_request_seconds`; a client that left is 499); tokens in and out; dollars spent |
-| Errors | provider errors by kind (429, 5xx, timeout); guardrail blocks by rule family; answers by stop reason, with the share of "the corpus has nothing" answers; internal errors |
+| Errors | provider errors by kind (429, 5xx, timeout); guardrail blocks by rule family; answers by stop reason, with the share of "the corpus has nothing" answers; internal errors; since patch 40.18, failed requests as the service alert counts them (`aaa_failed_requests_total`: a 500, or a 503 other than `busy` and `provider_unavailable`) |
 | Cache and degraded mode | cached answers served, by endpoint and kind (`fresh` inside the TTL, `stale` past it: only the outage fallback serves one) (`aaa_cache_hits_total`); each decision of the fallback by choice (`partial`, `cached`, `unavailable`) (`aaa_degraded_total`) |
 | Saturation | rate-limit and budget rejections; share of the daily budget used per key name; agent runs in progress and waiting; jobs queued and running; the circuit state |
+
+`GET /v1/stats` (patch 40.18, §3) is the same registry as JSON: sums, means and shares computed
+by `Metrics.summary`, which keeps no number of its own, so the page and a scraper cannot disagree.
+A quantile there is the bound of a bucket, because a histogram keeps counts by bucket, not values.
 
 **Alert.** Two rules (patch 40.6.5), evaluated every thirty seconds by a task of the service, with the
 same sinks; every alert line names its `condition`, `provider` or `service`:
@@ -729,11 +771,19 @@ on a blue-grey page), set in each file's `<style>` block; they do not follow a d
 │ Review lakehouse-iceberg                      (the question)   │
 │ The architecture has…[S1]                     (answer, live)   │
 │ Sources: S1 Reliability Pillar › REL09-BP01                    │
+│ ▾ time by stage · total 13.7 s   model · 13.2 s ▬▬▬▬▬▬▬▬       │
+│                                  rerank · 395 ms ▬             │
 │ cost $0.004 · 3 model calls · trace 7f3a… · cached: no         │
 │ tools: get_architecture, search_corpus ×3     (live)           │
 │ ▸ approval #3: approved (recorded)                (a decision) │
 │ ─────────────────────────────────────────────────────────── │
 │ Pending approvals: REL09-BP01 high "…"   [Approve] [Reject]    │
+│ ─────────────────────────────────────────────────────────── │
+│ Service since start                                 [Refresh]  │
+│ EFFICIENCY  spend · avg cost · cache hit rate · tokens         │
+│ SPEED       p50 / p95 · first token · model call · search      │
+│ RELIABILITY answered · errors · retries · degraded · circuit   │
+│ SAFETY AND LIMITS  blocks · refusals · budget · runs · jobs    │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -776,6 +826,24 @@ past result, except the job record of §9 (`job_ttl_s`): the service does hold t
 conversation in the team database (D48) and the trace of every run (§11), and no route reads
 them back. The cache (§8) is no such way either: it answers a first question that is asked
 again, as a new result marked `cached`, and has no list of what it holds.
+Two panels say where the time and the money went (patch 40.18). Under an answer, above its cost
+line, the stages of its own request (`AskResponse.stages`, §3) are bars, the slowest first, each
+as long as its share of the slowest one; `total` is in the heading of the block, which can be
+folded. A result without stages (a job stored before the patch) has no block. The bars are drawn
+again from a kept result after a reload, and `Download .md` writes them as one line (`time: model
+13.2 s · rerank 395 ms · … · total 13.7 s`) between the cost line and the tools line. A bar's
+width is set through the element's style object, which the page's policy allows; the page still
+has no inline `style` attribute. At the end of the page, "Service since start" shows the four
+groups of `GET /v1/stats`: read at load, when a run ends and on `Refresh`, never on a timer. The
+service counts a request before it sends its last event (`done`, `error`) or its refusal, and a
+job before its record says `done`, so a read at the end of a run already has it. A
+number that does not exist yet is a dash. A failure of this call is written in the panel's own
+note, not on the run's error line, and keeps the numbers read before, marked stale with the time
+they were read (`stale: the numbers above are as of 20:08:15; at 20:15:02 the service is not
+reachable`): the counters are kept nowhere else, so the last read is the only copy the page has.
+A fetch that got no response is named "the service is not reachable", a refusal by its status
+and code, a response that could not be read (a proxy's page) by the error of the read; with
+nothing read before, the panel says "not available".
 `New` and `Edit` (patch 40.13) open the form. It has the fields of `PUT /v1/architectures/{id}`;
 a component's settings are a text area of `key: value` lines, where `true` / `false` and numbers
 keep their type (a number only when it prints back as typed: `012345678901` and `1.10` stay text).
