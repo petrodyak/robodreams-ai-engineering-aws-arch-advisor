@@ -65,7 +65,7 @@ Apply to every step and are not repeated in the steps:
 | Read the plan and choose how it is executed (a subagent per task, or this session) | Petro | 29 | ✅ 05.12: in the session ("Native"), with the review after each step |
 | The HW 3 task-set runs that prove the asynchronous rewrite: about $0.27, under the $1 rule, stated before the run | — | 30 | ✅ step 30 (≈ $0.27, mean 0.909) |
 | "ok" on the estimate of the benchmark runs (≥ 20 requests, several runs) and of the HW 2 + HW 3 eval runs after the optimisation step | Petro | 37 | ✅ 06.12 (step 37) |
-| Decide how HW 4 is handed in: a link to the branch `hw4`, or a merge of `hw4` into `main` | Petro | 39 | ⬜ |
+| Decide how HW 4 is handed in: a link to the branch `hw4`, or a merge of `hw4` into `main` | Petro | 39 | ✅ 11.12: a merge of `hw4` into `main` (Petro) |
 | The pitch: the problem in one minute, the demo scenario, a backup screen recording | Petro | 10.12 | ⬜ |
 
 ## 3. Steps overview
@@ -2322,7 +2322,7 @@ it or the reason it stays open.
 | The demo key lets anyone who reaches the page spend the budget and approve findings | the same rate limit and daily budget as any key, the demo key's team is a sandbox rebuilt at every start, and memory is read-only over the API (D46, D47); the limit is stated in the README |
 | The provider or the internet fails during the pitch | the fallback of step 36; a backup screen recording (Petro) |
 | A paid run nobody asked for: `evals.yml` starts the live HW 2 evals (≈ $0.24) on every push to a pull request that changes one of its paths, whatever the base branch, and `uv.lock` is one of them. Every HW 4 step that adds a dependency (`uv add`) pays for it | every dependency of HW 4 arrives in one PR (step 29, D44), whose expected runs are in section 5; no later step touches a path of `evals.yml`, and new eval code lives in subfolders of `evals/`, which its filter `evals/*.py` does not match |
-| The lecturer opens `main` and sees HW 3 | the hand-in is decided in step 39 (spec §25); the README of `main` is not touched without Petro's word |
+| The lecturer opens `main` and sees HW 3 | the hand-in is decided in step 39 (spec §25); the README of `main` is not touched without Petro's word. Petro, 11.12: `hw4` is merged into `main`, so `main` shows HW 4 |
 
 ## 8. Plan change log
 
@@ -2344,6 +2344,7 @@ it or the reason it stays open.
 | 09.12 | Patch 40.15 added on Petro's word, after a reload of the page lost the review he had just run: the page keeps its finished turns for a reload of the tab and saves them as a file. It is no unit of the plan after the review; its number is the next free one after 40.14. A history of reviews kept by the service (a table, `GET /v1/reviews`, a list on the page) was named as the lasting answer and not taken before the deadline. |
 | 10.12 | Patch 40.16 added: the fixes of the findings of the review of patch 40.15. They were meant for PR #91 (Petro, 10.12: 'Так, виправ 1–8'); the PR was merged while they were being made, so they are a unit of their own with the next free number. |
 | 10.12 | Patch 40.17 added on Petro's word ("мені не подобається біло сірий Web UI набір кольорів"): the pages get a palette of their own. Of three shown (navy and orange, dark, cream and teal) he chose the first. It is no unit of the plan after the review; its number is the next free one after 40.16.1. |
+| 11.12 | Petro: HW 4 is handed in by a merge of `hw4` into `main` (the open question of step 39 and spec §25), after patches 40.17–40.18.1. `main` had stayed at the tag `hw3-submitted` (`10aac24`), an ancestor of `hw4`, so the merge adds the 115 commits of HW 4 and changes nothing of HW 3's history; the tag keeps pointing at the HW 3 hand-in. This patch records the decision on `hw4` before the merge, so `main` carries it. |
 
 ## 9. AI-first log
 
