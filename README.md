@@ -625,6 +625,7 @@ Every endpoint (`/docs` has the schemas). Without `X-API-Key` a request is the d
 ```bash
 curl localhost:8000/healthz          # 503 not_ready while the index loads, then 200 (index, model, redis)
 curl localhost:8000/metrics          # Prometheus text, no key
+curl localhost:8000/v1/stats         # the same counters as sums and shares: spend, cache hit rate, p50/p95, errors, limits
 open http://localhost:8000/          # the page (UI_ENABLED=1); /docs is the OpenAPI page
 curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
      -d '{"question": "What does REL09-BP01 ask for?"}'          # one JSON answer
@@ -805,7 +806,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
   the finished turns again (they are kept in the tab's `sessionStorage`: the question as typed, the
   answer and the conversation token, until the tab's session ends, which a browser can bring back
   with a reopened tab; a new question or review replaces them), and `Download .md` saves them as a
-  Markdown file. `New` and `Edit` open a
+  Markdown file. Under every answer the page draws where its time went as bars by stage (model, rerank, retrieve, cache, …), and at its end a panel "Service since start" shows the service's counters from `GET /v1/stats` (patch 40.18). `New` and `Edit` open a
   second page, `/architecture`: a form with the fields of the `PUT` (a component's settings are
   `key: value` lines; `true` / `false` and numbers keep their type), where `Edit` changes an added
   architecture in place and saves a shipped one as a copy under a new id; after `Save` the main
@@ -999,8 +1000,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
     `aaa_http_requests_total` by route template, method and status with `aaa_http_request_seconds`), errors
     (`aaa_provider_errors_total` by 429 / 5xx / timeout, `aaa_guardrail_blocks_total` by rule
     family, `aaa_answers_total` by stop reason, `aaa_not_found_answers_total`,
-    `aaa_internal_errors_total`), the cache and the degraded mode (`aaa_cache_hits_total` by endpoint and `kind`, `fresh` inside the TTL or `stale` past it; `aaa_degraded_total` by `choice`: `partial`, `cached`, `unavailable`), saturation (`aaa_rejections_total`, `aaa_budget_used_share` per
-    key name, and `key="*"` for all keys against `daily_usd_total`, `aaa_runs`, `aaa_jobs`, `aaa_circuit_open`). The counters live in the process and
+    `aaa_internal_errors_total`, and `aaa_failed_requests_total`: a 500 or a 503 that is no refusal on purpose, as the service alert counts them), the cache and the degraded mode (`aaa_cache_hits_total` by endpoint and `kind`, `fresh` inside the TTL or `stale` past it; `aaa_degraded_total` by `choice`: `partial`, `cached`, `unavailable`), saturation (`aaa_rejections_total`, `aaa_budget_used_share` per
+    key name, and `key="*"` for all keys against `daily_usd_total`, `aaa_runs`, `aaa_jobs`, `aaa_circuit_open`). A search is also timed by its parts (`aaa_stage_seconds` with `stage="embed"`, `"retrieve"`, `"rerank"`; patch 40.18). `GET /v1/stats` returns the same counters as JSON sums, means and shares (spend and cost per answer, cache hit rate, p50 / p95 as the bound of a histogram bucket, errors, retries, limits), and every answer names the stages of its own request in `stages`. The counters live in the process and
     start from zero at a restart. A "not found" answer is one after searches that found nothing in
     the high relevance band, the critic's own rule. A refusal before the key is known (401, 422)
     has no admission series, but is counted in `aaa_http_requests_total` and has a log line.

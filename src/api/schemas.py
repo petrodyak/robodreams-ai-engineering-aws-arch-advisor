@@ -72,6 +72,13 @@ class PendingApproval(BaseModel):
     summary: str
 
 
+class StageTime(BaseModel):
+    """Milliseconds of the request in one stage, summed over its calls (patch 40.18)."""
+
+    name: str
+    ms: int
+
+
 class AskResponse(BaseModel):
     answer: str
     sources: list[Source]
@@ -87,6 +94,76 @@ class AskResponse(BaseModel):
     # the token of the conversation the request started or continued, else None (D48); never
     # part of a cache entry (CACHED_FIELDS of src/api/runs.py)
     conversation_id: str | None = None
+    # where this request's time went (patch 40.18): the stages of its own trace by name, and
+    # `total`, the time up to this answer. Never part of a cache entry either: a hit shows the
+    # stages of the request that read it. Empty in a job record stored before the patch
+    stages: list[StageTime] = []
+
+
+class Bound(BaseModel):
+    """A quantile read from a histogram: at most `s` seconds; with `over`, more than `s`."""
+
+    s: float
+    over: bool = False
+
+
+class StatsEfficiency(BaseModel):
+    spend_usd: float
+    avg_cost_usd: (
+        float | None
+    )  # per answer, cached ones included; None before the first
+    cache_hit_rate: float | None  # cached answers among the answers to questions
+    tokens_in: int
+    tokens_out: int
+
+
+class StatsSpeed(BaseModel):
+    # a request's duration, from its admission; a 429 rate_limited has none (no trace)
+    p50: Bound | None
+    p95: Bound | None
+    avg_ttft_s: float | None  # to the first token of a streamed answer
+    avg_model_s: float | None  # one model call
+    avg_embed_s: float | None  # the three parts of one search_corpus call
+    avg_retrieve_s: float | None
+    avg_rerank_s: float | None
+
+
+class StatsReliability(BaseModel):
+    # questions and reviews that reached the admission, refused ones included (a 429
+    # rate_limited too); a refused key (401) and a body that does not fit (422) never do
+    requests: int
+    answered: int  # of them, ended with an answer (200)
+    server_failures: (
+        int  # of them, a 500 or a 503 other than busy and provider_unavailable
+    )
+    provider_errors: int  # model calls that failed after their retries
+    model_retries: int  # attempts past the first, of the calls that returned
+    degraded: dict[str, int]  # outage decisions: partial, cached, unavailable
+    circuit: Literal["closed", "open"]
+    stops: dict[str, int]  # answers by stop reason
+    not_found: int  # answers after searches that found nothing relevant
+
+
+class StatsLimits(BaseModel):
+    guardrail_blocks: int
+    rejections: dict[str, int]  # rate_limited, budget_exhausted, busy
+    # of the caller's key, today; None: never read since the process started (a failed read
+    # after a good one keeps the share of that one)
+    budget_used_share: float | None
+    budget_used_share_total: float | None  # of the service's daily cap over all keys
+    runs_running: int
+    runs_waiting: int
+    jobs_queued: int
+    jobs_running: int
+
+
+class Stats(BaseModel):
+    """`GET /v1/stats`: the counters of `/metrics` since the process started (patch 40.18)."""
+
+    efficiency: StatsEfficiency
+    speed: StatsSpeed
+    reliability: StatsReliability
+    limits: StatsLimits
 
 
 def _one_shown_line(value: str) -> str:

@@ -130,8 +130,8 @@ async def _budget_shares(res: Resources) -> dict[str, float]:
     return shares
 
 
-@router.get("/metrics")
-async def metrics(res: ResourcesDep) -> Response:
+async def read_gauges(res: Resources) -> None:
+    """Set the gauges from the state they show; `/metrics` and `/v1/stats` call it first."""
     jobs = res.jobs
     res.metrics.set_gauges(
         running=res.slots.running,
@@ -142,4 +142,9 @@ async def metrics(res: ResourcesDep) -> Response:
         and await circuit_of(res).is_open(now=time.time()),
         budget_shares=await _budget_shares(res),
     )
+
+
+@router.get("/metrics")
+async def metrics(res: ResourcesDep) -> Response:
+    await read_gauges(res)
     return Response(res.metrics.render(), media_type=CONTENT_TYPE_LATEST)

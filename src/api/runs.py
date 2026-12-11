@@ -78,8 +78,14 @@ from src.api.guardrails.output import (
 from src.api.guardrails.pii import Masker
 from src.api.limits import check_rate, reserve, settle
 from src.api.logs import request_log
-from src.api.metrics import Metrics
-from src.api.schemas import AskResponse, PendingApproval, Source, Usage
+from src.api.metrics import Metrics, stage_times
+from src.api.schemas import (
+    AskResponse,
+    PendingApproval,
+    Source,
+    StageTime,
+    Usage,
+)
 from src.api.seed import SEED_DIR, apply_seed, load_seed, seed_hash
 from src.api.settings import Settings
 from src.rag.index import Index
@@ -788,6 +794,17 @@ def _usage(trace: RequestTrace, steps: int) -> Usage:
     )
 
 
+def _stages(trace: RequestTrace) -> list[StageTime]:
+    """Where the request's time went so far, by stage, and `total` up to now (patch 40.18).
+
+    The trace's own `total` stage is written when the request closes, after the response is
+    built; this one ends where the answer is ready, a few milliseconds earlier.
+    """
+    times = stage_times(trace.line["stages"])
+    times["total"] = trace._offset_ms()
+    return [StageTime(name=name, ms=ms) for name, ms in times.items()]
+
+
 # the answer cache (spec §8) -------------------------------------------------------------------------
 #
 # A Redis error in the cache is logged and the request goes on without it: the limits fail closed,
@@ -927,6 +944,9 @@ def _unmasked(adm: Admission, response: AskResponse) -> AskResponse:
     return response.model_copy(
         update={
             "answer": unmask(response.answer),
+            # every answer leaves through here, so this is the one place that names its stages:
+            # a cached answer gets those of the request that read it, never the stored run's
+            "stages": _stages(adm.trace),
             "pending_approvals": [
                 p.model_copy(update={"summary": unmask(p.summary)})
                 for p in response.pending_approvals
