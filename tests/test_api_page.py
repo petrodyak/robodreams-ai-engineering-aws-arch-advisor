@@ -919,21 +919,47 @@ send().then(() => process.stdout.write(JSON.stringify(order)));
     assert json.loads(_run("async function send()", script)) == ["save:", "stream"]
 
 
+DECISION_HEADS = (
+    "function decisionDetails(a)",
+    "function decisionLine(id, a)",
+    "async function decide(id, decision, reason, buttons)",
+)
+
+
+# patch 40.21: the line says what the decision did (the finding written, the reason given); it
+# said "approval #3: approved (recorded)" and, for a rejection, "rejected (rejected)"
 @node
-def test_the_outcome_of_a_decision_is_kept_with_the_turns_it_stands_under():
+@pytest.mark.parametrize(
+    ("answer", "line"),
+    [
+        (
+            {"status": "approved", "outcome": "recorded", "finding_id": 7},
+            "approval #3: approved — finding #7 (recorded)",
+        ),
+        (
+            {"status": "approved", "outcome": "already_open", "finding_id": 7},
+            "approval #3: approved — finding #7 (already open)",
+        ),
+        (
+            {"status": "rejected", "outcome": "rejected", "reason": "rebuilt daily"},
+            "approval #3: rejected — reason: “rebuilt daily”",
+        ),
+    ],
+)
+def test_the_outcome_of_a_decision_is_kept_with_the_turns_it_stands_under(answer, line):
     script = """
 const nodes = {};
 const $ = (id) => (nodes[id] ??= { textContent: "" });
 const order = [];
-async function call() { return { status: "approved", outcome: "recorded" }; }
+async function call() { return JSON.parse(process.argv[1]); }
 function step(text) { order.push(text); }
 function saveKept() { order.push("save"); }
 function loadApprovals() { order.push("load"); }
 function showError() { order.push("error"); }
 decide(3, "approve", undefined, []).then(() => process.stdout.write(JSON.stringify(order)));
 """
-    out = _run("async function decide(id, decision, reason, buttons)", script)
-    assert json.loads(out) == ["approval #3: approved (recorded)", "save", "load"]
+    out = _run(DECISION_HEADS, script, json.dumps(answer))
+    assert json.loads(out) == [line, "save", "load"]
 
 
 def test_a_result_is_kept_in_the_tab_and_nowhere_longer():
@@ -1398,3 +1424,199 @@ def test_a_result_without_stages_hides_the_block_and_draws_no_bar():
     assert (
         _drawn({"stages": [{"name": "cache", "ms": 3}]})["summary"] == "time by stage"
     )
+
+
+# patch 40.21: the history of decisions --------------------------------------------------------
+
+HISTORY_HEADS = (
+    "function decisionDetails(a)",
+    "function localTime(iso)",
+    "function historyRow(a)",
+)
+APPROVED = {
+    "id": 1,
+    "status": "approved",
+    "architecture_id": "lakehouse-iceberg",
+    "best_practice": "REL09-BP01",
+    "pillar": "Reliability",
+    "severity": "high",
+    "summary": "No backup plan for the Iceberg tables.",
+    "decided_at": "2026-12-11T14:32:05.123456+00:00",
+    "decided_by": "demo",
+    "reason": None,
+    "finding_id": 7,
+    "outcome": "reopened",
+}
+REJECTED = {
+    **APPROVED,
+    "id": 2,
+    "status": "rejected",
+    "best_practice": "SEC02-BP01",
+    "decided_at": "2026-12-11T09:05:00+00:00",
+    "reason": "the tables are rebuilt from the raw zone",
+    "finding_id": None,
+    "outcome": "rejected",
+}
+
+
+# a Date that reads at most three digits of a fraction, as the standard promises and no more
+STRICT_DATE = """
+const LaxDate = Date;
+globalThis.Date = class extends LaxDate {
+  constructor(...args) {
+    if (typeof args[0] === "string" && /\\.\\d{4,}/.test(args[0])) super(NaN);
+    else super(...args);
+  }
+};
+"""
+
+
+def _history_row(a: dict, tz: str = "UTC") -> dict:
+    # the reader's time zone is the test's: UTC by default, so the time is the service's own
+    call = (
+        STRICT_DATE
+        + f'process.env.TZ = "{tz}";'
+        + "process.stdout.write(JSON.stringify(historyRow(JSON.parse(process.argv[1]))));"
+    )
+    return json.loads(_run(HISTORY_HEADS, call, json.dumps(a)))
+
+
+def test_the_approvals_have_a_history_button_and_a_window_closed_at_first():
+    html = PAGE.read_text(encoding="utf-8")
+    section = html[html.index('<section id="approvals">') : html.index("</section>")]
+    assert '<button id="history-open">History</button>' in section
+    window = re.search(r'<dialog id="history"[^>]*>', html)
+    assert window and " open" not in window.group(
+        0
+    )  # a dialog is shown by showModal only
+    assert 'id="history-close"' in html and 'id="history-rows"' in html
+    assert '$("history").showModal()' in _function(html, "function openHistory()")
+
+
+def test_the_history_asks_for_the_statuses_and_the_limit_of_the_route():
+    from src.api.routes import approvals as route
+
+    html = PAGE.read_text(encoding="utf-8")
+    window = html[html.index('<dialog id="history"') : html.index("</dialog>")]
+    options = re.findall(r'<option value="([a-z]+)">', window)
+    assert options[0] == "decided" and set(options) == set(route.DECIDED)
+    assert f"const HISTORY_LIMIT = {route.HISTORY_LIMIT};" in html
+    load = _function(html, "async function loadHistory()")
+    assert "call(`/v1/approvals?status=${encodeURIComponent(filter)}`)" in load
+
+
+@node
+def test_an_approved_row_names_the_finding_it_wrote_and_when():
+    assert _history_row(APPROVED) == {
+        "id": "#1",
+        "decision": "approved",
+        "finding": "lakehouse-iceberg · REL09-BP01",
+        "summary": "No backup plan for the Iceberg tables.",
+        "severity": "high · Reliability",
+        "decided": "2026-12-11 14:32",
+        "by": "by demo",
+        "details": "finding #7 (reopened)",
+    }
+
+
+@node
+def test_the_time_of_a_decision_is_in_the_readers_time_zone():
+    # review of patch 40.21, M5: under UTC a time read as UTC passes too
+    assert _history_row(APPROVED, tz="Europe/Kyiv")["decided"] == "2026-12-11 16:32"
+    assert (
+        _history_row(APPROVED, tz="America/New_York")["decided"] == "2026-12-11 09:32"
+    )
+
+
+@node
+def test_a_time_with_microseconds_is_read_by_a_date_that_reads_three_digits():
+    # review, M7: the service sends six digits of a fraction; a Date is promised three. The
+    # tests above run under STRICT_DATE, so this one checks the stand-in itself refuses six
+    out = _run(
+        (),
+        STRICT_DATE
+        + 'process.stdout.write(String(isNaN(new Date("2026-12-11T14:32:05.123456+00:00"))));',
+    )
+    assert out == "true"
+    assert (
+        _history_row({**APPROVED, "decided_at": "2026-12-11T14:32:05+00:00"})["decided"]
+        == "2026-12-11 14:32"
+    )
+
+
+@node
+def test_an_open_history_is_read_again_after_a_decision():
+    # review, M1: a decision that lands after the window read its list
+    script = """
+const nodes = { history: { open: process.argv[1] === "open" } };
+const $ = (id) => (nodes[id] ??= { textContent: "" });
+const order = [];
+async function call() { return { status: "approved", outcome: "recorded", finding_id: 1 }; }
+function step() {}
+function saveKept() {}
+function loadApprovals() { order.push("approvals"); }
+function loadHistory() { order.push("history"); }
+function showError() { order.push("error"); }
+decide(1, "approve", undefined, []).then(() => process.stdout.write(JSON.stringify(order)));
+"""
+    assert json.loads(_run(DECISION_HEADS, script, "open")) == ["approvals", "history"]
+    assert json.loads(_run(DECISION_HEADS, script, "closed")) == ["approvals"]
+
+
+@node
+def test_a_new_read_of_the_history_clears_the_rows_of_the_last_one():
+    # review, M2: the rows of "approved" do not stand under "rejected" while it loads
+    script = """
+const nodes = {};
+const $ = (id) => (nodes[id] ??= { textContent: "", value: "rejected",
+  rows: ["old"], replaceChildren() { this.rows = []; } });
+let historySeq = 0;
+const seen = [];
+async function call() {
+  seen.push({ rows: $("history-rows").rows.length, note: $("history-note").textContent });
+  return [];
+}
+function drawHistory() {}
+function showError() {}
+loadHistory().then(() => process.stdout.write(JSON.stringify(seen)));
+"""
+    out = _run("async function loadHistory()", script)
+    assert json.loads(out) == [{"rows": 0, "note": "loading…"}]
+
+
+@node
+def test_a_rejected_row_names_its_reason():
+    row = _history_row(REJECTED)
+    assert (row["decision"], row["decided"], row["details"]) == (
+        "rejected",
+        "2026-12-11 09:05",
+        "reason: “the tables are rebuilt from the raw zone”",
+    )
+
+
+@node
+def test_a_decision_without_a_time_has_a_dash_not_a_wrong_date():
+    row = _history_row({**APPROVED, "decided_at": None, "decided_by": None})
+    assert (row["decided"], row["by"]) == ("—", "")
+
+
+@node
+@pytest.mark.parametrize(
+    ("count", "filter", "note"),
+    [
+        (0, "decided", "nothing decided yet"),
+        (0, "approved", "no approved decision yet"),
+        (1, "rejected", "1 rejected decision, the last first"),
+        (3, "decided", "3 decisions, the last first"),
+        # a full list says how many it may hold, not that older ones exist (review, M3)
+        (200, "decided", "the last 200 decisions (the list holds at most 200)"),
+    ],
+)
+def test_the_note_under_the_history_counts_what_it_lists(count, filter, note):
+    # the page's own limit is pinned to the route's by the test above
+    call = (
+        "const HISTORY_LIMIT = 200;"
+        "process.stdout.write(historyNote(Number(process.argv[1]), process.argv[2]));"
+    )
+    out = _run("function historyNote(count, filter)", call, str(count), filter)
+    assert out == note

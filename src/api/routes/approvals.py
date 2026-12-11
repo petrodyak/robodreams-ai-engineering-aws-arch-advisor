@@ -1,5 +1,9 @@
 """`GET /v1/approvals` and `POST /v1/approvals/{id}`: a person decides a proposed finding (spec §3, §9).
 
+`GET /v1/approvals` lists the pending approvals; with `?status=approved`, `rejected` or `decided`
+(both) it lists the decisions instead, the last one first, at most `HISTORY_LIMIT` of them: the
+history of the page (patch 40.21). Without the parameter the answer is what it always was.
+
 Any key of the team decides (in demo mode, the page's key too). An approval of another team is 404,
 as one that does not exist: a caller learns nothing of another team's queue. A second decision
 returns the first one with 200. A decision that changes the approval raises the team's state version,
@@ -14,6 +18,7 @@ and a stored mask has no number (`<EMAIL>`), so a later request's own `<EMAIL_1>
 """
 
 from datetime import UTC, date, datetime
+from typing import Literal
 
 from fastapi import APIRouter
 from redis.exceptions import RedisError
@@ -29,11 +34,25 @@ from src.api.schemas import Decision
 
 router = APIRouter()
 
+# the most decisions one list holds: far more than a demo makes, few enough for one page
+HISTORY_LIMIT = 200
+DECIDED = {
+    "approved": ("approved",),
+    "rejected": ("rejected",),
+    "decided": ("approved", "rejected"),
+}
+
 
 @router.get("/approvals")
-async def pending_approvals(caller: CallerDep, res: ResourcesDep) -> list[Approval]:
+async def list_approvals(
+    caller: CallerDep,
+    res: ResourcesDep,
+    status: Literal["pending", "approved", "rejected", "decided"] = "pending",
+) -> list[Approval]:
     team = await res.teams.get(caller.team)
-    return team.approvals.pending()
+    if status == "pending":
+        return team.approvals.pending()
+    return team.approvals.decided(DECIDED[status], limit=HISTORY_LIMIT)
 
 
 @router.post("/approvals/{approval_id}")

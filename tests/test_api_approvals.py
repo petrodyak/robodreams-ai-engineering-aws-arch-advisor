@@ -3,6 +3,8 @@
 import sqlite3
 from datetime import UTC, datetime
 
+import pytest
+
 from src.agent.findings import Proposal
 from src.agent.store import SCHEMA_VERSION, Store
 from src.api.approvals import ApprovalStore
@@ -132,6 +134,92 @@ def test_an_unknown_approval_is_none(tmp_path):
     store = ApprovalStore(tmp_path / "t.approvals.db")
     assert store.get(99) is None
     store.close()
+
+
+def _decided_store(tmp_path) -> ApprovalStore:
+    """Three decisions made at 12:01, 12:03 and 12:02, and one proposal still pending."""
+    store = ApprovalStore(tmp_path / "t.approvals.db")
+    for minute, practice, status in (
+        (1, "REL09-BP01", "approved"),
+        (3, "SEC02-BP01", "rejected"),
+        (2, "COST01-BP01", "approved"),
+    ):
+        a = store.add(
+            proposal(best_practice=practice), key_name="demo", trace_id="tr", now=NOW
+        )
+        store.decide(
+            a.id,
+            status,
+            by="pay-ci",
+            reason="not ours" if status == "rejected" else None,
+            finding_id=None if status == "rejected" else a.id,
+            outcome="rejected" if status == "rejected" else "recorded",
+            now=NOW.replace(minute=minute),
+        )
+    store.add(
+        proposal(best_practice="OPS01-BP01"), key_name="demo", trace_id="tr", now=NOW
+    )
+    return store
+
+
+def test_decided_lists_the_decisions_the_last_first_and_no_pending_one(tmp_path):
+    # patch 40.21: the history of the page
+    store = _decided_store(tmp_path)
+    every = store.decided(limit=10)
+    assert [(a.best_practice, a.status) for a in every] == [
+        ("SEC02-BP01", "rejected"),
+        ("COST01-BP01", "approved"),
+        ("REL09-BP01", "approved"),
+    ]
+    assert (
+        every[0].decided_at == NOW.replace(minute=3) and every[0].reason == "not ours"
+    )
+    approved = store.decided(("approved",), limit=10)
+    assert [a.best_practice for a in approved] == ["COST01-BP01", "REL09-BP01"]
+    assert [a.best_practice for a in store.decided(("rejected",), limit=10)] == [
+        "SEC02-BP01"
+    ]
+    assert [a.best_practice for a in store.pending()] == ["OPS01-BP01"]
+    store.close()
+
+
+def test_decided_holds_at_most_its_limit_the_last_ones(tmp_path):
+    store = _decided_store(tmp_path)
+    assert [a.best_practice for a in store.decided(limit=2)] == [
+        "SEC02-BP01",
+        "COST01-BP01",
+    ]
+    store.close()
+
+
+def test_decisions_of_one_moment_are_listed_by_id_the_later_first(tmp_path):
+    store = ApprovalStore(tmp_path / "t.approvals.db")
+    for practice in ("REL09-BP01", "SEC02-BP01"):
+        a = store.add(
+            proposal(best_practice=practice), key_name="d", trace_id="t", now=NOW
+        )
+        store.decide(
+            a.id,
+            "approved",
+            by="d",
+            reason=None,
+            finding_id=1,
+            outcome="recorded",
+            now=NOW,
+        )
+    assert [a.id for a in store.decided(limit=10)] == [2, 1]
+    store.close()
+
+
+def test_decided_of_a_team_without_proposals_is_empty_and_makes_no_file(tmp_path):
+    path = tmp_path / "t.approvals.db"
+    assert ApprovalStore(path).decided(limit=10) == [] and not path.exists()
+
+
+@pytest.mark.parametrize("statuses", [(), ("pending",), ("approved", "pending")])
+def test_decided_never_lists_pending_rows(tmp_path, statuses):
+    with pytest.raises(ValueError):
+        ApprovalStore(tmp_path / "t.approvals.db").decided(statuses, limit=10)
 
 
 def test_a_team_without_proposals_has_no_approvals_file(tmp_path):

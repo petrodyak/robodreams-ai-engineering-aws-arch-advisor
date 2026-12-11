@@ -165,6 +165,27 @@ class ApprovalStore:
         ).fetchall()
         return [Approval(**dict(r)) for r in rows]
 
+    def decided(
+        self, statuses: tuple[Status, ...] = ("approved", "rejected"), *, limit: int
+    ) -> list[Approval]:
+        """The decided rows of `statuses`, the last decision first, at most `limit` (patch 40.21).
+
+        The history a person reads on the page: what was approved or rejected, when and by whom.
+        Ties of `decided_at` (one ISO string, so one microsecond) are broken by id, the later first.
+        """
+        if not statuses or "pending" in statuses:
+            raise ValueError(f"decided rows are approved or rejected, not {statuses!r}")
+        conn = self._reader()
+        if conn is None:
+            return []
+        marks = ", ".join("?" * len(statuses))
+        rows = conn.execute(
+            f"SELECT * FROM approvals WHERE status IN ({marks}) "
+            "ORDER BY decided_at DESC, id DESC LIMIT ?",
+            (*statuses, limit),
+        ).fetchall()
+        return [Approval(**dict(r)) for r in rows]
+
     def decide(
         self,
         approval_id: int,

@@ -92,7 +92,8 @@ GET  /v1/jobs/{id}       → 200 JSON    queued | running | done | failed
 GET  /v1/architectures   → 200 JSON    the architectures of the caller's team (id, name, updated)
 GET  /v1/architectures/{id} → 200 JSON one architecture of the caller's team (patch 40.12)
 PUT  /v1/architectures/{id} → 201 | 200 JSON add an architecture of the team, or change an added one (patch 40.13)
-GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team
+GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team; ?status=approved | rejected |
+                                       decided: its decisions instead, the last first, at most 200 (patch 40.21)
 POST /v1/approvals/{id}  → 200 JSON    {"decision": "approve" | "reject", "reason": "…"}
 GET  /v1/stats           → 200 JSON    the counters of /metrics since the start, as sums and shares (patch 40.18)
 GET  /healthz            → 200 | 503   ready, or still loading the index
@@ -775,9 +776,10 @@ on a blue-grey page), set in each file's `<style>` block; they do not follow a d
 │                                  rerank · 395 ms ▬             │
 │ cost $0.004 · 3 model calls · trace 7f3a… · cached: no         │
 │ tools: get_architecture, search_corpus ×3     (live)           │
-│ ▸ approval #3: approved (recorded)                (a decision) │
+│ ▸ approval #3: approved — finding #7 (recorded)   (a decision) │
 │ ─────────────────────────────────────────────────────────── │
-│ Pending approvals: REL09-BP01 high "…"   [Approve] [Reject]    │
+│ Pending approvals                                   [History]  │
+│ REL09-BP01 high "…"                      [Approve] [Reject]    │
 │ ─────────────────────────────────────────────────────────── │
 │ Service since start                                 [Refresh]  │
 │ EFFICIENCY  spend · avg cost · cache hit rate · tokens         │
@@ -786,6 +788,15 @@ on a blue-grey page), set in each file's `<style>` block; they do not follow a d
 │ SAFETY AND LIMITS  blocks · refusals · budget · runs · jobs    │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+`History` (patch 40.21) opens a modal window over the page with the team's decisions from
+`GET /v1/approvals?status=…`, the last first: the number, approved or rejected, the architecture
+and best practice with the summary, the severity and pillar, the time of the decision in the
+reader's time zone with the key that made it, and what it did (the finding it wrote, or the reason
+of a rejection). A filter shows all, the approved or the rejected ones; the window is read again
+on every open and every change of the filter, and is closed by `Close` or Esc. The line under the
+turns after a decision says the same: `approval #3: approved — finding #7 (recorded)`,
+`approval #4: rejected — reason: “…”`.
 
 It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
 written with `textContent`, never as HTML. The list of architectures comes from an endpoint that

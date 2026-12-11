@@ -75,6 +75,63 @@ def test_the_list_holds_the_pending_approvals_of_the_callers_team(tmp_path):
     ]
 
 
+def test_the_history_lists_the_teams_decisions_the_last_first(tmp_path):
+    # patch 40.21: ?status= lists the decisions; without it the list is the pending one
+    first = propose(tmp_path)
+    second = propose(tmp_path, best_practice="SEC02-BP01")
+    waiting = propose(tmp_path, best_practice="COST01-BP01")
+    # the demo key's team has a decision of its own (review of patch 40.21, M6)
+    theirs = propose(tmp_path, team="data-platform", best_practice="OPS08-BP04")
+    with app_client(tmp_path) as (c, _a):
+        c.post(f"/v1/approvals/{theirs}", json=APPROVE, headers=DEMO_KEY)
+        c.post(f"/v1/approvals/{first}", json=APPROVE, headers=KEY)
+        c.post(f"/v1/approvals/{second}", json=REJECT, headers=KEY)
+        listed = {
+            status: c.get(f"/v1/approvals?status={status}", headers=KEY).json()
+            for status in ("decided", "approved", "rejected", "pending")
+        }
+        default = c.get("/v1/approvals", headers=KEY).json()
+        others = c.get("/v1/approvals?status=decided", headers=DEMO_KEY).json()
+    assert [(a["id"], a["status"]) for a in listed["decided"]] == [
+        (second, "rejected"),
+        (first, "approved"),
+    ]
+    rejected = listed["decided"][0]
+    assert rejected["reason"] == REJECT["reason"] and rejected["decided_by"] == "pay-ci"
+    assert rejected["decided_at"] is not None
+    approved = listed["decided"][1]
+    assert approved["outcome"] == "recorded" and approved["finding_id"] is not None
+    assert [a["id"] for a in listed["approved"]] == [first]
+    assert [a["id"] for a in listed["rejected"]] == [second]
+    assert (
+        [a["id"] for a in listed["pending"]] == [waiting] == [a["id"] for a in default]
+    )
+    # another team's key sees its own decision only, none of this team's
+    assert [(a["best_practice"], a["decided_by"]) for a in others] == [
+        ("OPS08-BP04", "demo")
+    ]
+
+
+def test_the_history_holds_at_most_its_limit(tmp_path, monkeypatch):
+    from src.api.routes import approvals as route
+
+    monkeypatch.setattr(route, "HISTORY_LIMIT", 1)
+    first = propose(tmp_path)
+    second = propose(tmp_path, best_practice="SEC02-BP01")
+    with app_client(tmp_path) as (c, _a):
+        for a in (first, second):
+            c.post(f"/v1/approvals/{a}", json=APPROVE, headers=KEY)
+        listed = c.get("/v1/approvals?status=decided", headers=KEY).json()
+    assert [a["id"] for a in listed] == [second]
+
+
+@pytest.mark.parametrize("status", ["all", "Approved", ""])
+def test_an_unknown_status_of_the_list_is_422(tmp_path, status):
+    with app_client(tmp_path) as (c, _a):
+        r = c.get(f"/v1/approvals?status={status}", headers=KEY)
+    assert r.status_code == 422
+
+
 def test_approve_writes_the_finding_and_marks_the_approval(tmp_path):
     a = propose(tmp_path)
     with app_client(tmp_path) as (c, _a):
@@ -229,8 +286,9 @@ def test_the_approvals_need_a_key_when_demo_mode_is_off(tmp_path):
     a = propose(tmp_path)
     with app_client(tmp_path, demo=False) as (c, _a):
         listed = c.get("/v1/approvals")
+        history = c.get("/v1/approvals?status=decided")
         decided = c.post(f"/v1/approvals/{a}", json=APPROVE)
-    for r in (listed, decided):
+    for r in (listed, history, decided):
         assert r.status_code == 401 and r.json()["error"]["code"] == "missing_key"
     assert approvals(tmp_path).get(a).status == "pending"
 
