@@ -3,8 +3,8 @@
 The language of stage 1: turning one per-service PDF from the *AWS General Reference* into
 one structured record of that service's endpoints and quotas, and measuring how well two
 models do it. Terms here are concepts, not implementation details.
-Stage 2 (RAG, HW 2) and stage 3 (Agent, HW 3) have their own sections at the end: **RAG (stage 2)**
-and **Agent (stage 3)**.
+Stage 2 (RAG, HW 2), stage 3 (Agent, HW 3) and stage 4 (Service, HW 4) have their own sections at the
+end: **RAG (stage 2)**, **Agent (stage 3)** and **Service (stage 4)**.
 
 ## Data set
 
@@ -213,7 +213,8 @@ _Avoid_: issue, recommendation, Claim (a Claim is a statement of a stage-2 answe
 
 **Architecture Registry**:
 The folder `architectures/` in Git: one subfolder per Team, one JSON file per Architecture, read only by
-the MCP Server.
+the MCP Server. Since stage 4 (patch 40.13) the MCP Server of the Service also reads a second folder,
+of Added Architectures.
 _Avoid_: Findings Registry (that is where results are written), catalogue
 
 **Findings Registry**:
@@ -232,8 +233,9 @@ written without a person's yes. A line in the prompt is not a gate.
 _Avoid_: approval prompt, safety rule
 
 **Autonomy**:
-The gate's mode: `read_only` (never writes), `confirm` (the default: writes only after a yes) or `auto`
-(writes without asking; tests only).
+The gate's mode: `read_only` (never writes), `confirm` (the default: writes only after a yes), `auto`
+(writes without asking; tests only) or `queue` (the service's: a finding becomes an **Approval** that
+a person decides later; memory is not written).
 _Avoid_: permission level, mode
 
 **Tool**:
@@ -249,9 +251,10 @@ the HW 1 Golden Set, enforcing Team access in one place (ADR-0009).
 _Avoid_: API, backend, service
 
 **Stop Reason**:
-Why a request ended, written to every Trace as one of `answer`, `truncated`, `refusal`, `error` or a
-limit (`max_steps`, `max_tokens`, `max_usd`, `max_seconds`, `max_repeats`). The API's `end_turn` is
-recorded as `answer`.
+Why a request ended, written to every Trace as one of `answer`, `truncated`, `refusal`, `error`,
+`no_answer` or a limit (`max_steps`, `max_tokens`, `max_usd`, `max_seconds`, `max_repeats`). The API's
+`end_turn` is recorded as `answer`; a turn that ends with no tool call and no text, or for any other
+reason, is `no_answer` and is never shown as an answer.
 _Avoid_: exit code, status
 
 **Partial Result**:
@@ -259,11 +262,21 @@ The answer returned when a limit stops a request: what was found so far, and wha
 why. Never an invented completion.
 _Avoid_: truncated answer, timeout error
 
+**Recording Report**:
+The block the code appends to an answer after the Critic, built from the tool log: one line per
+`record_finding` call of the request (recorded, proposed as an Approval, not recorded and why, not
+run), or "nothing was recorded" when no Tool was called and either the user's message has a word
+of recording or the model's text says something was recorded. Only the code's words and checked
+ids are in it, one line per call. What the model writes about a write is never the only word on it
+(patch 34.1).
+_Avoid_: confirmation message, summary
+
 **Fault**:
 A failure injected by the `FAULTS=` wrapper (timeout, 503, 429, schema, duplicate) to test that the agent
 retries only read-only Tools, reports an unavailable service honestly and sees a format change.
-One Fault targets the model call and not a Tool: `429:model` fails the first two attempts of a
-request's first model call, so that a run shows the backoff of the model call.
+Two Faults target the model call and not a Tool: `429:model` fails the first two attempts of a
+request's first model call, so that a run shows the backoff of the model call; `503:model` fails every
+attempt of every model call, so that the Service shows what a client gets during a provider outage.
 _Avoid_: error, bug, chaos
 
 **Critic**:
@@ -302,7 +315,11 @@ _Avoid_: correction, instruction
 
 **Rejection**:
 Petro's `/reject <BP> <reason>` for one best practice of one Architecture version: the next Review of the
-same version does not raise it. Void when the Architecture's hash changes.
+same version does not raise it. Void when the Architecture's hash changes. It covers the gap, not the
+id: `record_finding` refuses the other best practices of the same pillar for that version unless the
+user's message asks to record and names the id (patch 34.1). A "no" at the `[y/N]` prompt is held
+the same way for the session until a later yes in that pillar, and is not a Rejection: nothing is
+stored.
 _Avoid_: dismissal, false positive
 
 **Episode**:
@@ -324,3 +341,85 @@ _Avoid_: Testset Item (the stage-2 question), test case
 A run of the task set with one feature turned off (`--fixed-rag`: search on every request; `--no-memory`)
 to show what that feature contributes.
 _Avoid_: experiment, variant
+
+## Service (stage 4)
+
+The language of stage 4: the stage-3 agent behind an HTTP service that several Clients call at once.
+A word of an earlier stage keeps its meaning; where a stage-4 word sounds similar, the entry says how
+they differ.
+
+**Service**:
+The HTTP application that runs the agent for its Clients and guards what each of them may spend, send
+and cause. Not an AWS service: the one a stage-1 document describes is always written **Target
+Service**, and "service" in a Service Document or a Service Quota keeps its stage-1 meaning.
+_Avoid_: API (the Service's surface, not the Service), backend, server
+
+**Client**:
+A program or a person that calls the Service. A Client is known to the Service only by its Key.
+_Avoid_: user (the person at the stage-3 chat), consumer
+
+**Key**:
+The secret a Client sends with every Request. A Key belongs to exactly one Team and exists in clear
+only in the environment of the Service.
+_Avoid_: token (a model token), password, credential
+
+**Key Name**:
+The public label of a Key (`demo`, `payments-ci`): the only form in which a Key appears in limits,
+logs, Traces and metrics.
+_Avoid_: key id, client id, user name
+
+**Request**:
+One HTTP call that runs the agent once. A Request with neither `new_conversation` nor
+`conversation_id` stands alone: it reads the Team's memory and carries no history of an earlier
+Request. One with either belongs to a **Conversation**.
+_Avoid_: session (a stage-3 chat of many turns), query (a stage-2 search string), call
+
+**Conversation**:
+A sequence of Requests of one Team that share one Session: its history, its source labels and the
+Architectures it read. Started with `new_conversation`, continued with its token.
+_Avoid_: chat (the stage-3 CLI), thread, session id (the number in the trace)
+
+**Job**:
+A Request that is accepted at once, runs in the background and is polled for its result; a Review is
+always a Job. The word has only this meaning: a stage-1 **Run** is never called a job.
+_Avoid_: task (an Agent Task of the evals), background request, worker
+
+**Approval**:
+A Finding the agent proposed over the Service and a person has not yet accepted or rejected. Accepting
+it writes the Finding; rejecting it records a Rejection. The Service's form of the Confirmation Gate.
+_Avoid_: confirmation (the `[y/N]` of the stage-3 chat), pending finding, request for review
+
+**Mask**:
+The placeholder that replaces one piece of personal data before the model, the Trace and the log see
+the text (`<PHONE_1>`); the same value gets the same Mask within a Request, and numbered on within a
+Conversation.
+_Avoid_: redaction, token, anonymised value
+
+**Degraded Answer**:
+An answer served while the model provider is unavailable, marked as such: an earlier answer to the
+same question, or, when the Request had already created an Approval, its Partial Result with that
+Approval. Never produced by another model.
+_Avoid_: fallback answer, cached answer (a cache hit while the provider works is not degraded)
+
+**Memory Seed**:
+The file in Git that holds a Team's Facts and Feedback Rules for the Service. Over the Service memory
+is read, never written.
+_Avoid_: fixture, default memory, profile
+
+**Sandbox Team**:
+The Team of the demo Key. At every start of the Service its Findings, Rejections and Approvals are
+emptied and its Facts and Feedback Rules are set from the Memory Seed, so what a visitor without a Key
+changed does not last. Its Added Architectures are moved away the same way.
+_Avoid_: demo team, test team, guest
+
+**Shipped Architecture**:
+An Architecture whose file is in the Architecture Registry in Git. The Service never writes it: a
+changed copy is saved as an Added Architecture under a new id.
+_Avoid_: built-in architecture, default architecture, original
+
+**Added Architecture**:
+An Architecture a person of the Team wrote over the Service (`PUT /v1/architectures/{id}`, patch
+40.13), kept in `var/api/architectures/<team>/` and never in Git. The MCP Server reads it after the
+Shipped Architectures, and a Review, an Approval and a Conversation treat it as any other
+Architecture. Its texts are stored with Masks.
+_Avoid_: custom architecture, user architecture, uploaded architecture

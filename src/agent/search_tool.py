@@ -17,8 +17,11 @@
   and neither the agent nor the HW 2 evals would start. The chunk vectors still come from the cache.
 """
 
+import copy
 import json
 import re
+import time
+from collections.abc import Callable
 from datetime import date
 from html import escape
 from pathlib import Path
@@ -49,9 +52,30 @@ _TAG = re.compile(r"<(/?)(document)", flags=re.IGNORECASE)
 NOTHING_FOUND = (
     "no documents matched; try another query or say the corpus does not cover it"
 )
+# HW 4 (spec §10): the line that ends a result whose hits a content check withheld from the model
+WITHHELD = "note: {n} source(s) withheld by a content check"
 # A Well-Architected best-practice id: 3-7 capital letters, two digits, -BP, two digits (spec §8;
 # 6-7 letters for the Generative AI and Machine Learning lenses, e.g. GENSEC01-BP01).
 BP_ID = re.compile(r"\b[A-Z]{3,7}\d{2}-BP\d{2}\b")
+
+
+class TimedHits(list):
+    """The hits of one search and how long its parts took (HW 4, spec §11)."""
+
+    def __init__(self, hits: list[Hit], *, timings_ms: dict[str, int]):
+        super().__init__(hits)
+        self.timings_ms = timings_ms
+
+
+def _timed(fn: Callable, spent: dict[str, float], part: str) -> Callable:
+    def wrapper(*args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            spent[part] += time.perf_counter() - started
+
+    return wrapper
 
 
 class SearchArgs(BaseModel):
@@ -174,8 +198,17 @@ class SearchTool:
         rag_cfg: RagConfig,
         relevance_threshold: float | None,
         supersedes: dict[str, str] | None = None,
+        # HW 4: a hit whose title, section path or text it names a family for is withheld (the
+        # service's injection check);
+        # None in the CLI and the evals, whose injection tasks measure the model itself (spec §10)
+        chunk_guard: Callable[[str], str | None] | None = None,
+        # HW 4: report the time of the search's parts in `data["timings_ms"]` (spec §11); off in
+        # the CLI and the evals, whose results keep the data of HW 3
+        timings: bool = False,
     ):
         self.index = index
+        self.chunk_guard = chunk_guard
+        self.timings = timings
         self.store = store
         self.session_id = session_id
         self.k = k
@@ -192,10 +225,33 @@ class SearchTool:
         self._sent.clear()
 
     def search(self, args: SearchArgs) -> list[Hit]:
-        """Runs in the worker thread: no SQLite here."""
+        """Runs in the worker thread: no SQLite here.
+
+        HW 4 (spec §11), with `timings` on: the hits come back as `TimedHits`, with the time of the query's embedding
+        and of the rerank. `src/rag/search.py` calls `index.embed_fn` and `index.rerank_fn` itself,
+        and one `Index` serves concurrent requests, so the shared object is never patched: the
+        search runs on a shallow copy whose two functions are wrapped with timers (the copy shares
+        the vectors, the BM25 index and the chunks). The retrieval is the rest of the time.
+        """
         filters = Filters(doc_types=args.doc_types, published_from=args.published_from)
-        return search(
-            self.index,
+        if not self.timings:
+            return search(
+                self.index,
+                args.query,
+                k=self.k,
+                mode="hybrid_rerank",
+                filters=filters,
+                candidates=self.rag_cfg.candidates,
+                rrf_k=self.rag_cfg.rrf_k,
+            )
+        spent = {"embed": 0.0, "rerank": 0.0}
+        index = copy.copy(self.index)
+        index.embed_fn = _timed(self.index.embed_fn, spent, "embed")
+        if self.index.rerank_fn is not None:
+            index.rerank_fn = _timed(self.index.rerank_fn, spent, "rerank")
+        started = time.perf_counter()
+        hits = search(
+            index,
             args.query,
             k=self.k,
             mode="hybrid_rerank",
@@ -203,9 +259,52 @@ class SearchTool:
             candidates=self.rag_cfg.candidates,
             rrf_k=self.rag_cfg.rrf_k,
         )
+        total = time.perf_counter() - started
+        embed, rerank = spent["embed"], spent["rerank"]
+        return TimedHits(
+            hits,
+            timings_ms={
+                "embed_ms": round(embed * 1000),
+                "retrieve_ms": round(max(total - embed - rerank, 0.0) * 1000),
+                "rerank_ms": round(rerank * 1000),
+            },
+        )
 
     def label(self, hits: list[Hit]) -> ToolOutcome:
-        """Runs on the main thread: gives each hit its session label and renders the result."""
+        """Runs on the main thread: gives each hit its session label and renders the result.
+
+        A hit the chunk check names gets no label and no text: the result ends with `WITHHELD`, and
+        `data["withheld"]` lists the chunk ids, so the trace records which ones.
+        """
+        timings = getattr(hits, "timings_ms", None)  # set by `search` (HW 4)
+        outcome = self._label(hits)
+        if timings is not None:
+            outcome.data = {**(outcome.data or {}), "timings_ms": timings}
+        return outcome
+
+    def _label(self, hits: list[Hit]) -> ToolOutcome:
+        withheld: list[str] = []
+        if self.chunk_guard is not None:
+            kept = []
+            for hit in hits:
+                # everything of the hit that `_render` shows the model: the title and the section
+                # are attributes of its tag, a line each here (review of 07.12)
+                c = hit.chunk
+                if (
+                    self.chunk_guard("\n".join([c.title, *c.section_path, c.text]))
+                    is None
+                ):
+                    kept.append(hit)
+                else:
+                    withheld.append(hit.chunk.chunk_id)
+            hits = kept
+        note = WITHHELD.format(n=len(withheld))
+        if not hits and withheld:
+            return ToolOutcome(
+                text=f"{NOTHING_FOUND}\n{note}",
+                is_error=False,
+                data={"labels": {}, "withheld": withheld},
+            )
         if not hits:
             return ToolOutcome(text=NOTHING_FOUND, is_error=False, data={"labels": {}})
         known = {
@@ -229,9 +328,11 @@ class SearchTool:
             self._sent.add(chunk_id)
         if new:
             self.store.add_labels(self.session_id, new)
-        return ToolOutcome(
-            text="\n".join(parts), is_error=False, data={"labels": labels}
-        )
+        data: dict = {"labels": labels}
+        if withheld:
+            parts.append(note)
+            data["withheld"] = withheld
+        return ToolOutcome(text="\n".join(parts), is_error=False, data=data)
 
     def _render(self, label: str, hit: Hit) -> str:
         c = hit.chunk

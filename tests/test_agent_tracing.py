@@ -122,6 +122,33 @@ def test_request_that_raises_still_writes_its_line(tmp_path: Path):
     assert "boom" in line["answer"]
 
 
+class ArgsSink:
+    """Records every sink call as (method, args)."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, tuple]] = []
+
+    def __getattr__(self, name):
+        def record(*args):
+            self.calls.append((name, args))
+
+        return record
+
+
+def test_set_question_replaces_it_in_the_line_and_the_pending_start(tmp_path: Path):
+    # HW 4, step 41: a follow-up's question is masked again after the trace is open
+    path = tmp_path / "chat.jsonl"
+    sink = ArgsSink()
+    with Tracer(path, langfuse=sink).request(1, "mail <EMAIL_1>", META) as t:
+        t.set_question("mail <EMAIL_2>")
+        t.model_call(turn("a"))  # opens the pending start
+        t.end(_result())
+    [line] = _lines(path)
+    assert line["question"] == "mail <EMAIL_2>"
+    [(_name, start)] = [c for c in sink.calls if c[0] == "start"]
+    assert start[2] == "mail <EMAIL_2>"
+
+
 class BrokenSink:
     def __getattr__(self, name):
         def fail(*_args, **_kwargs):
@@ -429,3 +456,91 @@ def test_any_trace_write_failure_still_closes_the_langfuse_trace(
     ):
         t.end(_result())
     assert sink.calls == ["start", "end"]
+
+
+def test_a_service_line_names_the_key_the_endpoint_and_the_job(tmp_path: Path):
+    """HW 4 (Task 31.4): the service puts the key's name, never the key, into its lines."""
+    path = tmp_path / "api.jsonl"
+    meta = {"key_name": "pay-ci", "endpoint": "/v1/ask", "job_id": None}
+    with Tracer(path).request(0, "q", meta) as t:
+        t.end(_result())
+    [line] = _lines(path)
+    assert set(line) == set(TRACE_KEYS)
+    assert (line["key_name"], line["endpoint"], line["job_id"]) == (
+        "pay-ci",
+        "/v1/ask",
+        None,
+    )
+
+
+def test_a_line_of_the_cli_has_the_service_keys_empty(tmp_path: Path):
+    path = tmp_path / "chat.jsonl"
+    with Tracer(path).request(1, "q", META) as t:
+        t.end(_result())
+    [line] = _lines(path)
+    assert (line["key_name"], line["endpoint"], line["job_id"]) == (None, None, None)
+
+
+def test_the_caller_may_give_the_trace_its_id(tmp_path: Path):
+    """The service decides a request's id when the request arrives (the X-Trace-Id header)."""
+    path = tmp_path / "api.jsonl"
+    with Tracer(path).request(0, "q", {"trace_id": "abc123"}) as t:
+        t.end(_result())
+    assert t.trace_id == "abc123" and _lines(path)[0]["trace_id"] == "abc123"
+
+
+def _two_requests(tracer: Tracer) -> None:
+    for _ in range(2):
+        with tracer.request(1, "q", META) as t:
+            t.end(_result())
+
+
+def test_the_cli_still_flushes_after_a_question(tmp_path: Path):
+    from src.agent.tracing import LangfuseSink, make_langfuse
+
+    client = FakeLangfuse()
+    sink = LangfuseSink(client, propagate=fake_propagate(client.log))
+    _two_requests(Tracer(tmp_path / "chat.jsonl", langfuse=sink))
+    assert client.flushed == 2
+    env = {"LANGFUSE_PUBLIC_KEY": "pk-lf-test", "LANGFUSE_SECRET_KEY": "sk-lf-test"}
+    assert make_langfuse(env, client_factory=lambda **_: client).flush_each is True
+    service = make_langfuse(env, client_factory=lambda **_: client, flush_each=False)
+    assert service.flush_each is False
+
+
+def test_flush_without_a_langfuse_sink_does_nothing(tmp_path: Path):
+    Tracer(tmp_path / "chat.jsonl").flush()
+
+
+def test_a_failed_flush_is_logged_not_raised(tmp_path: Path, caplog):
+    from src.agent.tracing import LangfuseSink
+
+    class Down(FakeLangfuse):
+        def flush(self):
+            raise ConnectionError("langfuse is down")
+
+    Tracer(tmp_path / "chat.jsonl", langfuse=LangfuseSink(Down())).flush()
+    assert "langfuse is down" in caplog.text
+
+
+def test_a_line_after_midnight_goes_to_the_next_file(tmp_path: Path):
+    """The service's trace is one file per UTC day, chosen when the line is written (P13)."""
+    clock = [datetime(2026, 12, 8, 23, 59, 58, tzinfo=UTC)]
+    tracer = Tracer(tmp_path / "api.jsonl", daily=True, now=lambda: clock[0])
+    with tracer.request(1, "before", META):
+        pass
+    clock[0] = datetime(2026, 12, 9, 0, 0, 2, tzinfo=UTC)
+    with tracer.request(2, "after", META):
+        pass
+    first = tmp_path / "api-2026-12-08.jsonl"
+    second = tmp_path / "api-2026-12-09.jsonl"
+    assert json.loads(first.read_text())["question"] == "before"
+    assert json.loads(second.read_text())["question"] == "after"
+    assert not (tmp_path / "api.jsonl").exists()
+
+
+def test_without_daily_the_file_is_exactly_the_path_given(tmp_path: Path):
+    path = tmp_path / "api.jsonl"
+    with Tracer(path).request(1, "q", META):
+        pass
+    assert path.exists() and [p.name for p in tmp_path.iterdir()] == ["api.jsonl"]

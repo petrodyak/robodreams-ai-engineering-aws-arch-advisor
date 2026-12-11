@@ -10,6 +10,8 @@ from src.mcp_server.registry import (
     REGISTRY,
     Architecture,
     InvalidArchitecture,
+    find_file,
+    list_roots,
     list_team,
     load_architecture,
     owner_of,
@@ -189,3 +191,112 @@ def test_team_folder_that_is_a_link_is_refused(tmp_path: Path):
     # the real folder still owns the file; the link is nobody's team
     assert owner_of(root, "payments-core") == "payments"
     assert resolve_path(root, "payments", "payments-core").is_file()
+
+
+# two roots (patch 40.13): the shipped registry, then the folder the API writes ------------------
+
+PAYMENTS = json.loads(
+    (REGISTRY / "payments" / "payments-core.json").read_text(encoding="utf-8")
+)
+
+
+def _write(root: Path, team: str, arch_id: str, **fields) -> Path:
+    folder = root / team
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{arch_id}.json"
+    path.write_text(
+        json.dumps({**PAYMENTS, "id": arch_id, "team": team, **fields}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _ids(rows: list[dict]) -> list[str]:
+    return [r["architecture_id"] for r in rows]
+
+
+def test_find_file_prefers_the_first_root(tmp_path):
+    shipped, added = tmp_path / "shipped", tmp_path / "added"
+    first = _write(shipped, "payments", "my-arch")
+    _write(added, "payments", "my-arch")
+    assert find_file([shipped, added], "payments", "my-arch") == first.resolve()
+
+
+def test_find_file_reads_the_second_root(tmp_path):
+    shipped, added = tmp_path / "shipped", tmp_path / "added"
+    (shipped / "payments").mkdir(parents=True)
+    second = _write(added, "payments", "my-arch")
+    assert find_file([shipped, added], "payments", "my-arch") == second.resolve()
+    assert find_file([shipped, added], "payments", "no-such-arch") is None
+
+
+def test_find_file_refuses_a_bad_id(tmp_path):
+    with pytest.raises(ValueError):
+        find_file([tmp_path / "shipped", tmp_path / "added"], "payments", "../x")
+
+
+def test_list_roots_is_the_first_roots_rows_then_the_seconds(tmp_path):
+    shipped, added = tmp_path / "shipped", tmp_path / "added"
+    _write(shipped, "payments", "b-arch")
+    _write(shipped, "payments", "a-arch")
+    _write(added, "payments", "0-arch")
+    rows, broken = list_roots([shipped, added], "payments")
+    assert _ids(rows) == ["a-arch", "b-arch", "0-arch"] and broken == []
+
+
+def test_list_roots_drops_an_id_the_first_root_has(tmp_path):
+    shipped, added = tmp_path / "shipped", tmp_path / "added"
+    _write(shipped, "payments", "my-arch", name="shipped one")
+    _write(added, "payments", "my-arch", name="added one")
+    rows, broken = list_roots([shipped, added], "payments")
+    assert [(r["architecture_id"], r["name"]) for r in rows] == [
+        ("my-arch", "shipped one")
+    ]
+    assert broken == []
+
+
+def test_list_roots_with_one_root_is_list_team():
+    assert list_roots([REGISTRY], "data-platform") == list_team(
+        REGISTRY, "data-platform"
+    )
+
+
+def test_a_root_without_the_teams_folder_is_empty(tmp_path):
+    assert list_roots([REGISTRY, tmp_path], "payments") == list_team(
+        REGISTRY, "payments"
+    )
+
+
+def test_a_broken_added_file_does_not_hide_the_others(tmp_path):  # Review Focus 3
+    shipped, added = tmp_path / "shipped", tmp_path / "added"
+    (shipped / "payments").mkdir(parents=True)
+    _write(added, "payments", "ok-arch")
+    (added / "payments" / "bad-json.json").write_text("{", encoding="utf-8")
+    other = _write(added, "payments", "other-team")
+    other.write_text(
+        json.dumps({**PAYMENTS, "id": "other-team", "team": "x-team"}),
+        encoding="utf-8",
+    )
+    rows, broken = list_roots([shipped, added], "payments")
+    assert _ids(rows) == ["ok-arch"]
+    assert broken == ["bad-json.json", "other-team.json"]
+
+
+def test_a_linked_file_in_the_added_folder_is_unreadable(tmp_path):  # Review Focus 2
+    shipped, added = tmp_path / "shipped", tmp_path / "added"
+    (shipped / "payments").mkdir(parents=True)
+    outside = _write(tmp_path / "outside", "payments", "leak-arch")
+    (added / "payments").mkdir(parents=True)
+    (added / "payments" / "leak-arch.json").symlink_to(outside)
+    rows, broken = list_roots([shipped, added], "payments")
+    assert rows == [] and broken == ["leak-arch.json"]
+    try:
+        found = find_file([shipped, added], "payments", "leak-arch")
+    except ValueError:
+        found = None
+    assert found is None
+
+
+def test_a_prev_folder_is_no_team(tmp_path):
+    with pytest.raises(ValueError):
+        team_dir(tmp_path, "data-platform.prev")

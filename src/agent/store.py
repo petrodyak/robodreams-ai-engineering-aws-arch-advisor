@@ -1,7 +1,8 @@
 """The agent's state in one SQLite database (spec §11, D14, ADR-0012).
 
-Every table of spec §11 is created here once, so later steps add methods, not migrations. The
-database carries its schema version in `PRAGMA user_version` (patch 25.1): the first change of a
+The tables of spec §11 are created in `DDL`. A new table goes in `DDL_CONVERSATIONS`, an
+`IF NOT EXISTS` script run on every open, so an older file gets it without a bump. The database
+carries its schema version in `PRAGMA user_version` (patch 25.1): only a change of an existing
 table bumps `SCHEMA_VERSION` and adds its `ALTER` here, and a file of another version is refused
 with one message, not with an `OperationalError` in the middle of a request. The store
 holds one connection, owned by the thread that opened it (the main thread): `sqlite3` refuses a call
@@ -103,6 +104,21 @@ CREATE TABLE IF NOT EXISTS scores (
 """
 # episodes and scores carry a session id but no foreign key: they outlive the purge of their session.
 
+# Added in step 41; runs on every open (see the module docstring for the rule).
+DDL_CONVERSATIONS = """
+CREATE TABLE IF NOT EXISTS conversations (
+    token       TEXT PRIMARY KEY,
+    session_id  INTEGER NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS session_architectures (
+    session_id         INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    architecture_id    TEXT NOT NULL,
+    architecture_hash  TEXT NOT NULL,
+    seq                INTEGER NOT NULL,
+    PRIMARY KEY (session_id, architecture_id)
+);
+"""
+
 
 class StoredMessage(BaseModel):
     role: Role
@@ -148,9 +164,12 @@ class Store:
             )
         self._conn.execute("PRAGMA foreign_keys = ON")
         if found == 0:
-            # a new file, or one of before the stamp; a stamped file is opened without a write
+            # a new file, or one of before the stamp: the tables of version 1 and the stamp. A
+            # stamped file gets no write here; `DDL_CONVERSATIONS` below writes only when one of
+            # its tables is missing (a file of before step 41, on its first open)
             self._conn.executescript(DDL)
             self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._conn.executescript(DDL_CONVERSATIONS)
 
     def close(self) -> None:
         self._conn.close()
@@ -212,6 +231,107 @@ class Store:
                 (cutoff.isoformat(timespec="seconds"),),
             )
         return cur.rowcount
+
+    # conversations and the architectures a session read (step 41) -----------------------------
+
+    def add_conversation(self, token: str, session_id: int) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO conversations (token, session_id) VALUES (?, ?)",
+                (token, session_id),
+            )
+
+    def conversation_session(self, token: str) -> int | None:
+        row = self._conn.execute(
+            "SELECT session_id FROM conversations WHERE token = ?", (token,)
+        ).fetchone()
+        return None if row is None else int(row["session_id"])
+
+    def exchanges(self, session_id: int) -> int:
+        """The number of stored user messages: one per question asked."""
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM messages WHERE session_id = ? AND role = 'user'",
+            (session_id,),
+        ).fetchone()
+        return int(row["n"])
+
+    def _last_exchange(self, session_id: int, trace_id: str) -> tuple[int, int] | None:
+        """The ids (question, answer) of the session's last exchange when the request `trace_id`
+        stored it; None when the last rows are not that exchange."""
+        rows = self._conn.execute(
+            "SELECT id, role, meta FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 2",
+            (session_id,),
+        ).fetchall()
+        if len(rows) != 2:
+            return None
+        answer, question = rows
+        if (answer["role"], question["role"]) != ("assistant", "user"):
+            return None
+        if json.loads(answer["meta"]).get("trace_id") != trace_id:
+            return None
+        return int(question["id"]), int(answer["id"])
+
+    def drop_exchange(self, session_id: int, trace_id: str) -> bool:
+        """Delete the last exchange when the request `trace_id` stored it (a follow-up of the
+        service whose answer the client never got, step 41); True when it was deleted."""
+        ids = self._last_exchange(session_id, trace_id)
+        if ids is None:
+            return False
+        with self._conn:
+            self._conn.execute("DELETE FROM messages WHERE id IN (?, ?)", ids)
+        return True
+
+    def set_answer(self, session_id: int, trace_id: str, text: str) -> bool:
+        """Replace the stored answer of the last exchange when the request `trace_id` stored it
+        (the service stores the answer its client got, step 41); True when it was replaced."""
+        ids = self._last_exchange(session_id, trace_id)
+        if ids is None:
+            return False
+        with self._conn:
+            self._conn.execute(
+                "UPDATE messages SET text = ? WHERE id = ?", (text, ids[1])
+            )
+        return True
+
+    def note_architecture(
+        self, session_id: int, architecture_id: str, architecture_hash: str
+    ) -> None:
+        """Record a read; one statement, so a read again moves it to the end (largest `seq`)."""
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO session_architectures"
+                " (session_id, architecture_id, architecture_hash, seq)"
+                " VALUES (?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1"
+                " FROM session_architectures WHERE session_id = ?))"
+                " ON CONFLICT (session_id, architecture_id) DO UPDATE SET"
+                " architecture_hash = excluded.architecture_hash,"
+                " seq = (SELECT COALESCE(MAX(seq), 0) + 1"
+                " FROM session_architectures WHERE session_id = ?)",
+                (
+                    session_id,
+                    architecture_id,
+                    architecture_hash,
+                    session_id,
+                    session_id,
+                ),
+            )
+
+    def architectures(self, session_id: int) -> dict[str, str]:
+        """id -> hash in the order read; the one read last is last."""
+        rows = self._conn.execute(
+            "SELECT architecture_id, architecture_hash FROM session_architectures"
+            " WHERE session_id = ? ORDER BY seq",
+            (session_id,),
+        ).fetchall()
+        return {r["architecture_id"]: r["architecture_hash"] for r in rows}
+
+    def forget_architecture(self, session_id: int, architecture_id: str) -> None:
+        with self._conn:
+            self._conn.execute(
+                "DELETE FROM session_architectures"
+                " WHERE session_id = ? AND architecture_id = ?",
+                (session_id, architecture_id),
+            )
 
     # session labels (spec §10) -----------------------------------------------------------------
 

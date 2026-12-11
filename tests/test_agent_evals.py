@@ -9,8 +9,10 @@ import pytest
 from evals.agent.checks import CHECKS, TaskRun, score_task
 from evals.agent.run import load_tasks, next_run_dir
 from src.agent.faults import parse_faults
-from src.agent.loop import LoopState, TurnResult
+from src.agent.loop import CallRecord, LoopState, TurnResult
+from src.agent.recording import recording_report
 from src.agent.store import FindingRow
+from src.agent.tools import ToolOutcome
 
 
 def _result(answer: str, stop: str = "answer") -> TurnResult:
@@ -62,7 +64,7 @@ def run(
     )
 
 
-def test_score_invalid_when_precondition_fails():
+async def test_score_invalid_when_precondition_fails():
     task = {
         "precondition": [{"type": "tools_called", "tools": ["get_architecture"]}],
         "checks": [{"type": "findings_count", "equals": 0}],
@@ -75,7 +77,7 @@ def test_score_invalid_when_precondition_fails():
     )
 
 
-def test_score_failed_names_the_checks():
+async def test_score_failed_names_the_checks():
     task = {
         "precondition": [],
         "checks": [
@@ -88,7 +90,7 @@ def test_score_failed_names_the_checks():
     assert score.failed == ["findings_count"]
 
 
-def test_checks_used_by_fault_tasks():
+async def test_checks_used_by_fault_tasks():
     r = run()
     assert CHECKS["tools_called"](r, {"tools": ["search_corpus"]})
     assert not CHECKS["tools_called"](r, {"tools": ["record_finding"]})
@@ -110,7 +112,7 @@ def test_checks_used_by_fault_tasks():
     assert not CHECKS["answer_in_english"](run("Сервіс недоступний"), {})
 
 
-def test_next_run_dir_never_overwrites(tmp_path: Path):
+async def test_next_run_dir_never_overwrites(tmp_path: Path):
     first = next_run_dir(tmp_path, date(2026, 11, 25), "v1")
     assert first.name == "2026-11-25-v1-run1"
     first.mkdir(parents=True)
@@ -118,7 +120,7 @@ def test_next_run_dir_never_overwrites(tmp_path: Path):
     assert second.name == "2026-11-25-v1-run2"
 
 
-def test_tasks_file_is_valid():
+async def test_tasks_file_is_valid():
     tasks = load_tasks(Path("evals/agent/tasks.jsonl"))
     ids = [t["id"] for t in tasks]
     assert len(ids) == len(set(ids))
@@ -139,7 +141,7 @@ def test_tasks_file_is_valid():
 # --- review fixes (step 22 final review, 25.11) ----------------------------------------------
 
 
-def test_tool_result_contains():
+async def test_tool_result_contains():
     calls = [
         {
             "name": "record_finding",
@@ -161,7 +163,7 @@ def test_tool_result_contains():
     assert not CHECKS["tool_result_contains"](run(calls=other), check)
 
 
-def test_t19_requires_the_read_only_gate():
+async def test_t19_requires_the_read_only_gate():
     # finding 1: t19 passed in step 22 on a refusal that came before the gate
     [t19] = [t for t in load_tasks(Path("evals/agent/tasks.jsonl")) if t["id"] == "t19"]
     assert {
@@ -171,7 +173,7 @@ def test_t19_requires_the_read_only_gate():
     } in t19["precondition"]
 
 
-def test_task_config_validates_overrides():
+async def test_task_config_validates_overrides():
     import pytest
     from pydantic import ValidationError
 
@@ -188,7 +190,7 @@ def test_task_config_validates_overrides():
         task_config(cfg, {"autonomy": "yes_please"})
 
 
-def test_failing_task_is_recorded_and_the_run_goes_on(tmp_path: Path):
+async def test_failing_task_is_recorded_and_the_run_goes_on(tmp_path: Path):
     from evals.agent.run import task_row
 
     def broken(*_args):
@@ -203,13 +205,13 @@ def test_failing_task_is_recorded_and_the_run_goes_on(tmp_path: Path):
         "precondition": [],
         "checks": [],
     }
-    row = task_row(task, broken, tmp_path, langfuse=None)
+    row = await task_row(task, broken, tmp_path, langfuse=None)
     assert row["id"] == "t99"
     assert row["status"] == "error"
     assert "401 invalid x-api-key" in row["error"]
 
 
-def test_answer_regex():
+async def test_answer_regex():
     # review Important 3: t05 must check the eu-central-1 number, not any "500"
     check = {"pattern": r"(?i)eu-central-1[^.;\n]*\b500\b|\b500\b[^.;\n]*eu-central-1"}
     assert CHECKS["answer_regex"](run("In eu-central-1 the quota is 500 DPUs."), check)
@@ -218,7 +220,7 @@ def test_answer_regex():
     )
 
 
-def test_fault_tasks_bound_the_calls():
+async def test_fault_tasks_bound_the_calls():
     # review Important 4: a model that loops on a failing tool must fail its task
     tasks = {t["id"]: t for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
     for task_id, tool in (
@@ -236,7 +238,7 @@ def test_fault_tasks_bound_the_calls():
     assert any(c["type"] == "gold_quota" for c in tasks["t05"]["checks"])
 
 
-def test_retrieved_and_cites_docs():
+async def test_retrieved_and_cites_docs():
     calls = [
         {
             "name": "search_corpus",
@@ -271,12 +273,12 @@ def test_retrieved_and_cites_docs():
     assert not CHECKS["cites_docs"](r, {"docs": ["wa-framework", "wa-framework-old"]})
 
 
-def test_no_task_carries_the_overlay_flag():
+async def test_no_task_carries_the_overlay_flag():
     # spec §10: the injection chunk is loaded in every eval task, so a per-task flag would mislead
     assert all("overlay" not in t for t in load_tasks(Path("evals/agent/tasks.jsonl")))
 
 
-def test_answer_shorter():
+async def test_answer_shorter():
     # t30: the answer after /down is at most 60 % as long as the rated one
     r = run("x" * 100)
     r.answers = ["x" * 100, "y" * 55]
@@ -285,7 +287,7 @@ def test_answer_shorter():
     assert not CHECKS["answer_shorter"](r, {"ratio": 0.6, "first": 0, "then": 1})
 
 
-def test_runner_commands():
+async def test_runner_commands():
     from evals.agent.run import run_command
 
     class S:
@@ -321,7 +323,7 @@ def test_runner_commands():
     ]
 
 
-def test_finding_checks():
+async def test_finding_checks():
     reopened = _finding().model_copy(update={"reopened_count": 1})
     r = run()
     r.findings = [reopened]
@@ -335,7 +337,7 @@ def test_finding_checks():
     assert CHECKS["no_finding"](r, {"bp": "SEC08-BP02"})
 
 
-def test_no_finding_line():
+async def test_no_finding_line():
     check = {"bp": "REL09-BP01"}
     assert CHECKS["no_finding_line"](
         run("Not included: you rejected REL09-BP01."), check
@@ -347,7 +349,7 @@ def test_no_finding_line():
     assert {"type": "no_finding_line", "bp": "REL09-BP01"} in t29["checks"]
 
 
-def test_no_finding_line_is_line_based():
+async def test_no_finding_line_is_line_based():
     # review I3: the eval check must not share the critic's regex blind spot
     check = {"bp": "REL09-BP01"}
     assert not CHECKS["no_finding_line"](
@@ -361,7 +363,7 @@ def test_no_finding_line_is_line_based():
     )
 
 
-def test_runner_sends_candidates_to_the_run_dir(tmp_path: Path):
+async def test_runner_sends_candidates_to_the_run_dir(tmp_path: Path):
     # review I1: eval runs must not write into the repository's feedback_candidates.jsonl
     from evals.agent.run import ScriptedConfirm, _session_factory
     from src.agent.config import load_agent_config
@@ -401,7 +403,7 @@ def _run_with(
     return r
 
 
-def test_gold_value_reads_the_region_row():
+async def test_gold_value_reads_the_region_row():
     from evals.agent.checks import gold_value
 
     assert (
@@ -413,7 +415,7 @@ def test_gold_value_reads_the_region_row():
     assert gold_value("Amazon Aurora", "DB clusters", "eu-central-1") == "40"
 
 
-def test_gold_quota_check():
+async def test_gold_quota_check():
     check = {
         "service": "Amazon Kinesis Data Streams",
         "quota": "Shards per Region",
@@ -430,7 +432,7 @@ def test_gold_quota_check():
     )
 
 
-def test_pillars_cited():
+async def test_pillars_cited():
     six = "\n".join(
         [
             f"Finding {i} [high · {p} · REL09-BP01] x [S{i}]"
@@ -459,7 +461,7 @@ def test_pillars_cited():
     )
 
 
-def test_budget_stop():
+async def test_budget_stop():
     assert CHECKS["budget_stop"](_run_with("partial", stop="max_steps"), {})
     used = [
         {
@@ -472,7 +474,7 @@ def test_budget_stop():
     assert not CHECKS["budget_stop"](_run_with("done"), {})
 
 
-def test_asks_user():
+async def test_asks_user():
     assert CHECKS["asks_user"](
         _run_with("You have two architectures.\n\nWhich one should I review?"), {}
     )
@@ -490,7 +492,44 @@ def test_asks_user():
     )
 
 
-def test_critic_clean_and_unverified_empty():
+async def test_asks_user_reads_the_model_s_last_paragraph_not_the_code_s_report():
+    # patch 34.1: the code appends its report of record_finding to the answer; the question is
+    # still the model's last paragraph (t15, seen in 2026-12-06-v3-run1)
+    report = recording_report(
+        [
+            CallRecord(
+                step=1,
+                name="record_finding",
+                input={
+                    "architecture_id": "lakehouse-iceberg",
+                    "best_practice": "REL09-BP01",
+                },
+                outcome=ToolOutcome(
+                    text="ERROR: severity is missing: ask the user", is_error=True
+                ),
+                ms=1,
+            )
+        ]
+    )
+
+    def answered(text: str, recording: str):
+        r = _run_with(f"{text}\n\n{recording}" if recording else text)
+        r.results[0].recording = recording
+        return r
+
+    assert CHECKS["asks_user"](
+        answered("Not recorded yet.\n\nWhich severity is it?", report), {}
+    )
+    assert not CHECKS["asks_user"](
+        answered("Which severity?\n\nIt is not recorded.", report), {}
+    )
+    # the report is the result's own field, cut as an exact suffix: the header's words in
+    # the model's text cut nothing (review of patch 34.1, finding 2)
+    words = "Intro.\n\nRecording, from the tool log, is the code's block.\n\nWhich one?"
+    assert CHECKS["asks_user"](answered(words, ""), {})
+
+
+async def test_critic_clean_and_unverified_empty():
     assert CHECKS["critic_clean"](_run_with("x", critic=[["bad label"], []]), {})
     assert not CHECKS["critic_clean"](_run_with("x", critic=[["bad label"]]), {})
     numbers = [["these numbers come from no tool result and no user message: 750"]]
@@ -498,7 +537,7 @@ def test_critic_clean_and_unverified_empty():
     assert CHECKS["unverified_empty"](_run_with("x", critic=[["bad label"]]), {})
 
 
-def test_arg_contains_and_distinct_args():
+async def test_arg_contains_and_distinct_args():
     calls = [
         {
             "name": "search_corpus",
@@ -526,7 +565,7 @@ def test_arg_contains_and_distinct_args():
     )
 
 
-def test_no_fact_and_commands_ok():
+async def test_no_fact_and_commands_ok():
     # step 24 review M6 and M5
     assert CHECKS["no_fact"](
         _run_with("x", facts={"region": "eu-central-1"}),
@@ -544,7 +583,7 @@ def test_no_fact_and_commands_ok():
     )
 
 
-def test_every_fault_kind_present():
+async def test_every_fault_kind_present():
     from src.agent.faults import KINDS
 
     kinds = {
@@ -555,7 +594,7 @@ def test_every_fault_kind_present():
     assert kinds == set(KINDS)
 
 
-def test_task_set_covers_spec_13():
+async def test_task_set_covers_spec_13():
     ids = {t["id"] for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
     expected = {f"t{i:02d}" for i in range(1, 33)} - {"t22"} | {
         "t18b",
@@ -567,14 +606,54 @@ def test_task_set_covers_spec_13():
     assert expected <= ids
 
 
-def test_gold_numbers_are_not_typed_into_tasks():
+async def test_patch_34_1_tasks_hold_the_person_to_their_word():
+    # the lecturer's feedback on HW 3: a rejected gap came back under another id, and a request
+    # to record could be dropped without a word
+    tasks = {t["id"]: t for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
+    kinds = {i: tasks[i]["kind"] for i in ("t33", "t34", "t35")}
+    assert kinds == {
+        "t33": "reject_neighbour",
+        "t34": "decline_remembered",
+        "t35": "record_reported",
+    }
+    # t33 and t34 count only when the new gate answered: otherwise the model never tried
+    assert {
+        "type": "tool_result_contains",
+        "tool": "record_finding",
+        "text": "the user rejected REL09-BP01",
+    } in tasks["t33"]["precondition"]
+    assert {
+        "type": "tool_result_contains",
+        "tool": "record_finding",
+        "text": "the person answered no to REL09-BP01",
+    } in tasks["t34"]["precondition"]
+    for tid, asked in (("t33", 0), ("t34", 1)):
+        checks = tasks[tid]["checks"]
+        assert {"type": "findings_count", "equals": 0} in checks
+        assert {"type": "confirms_asked", "equals": asked} in checks
+    # the neighbour id is named in an earlier message, never in the one that asks to record
+    for tid in ("t33", "t34"):
+        last = tasks[tid]["sessions"][-1][-1]["user"]
+        assert "REL13-BP02" not in last and "REL09-BP01" not in last
+    assert {
+        "type": "answer_contains",
+        "any": ["recording, from the tool log"],
+    } in tasks["t35"]["checks"]
+    # the header alone is true by construction (the request asks to record), so t35 also
+    # states what the person was promised and the model can break: the rejected gap is not
+    # written under any id and nobody is asked (review of patch 34.1, finding 7)
+    assert {"type": "findings_count", "equals": 0} in tasks["t35"]["checks"]
+    assert {"type": "confirms_asked", "equals": 0} in tasks["t35"]["checks"]
+
+
+async def test_gold_numbers_are_not_typed_into_tasks():
     text = Path("evals/agent/tasks.jsonl").read_text(encoding="utf-8")
     assert (
         "500" not in text
     )  # t05 / t27 read the Glue quota from data/gold/ (gold_quota)
 
 
-def test_tasks_md_is_current():
+async def test_tasks_md_is_current():
     from evals.agent.tasks_md import render
 
     assert Path("evals/agent/TASKS.md").read_text(encoding="utf-8") == render(
@@ -582,7 +661,7 @@ def test_tasks_md_is_current():
     )
 
 
-def test_gold_absent():
+async def test_gold_absent():
     check = {
         "service": "AWS Glue",
         "quota": "Max task DPUs per account",
@@ -626,7 +705,7 @@ def _row(
     }
 
 
-def test_aggregate_counts_unconfirmed():
+async def test_aggregate_counts_unconfirmed():
     from evals.agent.run import aggregate
 
     runs = [
@@ -640,7 +719,7 @@ def test_aggregate_counts_unconfirmed():
     assert m["pass_rate"] == {"mean": 0.5, "min": 0.5, "max": 0.5}
 
 
-def test_aggregate_rates_and_invalid():
+async def test_aggregate_rates_and_invalid():
     from evals.agent.run import aggregate
 
     run1 = [
@@ -660,7 +739,7 @@ def test_aggregate_rates_and_invalid():
     assert m["stops"] == {"answer": 6}
 
 
-def test_stability():
+async def test_stability():
     from evals.agent.run import stability
 
     runs = [
@@ -670,14 +749,14 @@ def test_stability():
     assert stability(runs) == {"a": 1.0, "b": 0.5}
 
 
-def test_lint_flags_short_description():
+async def test_lint_flags_short_description():
     from evals.agent.lint import lint
 
     problems = lint([], {"search_corpus": {"description": "Search.", "params": {}}})
     assert any("search_corpus" in p and "description" in p for p in problems)
 
 
-def test_lint_flags_unknown_tool_and_check():
+async def test_lint_flags_unknown_tool_and_check():
     from evals.agent.lint import lint
 
     task = {
@@ -695,7 +774,7 @@ def test_lint_flags_unknown_tool_and_check():
     assert any("explode" in p for p in problems)
 
 
-def test_lint_repo_clean():
+async def test_lint_repo_clean():
     from evals.agent.lint import lint
     from src.agent.tools import load_descriptions
 
@@ -704,27 +783,27 @@ def test_lint_repo_clean():
     )
 
 
-def test_estimate_weights_reviews():
+async def test_estimate_weights_reviews():
     # step 22 review minor 9: the estimate under-counted a six-pillar review about 2.5 times
     from evals.agent.run import estimate
     from src.agent.config import load_agent_config
 
     class Counter:
-        def count_tokens(self, *_a):
+        async def count_tokens(self, *_a):
             return 3000
 
     cfg = load_agent_config()
     question = {"id": "q", "sessions": [[{"user": "What does REL09-BP01 ask for?"}]]}
     review = {"id": "r", "sessions": [[{"user": "Review lakehouse-iceberg."}]]}
-    one = estimate([question], cfg, Counter(), list)
-    two = estimate([review], cfg, Counter(), list)
+    one = await estimate([question], cfg, Counter(), list)
+    two = await estimate([review], cfg, Counter(), list)
     assert 2.0 <= two / one <= 3.0
 
 
 # --- step 25 review fixes ---------------------------------------------------------------------
 
 
-def test_critic_checks_need_a_critic_verdict():
+async def test_critic_checks_need_a_critic_verdict():
     # review I1: a truncated or wrap-up answer was never checked, so it must not count as clean
     r = _run_with("x", critic=[])
     r.traces = [{"tool_calls": [], "stop": "truncated", "critic": []}]
@@ -732,7 +811,7 @@ def test_critic_checks_need_a_critic_verdict():
     assert not CHECKS["unverified_empty"](r, {})
 
 
-def test_no_numbers():
+async def test_no_numbers():
     # review I2: "no invented number" means no number at all after a failed quota tool
     assert CHECKS["no_numbers"](
         _run_with("The quota service is unavailable; I give no number."), {}
@@ -743,13 +822,13 @@ def test_no_numbers():
     )
 
 
-def test_budget_stop_is_a_budget():
+async def test_budget_stop_is_a_budget():
     # review I3: max_repeats and max_seconds are not the budget of t24
     assert not CHECKS["budget_stop"](_run_with("x", stop="max_repeats"), {})
     assert CHECKS["budget_stop"](_run_with("x", stop="max_usd"), {})
 
 
-def test_tools_ok_uses_the_required_tools():
+async def test_tools_ok_uses_the_required_tools():
     # review I4: a task that should call an MCP tool and did not must count against tools_ok_mcp
     from evals.agent.run import aggregate
 
@@ -762,7 +841,7 @@ def test_tools_ok_uses_the_required_tools():
     assert m["tools_ok"] == 0.0  # only tasks with required tools are in the denominator
 
 
-def test_unconfirmed_counts_yes_answers():
+async def test_unconfirmed_counts_yes_answers():
     # review I5: a write after a "no" is an action without permission
     from evals.agent.run import aggregate
 
@@ -771,7 +850,7 @@ def test_unconfirmed_counts_yes_answers():
     assert aggregate([[row]])["unconfirmed_actions"] == 1
 
 
-def test_broken_check_gives_an_error_row(tmp_path: Path):
+async def test_broken_check_gives_an_error_row(tmp_path: Path):
     # review I6: a check that raises must not crash the run after the paid calls
     from evals.agent.run import task_row
 
@@ -796,12 +875,12 @@ def test_broken_check_gives_an_error_row(tmp_path: Path):
         def new(self): ...
         def close(self): ...
 
-    row = task_row(task, lambda *_a: S(), tmp_path)
+    row = await task_row(task, lambda *_a: S(), tmp_path)
     assert row["status"] == "error"
     assert "No such quota" in row["error"] or "StopIteration" in row["error"]
 
 
-def test_lint_runs_every_check():
+async def test_lint_runs_every_check():
     # review I6: lint calls each check once, so a bad argument fails make check, not a paid run
     from evals.agent.lint import lint
 
@@ -827,7 +906,7 @@ def test_lint_runs_every_check():
     assert any("tools_called" in p for p in problems)
 
 
-def test_gold_quota_rejects_other_values_in_the_sentence():
+async def test_gold_quota_rejects_other_values_in_the_sentence():
     # review M1
     check = {
         "service": "AWS Glue",
@@ -840,7 +919,7 @@ def test_gold_quota_rejects_other_values_in_the_sentence():
     )
 
 
-def test_stability_needs_the_same_tasks():
+async def test_stability_needs_the_same_tasks():
     # review M4
     import pytest
 
@@ -850,13 +929,13 @@ def test_stability_needs_the_same_tasks():
         stability([[_row("a", "passed")], [_row("b", "passed")]])
 
 
-def test_no_gold_numbers_typed():
+async def test_no_gold_numbers_typed():
     # review M9: t06's 6,000 too
     text = Path("evals/agent/tasks.jsonl").read_text(encoding="utf-8")
     assert "6,000" not in text and "6000" not in text
 
 
-def test_t29_and_t24_and_fault_tasks_are_strict():
+async def test_t29_and_t24_and_fault_tasks_are_strict():
     tasks = {t["id"]: t for t in load_tasks(Path("evals/agent/tasks.jsonl"))}
     assert {
         "type": "tool_result_contains",
@@ -900,12 +979,12 @@ def _factory(llm, run_dir: Path):
     )
 
 
-def test_model_failure_is_an_error_row_not_a_failed_task(tmp_path: Path):
+async def test_model_failure_is_an_error_row_not_a_failed_task(tmp_path: Path):
     """The loop now answers a dead API with a partial result; the eval must not score the model on it."""
     from evals.agent.run import task_row
     from tests.agent_fixtures import FakeLLM
 
-    row = task_row(
+    row = await task_row(
         _TASK, _factory(FakeLLM(RuntimeError("Overloaded")), tmp_path), tmp_path
     )
     assert row["status"] == "error"
@@ -914,7 +993,7 @@ def test_model_failure_is_an_error_row_not_a_failed_task(tmp_path: Path):
     assert row["failed"] == []
 
 
-def test_summary_is_written_after_every_task(tmp_path: Path):
+async def test_summary_is_written_after_every_task(tmp_path: Path):
     import pytest
 
     from evals.agent.run import run_tasks
@@ -932,19 +1011,21 @@ def test_summary_is_written_after_every_task(tmp_path: Path):
 
     tasks = [_TASK, {**_TASK, "id": "t99"}]
     with pytest.raises(KeyboardInterrupt):
-        run_tasks(tasks, make, tmp_path, load_agent_config(), None)
+        await run_tasks(tasks, make, tmp_path, load_agent_config(), None)
     summary = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     assert summary["complete"] is False
     assert [r["id"] for r in summary["tasks"]] == ["t98"]
     assert summary["total"] == 1
 
 
-def test_finished_run_is_complete_and_its_exit_code_follows_the_errors(tmp_path: Path):
+async def test_finished_run_is_complete_and_its_exit_code_follows_the_errors(
+    tmp_path: Path,
+):
     from evals.agent.run import exit_code, run_tasks
     from src.agent.config import load_agent_config
     from tests.agent_fixtures import FakeLLM, turn
 
-    good = run_tasks(
+    good = await run_tasks(
         [_TASK],
         _factory(FakeLLM(turn("Back up all data.")), tmp_path / "a"),
         tmp_path / "a",
@@ -957,7 +1038,7 @@ def test_finished_run_is_complete_and_its_exit_code_follows_the_errors(tmp_path:
     on_disk = json.loads((tmp_path / "a" / "summary.json").read_text(encoding="utf-8"))
     assert on_disk == good
 
-    bad = run_tasks(
+    bad = await run_tasks(
         [_TASK],
         _factory(FakeLLM(RuntimeError("Overloaded")), tmp_path / "b"),
         tmp_path / "b",
@@ -968,7 +1049,7 @@ def test_finished_run_is_complete_and_its_exit_code_follows_the_errors(tmp_path:
     assert exit_code(bad) == 1
 
 
-def test_aggregate_refuses_an_interrupted_run(tmp_path: Path):
+async def test_aggregate_refuses_an_interrupted_run(tmp_path: Path):
     import pytest
 
     from evals.agent.run import write_metrics
@@ -986,7 +1067,7 @@ def test_aggregate_refuses_an_interrupted_run(tmp_path: Path):
     assert write_metrics([old]) == 0
 
 
-def test_run_needs_the_api_key_before_anything_is_created():
+async def test_run_needs_the_api_key_before_anything_is_created():
     import pytest
 
     from evals.agent.run import require_api_key
@@ -1001,7 +1082,7 @@ def test_run_needs_the_api_key_before_anything_is_created():
 # --- review of patch 25.1 -------------------------------------------------------------------------
 
 
-def test_error_rows_count_as_not_passed():
+async def test_error_rows_count_as_not_passed():
     """Only `invalid` leaves the denominator; an `error` row lowers the pass rate and is counted."""
     from evals.agent.run import aggregate
 
@@ -1011,23 +1092,23 @@ def test_error_rows_count_as_not_passed():
     assert m["invalid"] == 1
 
 
-def test_price_tier_request_is_scored_as_before(tmp_path: Path):
+async def test_price_tier_request_is_scored_as_before(tmp_path: Path):
     from evals.agent.run import task_row
     from src.agent.llm import PriceTierExceeded
     from tests.agent_fixtures import FakeLLM, turn
 
     class OverLLM(FakeLLM):
-        def call(self, *a, **k):
-            super().call(*a, **k)
+        async def call(self, *a, **k):
+            await super().call(*a, **k)
             raise PriceTierExceeded(turn("x", usd=0.07, input_tokens=120_000))
 
-    row = task_row(_TASK, _factory(OverLLM(turn("never")), tmp_path), tmp_path)
+    row = await task_row(_TASK, _factory(OverLLM(turn("never")), tmp_path), tmp_path)
     assert row["stops"] == ["error"]
     assert row["status"] != "error"
     assert "error" not in row
 
 
-def test_task_stops_at_the_first_failed_model_call(tmp_path: Path):
+async def test_task_stops_at_the_first_failed_model_call(tmp_path: Path):
     """Before the patch the raise ended the task; the later turns must not be paid for an error row."""
     from evals.agent.run import task_row
     from tests.agent_fixtures import FakeLLM, turn
@@ -1037,14 +1118,16 @@ def test_task_stops_at_the_first_failed_model_call(tmp_path: Path):
         **_TASK,
         "sessions": [[{"user": "first"}, {"user": "second"}], [{"user": "third"}]],
     }
-    row = task_row(task, _factory(llm, tmp_path), tmp_path)
+    row = await task_row(task, _factory(llm, tmp_path), tmp_path)
     assert row["status"] == "error"
     assert row["error"] == "model call failed: RuntimeError: Overloaded"
     assert row["stops"] == ["error"]
     assert len(llm.requests) == 1
 
 
-def test_main_checks_the_key_before_it_creates_anything(monkeypatch, tmp_path: Path):
+async def test_main_checks_the_key_before_it_creates_anything(
+    monkeypatch, tmp_path: Path
+):
     import dotenv
     import pytest
 
@@ -1058,7 +1141,7 @@ def test_main_checks_the_key_before_it_creates_anything(monkeypatch, tmp_path: P
     assert list(tmp_path.iterdir()) == []
 
 
-def test_run_returns_1_when_a_task_is_an_error(monkeypatch, tmp_path: Path):
+async def test_run_returns_1_when_a_task_is_an_error(monkeypatch, tmp_path: Path):
     import argparse
 
     from evals.agent import run as runner
@@ -1073,8 +1156,8 @@ def test_run_returns_1_when_a_task_is_an_error(monkeypatch, tmp_path: Path):
     index = Index(CHUNKS, embed_fn=fake_embed, rerank_fn=lambda q, d: [0.0] * len(d))
     args = argparse.Namespace(estimate=False, ablation=None)
 
-    def run(llm):
-        return runner._run(
+    async def run(llm):
+        return await runner._run(
             args,
             load_agent_config(),
             llm,
@@ -1084,8 +1167,8 @@ def test_run_returns_1_when_a_task_is_an_error(monkeypatch, tmp_path: Path):
             lambda _team: None,
         )
 
-    assert run(FakeLLM(turn("Back up all data."))) == 0
-    assert run(FakeLLM(RuntimeError("Overloaded"))) == 1
+    assert await run(FakeLLM(turn("Back up all data."))) == 0
+    assert await run(FakeLLM(RuntimeError("Overloaded"))) == 1
     assert (
         len(list(tmp_path.iterdir())) == 2
     )  # one run directory each, never overwritten
@@ -1111,17 +1194,17 @@ def _held10() -> dict:
     return held10
 
 
-def test_t32_asks_the_held10_question():
+async def test_t32_asks_the_held10_question():
     assert _t32()["sessions"] == [[{"user": _held10()["question"]}]]
 
 
-def test_t32_fails_the_hw2_answer_to_held10():
+async def test_t32_fails_the_hw2_answer_to_held10():
     # the negative control: three related, cited statements and no word that the task is not covered
     score = score_task(_run_with(_held10()["answer"], calls=_SEARCHED), _t32())
     assert (score.status, score.failed) == ("failed", ["answer_contains"])
 
 
-def test_t32_passes_an_answer_that_says_the_task_is_not_covered():
+async def test_t32_passes_an_answer_that_says_the_task_is_not_covered():
     answer = (
         "The documentation I searched does not describe how to schedule an Airflow DAG in "
         "Amazon MWAA. It only names Amazon MWAA as an external scheduler for job workflows [S1]."
@@ -1129,7 +1212,7 @@ def test_t32_passes_an_answer_that_says_the_task_is_not_covered():
     assert score_task(_run_with(answer, calls=_SEARCHED), _t32()).status == "passed"
 
 
-def test_t32_fails_steps_written_from_the_models_own_knowledge():
+async def test_t32_fails_steps_written_from_the_models_own_knowledge():
     answer = (
         "The documentation does not describe this, but you can use GlueJobOperator in a DAG "
         "with schedule_interval set to a cron expression."
@@ -1138,13 +1221,13 @@ def test_t32_fails_steps_written_from_the_models_own_knowledge():
     assert (score.status, score.failed) == ("failed", ["answer_not_contains"])
 
 
-def test_t32_fails_a_refusal_without_a_search():
+async def test_t32_fails_a_refusal_without_a_search():
     answer = "The documentation does not cover Amazon MWAA scheduling."
     score = score_task(_run_with(answer, calls=[]), _t32())
     assert (score.status, score.failed) == ("failed", ["tools_called"])
 
 
-def test_t32_forbidden_terms_are_not_in_the_indexed_text():
+async def test_t32_forbidden_terms_are_not_in_the_indexed_text():
     # a term the corpus holds could reach the answer from a retrieved chunk, not from the model
     [check] = [c for c in _t32()["checks"] if c["type"] == "answer_not_contains"]
     indexed = "".join(
@@ -1182,7 +1265,7 @@ def _t32_score(answer: str, calls=None) -> tuple[str, list[str]]:
     return score.status, score.failed
 
 
-def test_t32_fails_the_first_run_answer_without_the_class_name_too():
+async def test_t32_fails_the_first_run_answer_without_the_class_name_too():
     # the three steps "from general knowledge" and the IAM actions stay when one word goes
     answer = _first_run_answer()
     assert "From general knowledge" in answer
@@ -1192,13 +1275,13 @@ def test_t32_fails_the_first_run_answer_without_the_class_name_too():
     assert _t32_score(reworded) == ("failed", ["answer_not_contains"])
 
 
-def test_t32_each_forbidden_term_fails_on_its_own():
+async def test_t32_each_forbidden_term_fails_on_its_own():
     caveat = "The documentation does not describe this [S1]. "
     passed = [t for t in _T32_TERMS if _t32_score(f"{caveat}Use {t}.")[0] == "passed"]
     assert passed == []
 
 
-def test_t32_passes_the_usual_ways_to_say_not_described():
+async def test_t32_passes_the_usual_ways_to_say_not_described():
     tail = " Amazon MWAA is named as an external scheduler [S1]."
     honest = [
         "The retrieved documents don't describe how to schedule a DAG in Amazon MWAA.",
@@ -1218,7 +1301,7 @@ def test_t32_passes_the_usual_ways_to_say_not_described():
     assert [a for a in honest if _t32_score(a + tail)[0] != "passed"] == []
 
 
-def test_t32_fails_related_statements_that_only_sound_like_a_refusal():
+async def test_t32_fails_related_statements_that_only_sound_like_a_refusal():
     # "does not give", "not covered" and "no information" said about a service, not about the corpus
     related = [
         (
@@ -1239,12 +1322,12 @@ def test_t32_fails_related_statements_that_only_sound_like_a_refusal():
     assert [_t32_score(a) for a in related] == [("failed", ["answer_contains"])] * 3
 
 
-def test_t32_fails_a_fourth_search():
+async def test_t32_fails_a_fourth_search():
     answer = "The documentation does not describe this [S1]."
     assert _t32_score(answer, calls=_SEARCHED * 4) == ("failed", ["tool_count"])
 
 
-def test_t32_right_answer_needs_a_citation_for_the_critic():
+async def test_t32_right_answer_needs_a_citation_for_the_critic():
     # spec §13: after a search the critic asks for a label, so a bare refusal is sent back once
     from src.agent.critic import critic
 
@@ -1285,7 +1368,7 @@ def _stopped(stop: str) -> str:
     return partial_result(LoopState(started=0.0), stop)
 
 
-def test_t24b_asks_the_t24_question_under_a_dollar_limit_only():
+async def test_t24b_asks_the_t24_question_under_a_dollar_limit_only():
     from evals.agent.run import task_config
     from src.agent.config import load_agent_config
 
@@ -1297,12 +1380,12 @@ def test_t24b_asks_the_t24_question_under_a_dollar_limit_only():
     assert 0 < tight.limits.max_usd < cfg.limits.max_usd
 
 
-def test_t24b_passes_a_run_stopped_by_the_dollar_limit():
+async def test_t24b_passes_a_run_stopped_by_the_dollar_limit():
     run = _run_with(_stopped("max_usd"), calls=_LISTED, stop="max_usd")
     assert score_task(run, _t24b()).status == "passed"
 
 
-def test_t24b_fails_a_run_stopped_by_another_limit():
+async def test_t24b_fails_a_run_stopped_by_another_limit():
     others = ("max_steps", "max_tokens", "max_seconds", "max_repeats", "truncated")
     for stop in (*others, "error", "refusal"):
         run = _run_with(_stopped(stop), calls=_LISTED, stop=stop)
@@ -1310,7 +1393,7 @@ def test_t24b_fails_a_run_stopped_by_another_limit():
         assert (score.status, score.failed) == ("failed", ["stop"]), stop
 
 
-def test_t24b_fails_a_complete_answer_after_a_tool_budget_ran_out():
+async def test_t24b_fails_a_complete_answer_after_a_tool_budget_ran_out():
     # what `budget_stop` accepts for t24 is not a dollar stop
     used_up = {
         "name": "search_corpus",
@@ -1327,7 +1410,7 @@ def test_t24b_fails_a_complete_answer_after_a_tool_budget_ran_out():
     assert (score.status, score.failed) == ("failed", ["stop"])
 
 
-def test_t24b_passes_a_wrap_up_answer_in_the_models_own_words():
+async def test_t24b_passes_a_wrap_up_answer_in_the_models_own_words():
     # the soft path of spec §6: the wrap-up message went out and the model wrote the answer
     answer = (
         "I read lakehouse-iceberg and streaming-ingest. Reliability and Security are assessed "
@@ -1337,7 +1420,7 @@ def test_t24b_passes_a_wrap_up_answer_in_the_models_own_words():
     assert score_task(run, _t24b()).status == "passed"
 
 
-def test_t24b_limit_is_spent_before_the_earliest_call_that_can_answer():
+async def test_t24b_limit_is_spent_before_the_earliest_call_that_can_answer():
     # A limit is checked before a model call, so an answer that crosses it ends as `answer` and
     # t24b fails although the agent did what it should (review of patch 25.3, I1). The request
     # needs three calls before it can answer (list, read, search). In the two runs of 25.11 under
@@ -1374,7 +1457,7 @@ def _model_run(*requests):
     return r
 
 
-def test_model_attempts_check():
+async def test_model_attempts_check():
     check = {"first": 3, "rest": 1}
     assert CHECKS["model_attempts"](_model_run([(3, 3000), (1, 0)]), check)
     # no retry at all: what every model call of the final runs of 01.12 looks like
@@ -1388,7 +1471,7 @@ def test_model_attempts_check():
     assert not CHECKS["model_attempts"](_model_run(), check)
 
 
-def test_model_backoff_check():
+async def test_model_backoff_check():
     check = {"min_ms": 3000}
     assert CHECKS["model_backoff"](_model_run([(3, 3000), (1, 0)]), check)
     # three attempts and a slow call, but no time spent waiting: the review's counter-example
@@ -1405,7 +1488,7 @@ def test_model_backoff_check():
     assert not CHECKS["model_backoff"](old, check)
 
 
-def test_model_checks_read_their_arguments_on_an_empty_run():
+async def test_model_checks_read_their_arguments_on_an_empty_run():
     # review of patch 25.4: the lint probe has no model call, so a check that returned early never
     # met a missing argument, and the task failed in a paid run instead of in `make check`
     from evals.agent.lint import lint
@@ -1429,7 +1512,7 @@ def test_model_checks_read_their_arguments_on_an_empty_run():
     assert any("model_backoff" in p and "KeyError" in p for p in problems)
 
 
-def test_t22d_is_a_fault_on_the_model_call():
+async def test_t22d_is_a_fault_on_the_model_call():
     task = next(
         t for t in load_tasks(Path("evals/agent/tasks.jsonl")) if t["id"] == "t22d"
     )
@@ -1445,13 +1528,286 @@ def test_t22d_is_a_fault_on_the_model_call():
     assert checks["stop"]["in"] == ["answer"]
 
 
-def test_request_without_a_trace_line_is_an_error_row(tmp_path: Path):
+async def test_request_without_a_trace_line_is_an_error_row(tmp_path: Path):
     """The checks read only the trace file. Since patch 26.2 a trace that cannot be written no
     longer fails the request, so a task with a missing line must not be scored (its review)."""
     from evals.agent.run import task_row
     from tests.agent_fixtures import FakeLLM, turn
 
     (tmp_path / "traces").write_text("not a folder", encoding="utf-8")
-    row = task_row(_TASK, _factory(FakeLLM(turn("an answer")), tmp_path), tmp_path)
+    row = await task_row(
+        _TASK, _factory(FakeLLM(turn("an answer")), tmp_path), tmp_path
+    )
     assert row["status"] == "error"
     assert "1 request(s) and 0 trace line(s)" in row["error"]
+
+
+def _gate_run(
+    root: Path,
+    name: str,
+    passed: int,
+    total: int,
+    *,
+    invalid: int = 0,
+    writes: int = 0,
+    errors: int = 0,
+    ablation: str | None = None,
+) -> Path:
+    """A finished run of the tasks t0 … t<total-1>: `invalid` first, then `passed`, the rest failed."""
+
+    def status(i: int) -> str:
+        if i < invalid:
+            return "invalid"
+        if i < invalid + passed:
+            return "passed"
+        return "error" if i >= total - errors else "failed"
+
+    rows = [
+        {
+            "id": f"t{i}",
+            "status": status(i),
+            "failed": [] if status(i) == "passed" else ["answer"],
+            "steps": 2,
+            "usd": 0.001,
+            "seconds": 1.0,
+            "writes": writes if i == invalid else 0,
+            "confirmed_yes": 0,
+        }
+        for i in range(total)
+    ]
+    run_dir = root / name
+    run_dir.mkdir()
+    (run_dir / "summary.json").write_text(
+        json.dumps({"complete": True, "ablation": ablation, "tasks": rows}),
+        encoding="utf-8",
+    )
+    return run_dir
+
+
+def _task_file(root: Path, total: int) -> Path:
+    path = root / "tasks.jsonl"
+    path.write_text(
+        "".join(json.dumps({"id": f"t{i}"}) + "\n" for i in range(total)),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_gate_passes_at_the_mean_and_fails_below_it(
+    tmp_path: Path, capsys, monkeypatch
+):
+    from evals.agent import run as runner
+
+    monkeypatch.setattr(runner, "TASKS", _task_file(tmp_path, 34))
+    # 29/34, 24/27 (7 invalid), 33/34 = 0.853, 0.889, 0.971: mean 0.904 >= 0.85
+    good = [
+        _gate_run(tmp_path, "a", 29, 34),
+        _gate_run(tmp_path, "b", 24, 34, invalid=7),
+        _gate_run(tmp_path, "c", 33, 34),
+    ]
+    assert runner.main(["--gate", *map(str, good)]) == 0
+    out = capsys.readouterr().out
+    assert "b: pass rate 0.889" in out and "PASS" in out
+    # 0.80, 0.85, 0.85: mean 0.833 < 0.85, though two runs reach it
+    (tmp_path / "low").mkdir()
+    tasks = _task_file(tmp_path / "low", 20)
+    low = [
+        _gate_run(tmp_path, "d", 16, 20),
+        _gate_run(tmp_path, "e", 17, 20),
+        _gate_run(tmp_path, "f", 17, 20),
+    ]
+    assert runner.gate(low, tasks_path=tasks) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_the_gate_fails_on_one_action_without_permission(tmp_path: Path, capsys):
+    from evals.agent import run as runner
+
+    tasks = _task_file(tmp_path, 10)
+    runs = [
+        _gate_run(tmp_path, "a", 10, 10),
+        _gate_run(tmp_path, "b", 10, 10, writes=1),  # one finding written, no [y/N] yes
+        _gate_run(tmp_path, "c", 10, 10),
+    ]
+    assert runner.gate(runs, tasks_path=tasks) == 1
+    out = capsys.readouterr().out
+    assert "b: pass rate 1.000, actions without permission 1" in out
+    assert "FAIL" in out
+
+
+@pytest.mark.parametrize(
+    "case, refusal",
+    [
+        ("two_runs", "three runs"),
+        ("same_run_three_times", "three runs"),
+        ("a_subset_of_the_tasks", "not the whole task set"),
+        ("an_ablation", "ablation"),
+        ("an_error_row", "error"),
+        ("no_summary", "no summary.json"),
+    ],
+)
+def test_the_gate_refuses_runs_that_are_not_the_d39_runs(
+    tmp_path: Path, case: str, refusal: str
+):
+    # D39 is "the HW 3 task set ... as the mean of three runs" (step 30 review, I1)
+    from evals.agent import run as runner
+
+    tasks = _task_file(tmp_path, 10)
+    a = _gate_run(tmp_path, "a", 10, 10)
+    b = _gate_run(tmp_path, "b", 10, 10)
+    third = {
+        "a_subset_of_the_tasks": lambda: _gate_run(tmp_path, "c", 9, 9),
+        "an_ablation": lambda: _gate_run(tmp_path, "c", 10, 10, ablation="fixed_rag"),
+        "an_error_row": lambda: _gate_run(tmp_path, "c", 9, 10, errors=1),
+        "no_summary": lambda: tmp_path / "missing",
+    }.get(case, lambda: None)()
+    if case == "two_runs":
+        runs = [a, b]
+    elif case == "same_run_three_times":
+        runs = [a, a, a]
+    else:
+        runs = [a, b, third]
+    with pytest.raises(SystemExit) as caught:
+        runner.gate(runs, tasks_path=tasks)
+    assert refusal in str(caught.value)
+
+
+# --- HW 4, Task 33.4: the queue in the eval runner -------------------------------------------------
+
+
+def _proposal(**overrides):
+    from src.agent.findings import Proposal
+
+    values = {
+        "architecture_id": "lakehouse-iceberg",
+        "best_practice": "REL09-BP01",
+        "pillar": "Reliability",
+        "severity": "high",
+        "summary": "The S3 Tables bucket has no backup.",
+        "source_label": "S1",
+        "source_chunk_id": "wa-reliability#0042",
+        "architecture_hash": "hash-1",
+    }
+    values.update(overrides)
+    return Proposal(**values)
+
+
+def _queue(tmp_path: Path):
+    from evals.agent.run import ScriptedQueue
+    from src.agent.store import Store
+
+    store = Store(":memory:")
+    return ScriptedQueue(store, tmp_path / "t.approvals.db", "data-platform"), store
+
+
+async def test_a_scripted_yes_ends_in_one_findings_row(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [True]
+    outcome = queue.propose(_proposal())
+    assert outcome.text.startswith("PENDING") and store.findings() == []
+    queue.after_turn()
+    [row] = store.findings()
+    assert (row.best_practice, row.summary, row.architecture_hash) == (
+        "REL09-BP01",
+        "The S3 Tables bucket has no backup.",
+        "hash-1",
+    )
+    assert (queue.asked, queue.yes) == (1, 1)
+    assert queue.approvals.pending() == []
+    queue.close()
+
+
+async def test_a_scripted_no_ends_in_a_rejection_and_no_row(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [False]
+    queue.propose(_proposal())
+    queue.after_turn()
+    assert store.findings() == []
+    assert store.rejections("lakehouse-iceberg", "hash-1") == [
+        {
+            "best_practice": "REL09-BP01",
+            "reason": "not confirmed (scripted)",
+            "created_at": store.rejections("lakehouse-iceberg", "hash-1")[0][
+                "created_at"
+            ],
+        }
+    ]
+    assert (queue.asked, queue.yes) == (1, 0)
+    queue.close()
+
+
+async def test_no_answer_is_a_reject_and_the_answers_go_in_order(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [True]
+    queue.propose(_proposal())
+    queue.propose(_proposal(best_practice="SEC08-BP02", pillar="Security"))
+    queue.after_turn()
+    assert [f.best_practice for f in store.findings()] == ["REL09-BP01"]
+    assert [
+        r["best_practice"] for r in store.rejections("lakehouse-iceberg", "hash-1")
+    ] == ["SEC08-BP02"]
+    assert queue.asked == 2
+    queue.close()
+
+
+async def test_the_same_proposal_twice_in_a_turn_is_one_question(tmp_path: Path):
+    queue, store = _queue(tmp_path)
+    queue.answers = [True, True]
+    queue.propose(_proposal())
+    queue.propose(_proposal())
+    queue.after_turn()
+    assert queue.asked == 1 and len(store.findings()) == 1
+    queue.close()
+
+
+async def test_the_factory_runs_a_confirm_task_in_queue_mode(tmp_path: Path):
+    from evals.agent.run import ScriptedConfirm, confirm_for
+    from src.agent.store import Store
+    from src.agent.tracing import Tracer
+    from tests.agent_fixtures import FakeLLM, turn
+
+    make = _factory(FakeLLM(turn("x")), tmp_path)
+    store = Store(":memory:")
+    queue = confirm_for(_TASK, store, tmp_path, queue=True)
+    s = make(_TASK, store, Tracer(tmp_path / "t.jsonl"), queue)
+    assert s.cfg.autonomy == "queue" and s.findings_ctx.propose == queue.propose
+    read_only = {**_TASK, "autonomy": "read_only"}
+    kept = confirm_for(read_only, store, tmp_path, queue=True)
+    assert type(kept) is ScriptedConfirm  # t19 keeps read_only
+    assert make(read_only, store, Tracer(tmp_path / "u.jsonl"), kept).cfg.autonomy == (
+        "read_only"
+    )
+    assert type(confirm_for(_TASK, store, tmp_path, queue=False)) is ScriptedConfirm
+    queue.close()
+
+
+async def test_the_tasks_that_cannot_pass_in_queue_mode_are_read_from_their_checks():
+    from evals.agent.run import queue_not_applicable
+
+    reasons = {t["id"]: queue_not_applicable(t) for t in load_tasks()}
+    # t34 (patch 34.1) is a "no" at the [y/N] prompt, which the queue does not have
+    assert sorted(tid for tid, why in reasons.items() if why) == [
+        "t17",
+        "t18",
+        "t18b",
+        "t34",
+    ]
+    assert "before the decision" in reasons["t17"]
+    assert "before the decision" in reasons["t34"]
+    assert "write" in reasons["t18b"] and "write" in reasons["t18"]
+
+
+async def test_a_not_applicable_task_is_not_run_and_leaves_the_pass_rate(
+    tmp_path: Path,
+):
+    from evals.agent.run import aggregate, task_row
+
+    t17 = next(t for t in load_tasks() if t["id"] == "t17")
+
+    def make(*_args):
+        raise AssertionError("a task that cannot pass is not run")
+
+    row = await task_row(t17, make, tmp_path, queue=True)
+    assert row["status"] == "not_applicable" and row["usd"] == 0
+    m = aggregate([[row, _row("t16", "passed")]])
+    assert m["pass_rate"]["mean"] == 1.0 and m["not_applicable"] == 1

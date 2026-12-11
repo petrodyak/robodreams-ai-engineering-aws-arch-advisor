@@ -1,0 +1,1 @@
+{"alert": "provider_failure_rate", "state": "firing", "ts": "2026-12-06T20:31:14.031973+00:00", "calls": 5, "failed_share": 1.0, "what_to_do": "Check the provider's status page. The circuit is open and clients get cached answers or 503. If it lasts, raise the cache TTL and tell the clients. A 'resolved' line follows when it clears."}

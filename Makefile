@@ -1,5 +1,5 @@
 # Every target runs inside the uv-managed .venv (`uv run` syncs it first if needed).
-.PHONY: install data text rag-data ingest index retrieval-candidates retrieval-eval ask eval-estimate eval eval-sweep judge-estimate score calibration-sheet calibrate eval-ci eval-live rag rag-rebuild run estimate runs-md metrics schema gold-drafts gold-check check agent agent-ask agent-eval agent-estimate findings findings-resolve langfuse-check mcp-inspect agent-ablations
+.PHONY: install data text rag-data ingest index retrieval-candidates retrieval-eval ask eval-estimate eval eval-sweep judge-estimate score calibration-sheet calibrate eval-ci eval-live rag rag-rebuild run estimate runs-md metrics schema gold-drafts gold-check check agent agent-ask agent-eval agent-estimate findings findings-resolve langfuse-check mcp-inspect agent-ablations serve guardrail-eval guardrail-live backup
 
 # One Run = model × prompt version × sampling; override, e.g. `make run SAMPLING=t05`,
 # `make run MODEL=qwen2.5-7b`, `make run SAMPLING=t05 GOLD=1` (Golden Set only), or
@@ -187,3 +187,32 @@ check: schema
 	uv run pytest || status=1; \
 	uv run python -m evals.agent.lint || status=1; \
 	exit $$status
+
+# HW 4: the service without Docker, for development (spec §15); `docker compose up` is the one command
+# `make serve FAULTS=503:model`: the provider outage of spec §12 (the fallback, the circuit, the alert)
+serve:
+	$(if $(FAULTS),FAULTS=$(FAULTS)) uv run uvicorn src.api.main:create_app --factory --host 127.0.0.1 --port 8000 --no-proxy-headers
+
+# HW 4 benchmark (spec §13): a client of a running service (`CACHE=off make serve` first); paid
+# through the service. BENCH_KEY is the benchmark's own key (config/api.yaml: bench).
+# make bench LABEL=baseline [CONCURRENCY=4] [PASSES=3]
+bench:
+	uv run python -m evals.bench.run --label $(LABEL) --passes $(or $(PASSES),3) --concurrency $(or $(CONCURRENCY),1)
+	uv run python -m evals.bench.report evals/bench/results/$$(date -u +%F)-$(LABEL).csv
+
+# the summary again, from a CSV of the benchmark and the service's trace file
+bench-report:
+	uv run python -m evals.bench.report $(CSV)
+
+# HW 4 guardrail evals (spec §10): the input check over evals/guardrails/cases.jsonl, no model call
+guardrail-eval:
+	uv run python -m evals.guardrails.run
+
+# HW 4: two live requests (paid, about $0.02) to a service started with OVERLAY=adversarial
+# (e.g. `OVERLAY=adversarial make serve`); writes evals/guardrails/results/live-<date>.json
+guardrail-live:
+	uv run python -m evals.guardrails.run --live
+
+# a consistent copy of every team database -> var/backup/<date>/ (README, Operations)
+backup:
+	uv run python scripts/backup_state.py

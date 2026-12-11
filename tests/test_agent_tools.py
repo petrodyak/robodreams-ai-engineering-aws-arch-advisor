@@ -1,5 +1,6 @@
 """Tool specs, the strict schema subset and execute() (spec §5, §6; src/agent/tools.py)."""
 
+import asyncio
 import threading
 import time
 from typing import Literal
@@ -63,7 +64,7 @@ def _keys(node) -> set[str]:
     return set()
 
 
-def test_tool_spec_strict():
+async def test_tool_spec_strict():
     spec = tool_spec("demo", DemoArgs, DESCRIPTIONS)
     assert spec["name"] == "demo"
     assert spec["strict"] is True
@@ -75,7 +76,7 @@ def test_tool_spec_strict():
     assert "title" not in schema
 
 
-def test_strict_schema_drops_length_keywords():
+async def test_strict_schema_drops_length_keywords():
     schema = strict_schema(DemoArgs.model_json_schema())
     assert "minLength" not in schema["properties"]["query"]
     assert "maxLength" not in schema["properties"]["query"]
@@ -83,7 +84,7 @@ def test_strict_schema_drops_length_keywords():
         DemoArgs(query="ab")  # the model still checks what the API no longer sees
 
 
-def test_optional_is_required_nullable():
+async def test_optional_is_required_nullable():
     schema = strict_schema(DemoArgs.model_json_schema())
     assert set(schema["required"]) == {"query", "doc_types", "k"}
     types = [
@@ -92,7 +93,7 @@ def test_optional_is_required_nullable():
     assert "null" in types
 
 
-def test_load_descriptions_v1_covers_local_tools():
+async def test_load_descriptions_v1_covers_local_tools():
     descriptions = load_descriptions("v1")
     for name in ("search_corpus", "record_finding", "remember"):
         assert descriptions[name]["description"]
@@ -103,54 +104,54 @@ def _echo(args: DemoArgs) -> str:
     return f"found {args.query}"
 
 
-def test_execute_ok():
+async def test_execute_ok():
     registry = {"demo": ToolEntry(fn=_echo, args_model=DemoArgs, read_only=True)}
-    outcome = execute(
+    outcome = await execute(
         "demo", {"query": "backup", "doc_types": None, "k": 5}, registry, timeout=1.0
     )
     assert outcome == ToolOutcome(text="found backup", is_error=False)
 
 
-def test_execute_unknown_tool():
-    outcome = execute("drop_table", {}, {}, timeout=1.0)
+async def test_execute_unknown_tool():
+    outcome = await execute("drop_table", {}, {}, timeout=1.0)
     assert outcome.is_error
     assert outcome.text.startswith("ERROR: unknown tool 'drop_table'")
 
 
-def test_execute_bad_args_returns_error():
+async def test_execute_bad_args_returns_error():
     registry = {"demo": ToolEntry(fn=_echo, args_model=DemoArgs, read_only=True)}
-    outcome = execute("demo", {"doc_types": None, "k": 5}, registry, timeout=1.0)
+    outcome = await execute("demo", {"doc_types": None, "k": 5}, registry, timeout=1.0)
     assert outcome.is_error
     assert outcome.text.startswith("ERROR:")
     assert "query" in outcome.text
 
 
-def test_execute_exception_returns_error():
+async def test_execute_exception_returns_error():
     def broken(_args):
         raise RuntimeError("index not loaded")
 
     registry = {"demo": ToolEntry(fn=broken, args_model=DemoArgs, read_only=True)}
-    outcome = execute(
+    outcome = await execute(
         "demo", {"query": "backup", "doc_types": None, "k": 5}, registry, timeout=1.0
     )
     assert outcome.is_error
     assert "index not loaded" in outcome.text
 
 
-def test_execute_timeout():
+async def test_execute_timeout():
     def slow(_args):
         time.sleep(0.5)
         return "late"
 
     registry = {"demo": ToolEntry(fn=slow, args_model=DemoArgs, read_only=True)}
-    outcome = execute(
+    outcome = await execute(
         "demo", {"query": "backup", "doc_types": None, "k": 5}, registry, timeout=0.05
     )
     assert outcome.is_error
     assert "timeout" in outcome.text
 
 
-def test_write_tool_runs_on_calling_thread():
+async def test_write_tool_runs_on_calling_thread():
     seen: dict[str, int] = {}
 
     def write_tool(_args):
@@ -166,13 +167,13 @@ def test_write_tool_runs_on_calling_thread():
         "read": ToolEntry(fn=read_tool, args_model=DemoArgs, read_only=True),
     }
     args = {"query": "backup", "doc_types": None, "k": 5}
-    execute("write", args, registry, timeout=1.0)
-    execute("read", args, registry, timeout=1.0)
+    await execute("write", args, registry, timeout=1.0)
+    await execute("read", args, registry, timeout=1.0)
     assert seen["write"] == threading.get_ident()
     assert seen["read"] != threading.get_ident()
 
 
-def test_finish_runs_on_calling_thread():
+async def test_finish_runs_on_calling_thread():
     seen: dict[str, int] = {}
 
     def finish(raw: str) -> ToolOutcome:
@@ -182,8 +183,76 @@ def test_finish_runs_on_calling_thread():
     registry = {
         "demo": ToolEntry(fn=_echo, args_model=DemoArgs, read_only=True, finish=finish)
     }
-    outcome = execute(
+    outcome = await execute(
         "demo", {"query": "backup", "doc_types": None, "k": 5}, registry, timeout=1.0
     )
     assert outcome.text == "FOUND BACKUP"
     assert seen["finish"] == threading.get_ident()
+
+
+# --- HW 4: execute is a coroutine (step 30) ------------------------------------------------------
+
+ARGS = {"query": "data lake backup"}
+
+
+async def test_a_coroutine_tool_is_awaited_on_the_loop_thread():
+    seen = {}
+
+    async def mcp_like(_args):
+        seen["thread"] = threading.get_ident()
+        return "ok"
+
+    registry = {"q": ToolEntry(fn=mcp_like, args_model=DemoArgs, read_only=True)}
+    outcome = await execute("q", ARGS, registry, timeout=1.0)
+    assert outcome.text == "ok"
+    assert seen["thread"] == threading.get_ident()
+
+
+async def test_a_slow_read_only_tool_times_out_and_the_loop_goes_on():
+    def slow(_args):
+        time.sleep(0.5)
+        return "late"
+
+    registry = {"slow": ToolEntry(fn=slow, args_model=DemoArgs, read_only=True)}
+    started = time.monotonic()
+    outcome = await execute("slow", ARGS, registry, timeout=0.05)
+    assert outcome.is_error and "timeout" in outcome.text
+    assert time.monotonic() - started < 0.4
+    assert await asyncio.sleep(0, result="loop alive") == "loop alive"
+
+
+def test_a_timed_out_read_only_tool_does_not_hold_the_exit():
+    # asyncio.run shuts down its default executor and waits for its threads; a daemon thread is not
+    # one of them, so a hung search does not hold the end of the CLI or of an eval run
+    def hung(_args):
+        time.sleep(2)
+
+    registry = {"hung": ToolEntry(fn=hung, args_model=DemoArgs, read_only=True)}
+    started = time.monotonic()
+    outcome = asyncio.run(execute("hung", ARGS, registry, timeout=0.1))
+    assert outcome.is_error and "timeout" in outcome.text
+    assert time.monotonic() - started < 1.0
+
+
+def test_a_tool_that_finishes_after_its_loop_closed_raises_nothing_in_its_thread(
+    monkeypatch,
+):
+    # the eval run and the CLI close their loop while a timed-out search may still be running;
+    # when it ends, its result has nowhere to go, and that must not be an error in the thread
+    raised: list[BaseException] = []
+    monkeypatch.setattr(
+        threading, "excepthook", lambda hook: raised.append(hook.exc_value)
+    )
+    finished = threading.Event()
+
+    def late(_args):
+        time.sleep(0.2)
+        finished.set()
+        return "late"
+
+    registry = {"late": ToolEntry(fn=late, args_model=DemoArgs, read_only=True)}
+    outcome = asyncio.run(execute("late", ARGS, registry, timeout=0.05))
+    assert outcome.is_error and "timeout" in outcome.text
+    assert finished.wait(2)
+    time.sleep(0.05)  # the thread's last step runs after `late` returns
+    assert raised == []

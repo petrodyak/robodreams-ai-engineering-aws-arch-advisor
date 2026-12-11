@@ -1,11 +1,14 @@
 # The gates of `make check` (ruff check, ruff format --check, pytest, the agent lint) on every
-# pull request and on main. No model is called and no key is read: the evals that ask Claude are
-# in evals.yml and run only when what they measure changes (ADR-0014).
+# push to any branch and on every pull request (the HW 4 brief: tests on every push). `'**'`
+# names every branch and no tag, so a pushed tag starts nothing. A branch with an open pull
+# request is checked twice on a push: once as pushed, once as the merge with its base branch.
+# No model is called and no key is read: the evals that ask Claude are in evals.yml and run only
+# when what they measure changes (ADR-0014).
 name: check
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 
 permissions:

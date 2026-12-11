@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Architecture Advisor</title>
+<!--
+  The page of spec §14: one file, no framework, no build step, nothing from another origin.
+  It holds no key: in demo mode a request without one is the demo key's (spec §7).
+  Every text that comes from the service (answers, sources, findings, errors, the text of an
+  architecture) is written with textContent, never as HTML.
+  New and Edit (patch 40.13) open the form, /architecture; it comes back with ?architecture=<id>,
+  and the list selects that id when it has it.
+  The finished turns are kept in the tab's own storage (patch 40.15), so a reload, and the way to
+  the form and back, shows them again. That storage ends with the tab's session, which a browser
+  can bring back with a reopened tab; the page writes to none that has no end. Download saves the
+  same turns as a Markdown file.
+  Two panels say where the time and the money went (patch 40.18): under an answer, the stages of
+  its own request as bars (AskResponse.stages); at the end of the page, the service's counters
+  since it started (GET /v1/stats).
+-->
+<style>
+  /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
+     panels on a blue-grey page. The page does not follow a dark system scheme: it
+     looks the same on every machine, and there is one set of colours to keep. */
+  :root { color-scheme: light; --bg: #eef3f9; --card: #fff; --text: #16191f; --line: #c9d3e0; --field: #7d8998;
+          --muted: #5f6b7a; --accent: #0969c3; --navy: #232f3e; --primary: #f90; --danger: #b91c1c; }
+  html { background: var(--bg); }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--text); margin: 0 auto; max-width: 860px; padding: 16px; }
+  /* the navy band: the header keeps the width of the text, and a shadow wider than any screen,
+     cut to the header's own height, carries its colour to both edges of the window */
+  header { display: flex; justify-content: space-between; align-items: baseline; margin: -16px 0 16px; padding: 12px 0; background: var(--navy); color: #fff; box-shadow: 0 0 0 100vmax var(--navy); clip-path: inset(0 -100vmax); }
+  header .muted { color: #c3cbd6; }
+  h1 { font-size: 20px; margin: 0; }
+  h2 { font-size: 15px; margin: 20px 0 6px; }
+  .row { display: flex; gap: 8px; margin: 8px 0; align-items: center; }
+  /* min-width 0: a select is as wide as its longest option unless told it may shrink, and on a
+     narrow screen it pushed the buttons of its row off the page */
+  .row input, .row select { flex: 1; min-width: 0; padding: 6px 8px; font: inherit; }
+  /* the architecture row: below 12em for the list its buttons go to a second line (patch 40.12) */
+  .row.wrap { flex-wrap: wrap; }
+  .row.wrap select { flex: 1 1 12em; }
+  input, select, textarea { background: var(--card); color: var(--text); border: 1px solid var(--field); border-radius: 6px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* New is a link that looks like the buttons beside it */
+  button, #new { padding: 6px 12px; font: inherit; cursor: pointer; white-space: nowrap; text-decoration: none; background: var(--card); color: var(--navy); border: 1px solid var(--navy); border-radius: 6px; }
+  button:hover:not(:disabled), #new:hover { background: #e3eaf3; }
+  /* orange for the two buttons that send a question; Run a review asks the model too and stays
+     white: one orange button in a row */
+  #ask, #send { background: var(--primary); border-color: var(--primary); color: var(--text); font-weight: 600; }
+  #ask:hover:not(:disabled), #send:hover:not(:disabled) { background: #ec7211; border-color: #ec7211; }
+  button:disabled { cursor: progress; }
+  /* a field has colours of its own now, so the browser no longer greys a disabled one */
+  button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: .6; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+  [hidden] { display: none !important; }
+  #steps { color: var(--muted); font-size: 13px; min-height: 1.5em; }
+  .turn { margin: 0 0 12px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+  .q { font-weight: 600; white-space: pre-wrap; }
+  .answer { white-space: pre-wrap; min-height: 2em; }
+  .sources { font-size: 13px; padding-left: 18px; }
+  .meta, .muted, .tools { color: var(--muted); font-size: 13px; }
+  #error { color: var(--danger); white-space: pre-wrap; }
+  #approvals li { margin: 6px 0; list-style: none; background: var(--card); border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
+  #approvals ul { padding: 0; }
+  .sev { font-weight: 600; }
+  #arch { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; overflow-wrap: anywhere; }
+  #arch .head { font-weight: 600; }
+  #arch .component { margin-top: 8px; }
+  #arch .settings { color: var(--muted); font-size: 13px; padding-left: 16px; }
+  #arch-error { color: var(--danger); white-space: pre-wrap; }
+  a { color: var(--accent); }
+  /* the stages of a request (patch 40.18): a name with its time, and a bar as long as its share
+     of the slowest stage; the width is set by the script through the element's style object */
+  .stages { color: var(--muted); font-size: 13px; margin: 6px 0; }
+  .stages summary { cursor: pointer; }
+  .stage { margin: 4px 0 0; }
+  .bar { height: 6px; min-width: 2px; border-radius: 3px; background: var(--accent); }
+  #stats h2 { margin: 0; flex: 1; }
+  #stats-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 4px 32px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; }
+  #stats h3 { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 6px 0 2px; }
+  #stats dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; }
+  #stats dd { margin: 0; font-weight: 600; text-align: right; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AWS Architecture Advisor</h1>
+  <span id="team" class="muted">demo mode</span>
+</header>
+
+<div class="row">
+  <input id="question" maxlength="4000" placeholder="Ask about AWS architecture, e.g. how to back up a data lake">
+  <button id="ask">Ask</button>
+</div>
+<div class="row wrap">
+  <label for="architecture">Architecture:</label>
+  <select id="architecture"><option value="">loading…</option></select>
+  <button id="view">View</button>
+  <button id="edit">Edit</button>
+  <a id="new" href="/architecture">New</a>
+  <button id="review">Run a review</button>
+</div>
+<div id="arch-error"></div>
+<div id="arch" hidden></div>
+
+<hr>
+<div id="turns"></div>
+<div id="steps"></div>
+<div id="error"></div>
+<div id="followup-row" class="row" hidden>
+  <input id="followup" maxlength="4000" placeholder="Ask a follow-up…">
+  <button id="send">Send</button>
+</div>
+<div id="keep-row" class="row" hidden>
+  <button id="download">Download .md</button>
+  <span class="muted">shown again after a reload of this tab; a new question or review replaces it</span>
+</div>
+
+<hr>
+<section id="approvals">
+  <h2>Pending approvals</h2>
+  <ul id="pending"></ul>
+</section>
+
+<hr>
+<section id="stats">
+  <div class="row">
+    <h2>Service since start</h2>
+    <button id="refresh">Refresh</button>
+  </div>
+  <div id="stats-body"></div>
+  <div id="stats-note" class="muted"></div>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const POLL_MS = 2000;
+const MAX_POLLS = 300;       // ten minutes of a job at two seconds: then the page stops asking
+const MAX_WAIT_S = 30;       // the longest Retry-After the page waits out while it polls
+let running = false;         // one paid run at a time: a second Ask or review waits for the first
+let conversationId = null;   // the conversation the follow-up box continues (from a `done` event)
+let turn = null;             // the turn being written: {answer, sources, stages, meta, tools} elements, {used} counts
+let shown = null;            // the id of the architecture the panel shows or loads; null: closed
+let viewSeq = 0;             // the number of the last View request: an answer to an earlier one is dropped
+const KEEP = "advisor.result.v1";  // the name of what the tab keeps (sessionStorage, patch 40.15)
+let kept = [];               // the finished turns on the page: {question, result, meta, time, tools}
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+// a refusal of the service: {"error": {code, message}} and Retry-After (spec §3)
+class ServiceError extends Error {
+  constructor(status, code, message, retryAfter) {
+    super(message);
+    this.status = status; this.code = code; this.retryAfter = retryAfter;
+  }
+}
+
+async function refusal(response) {
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON: a proxy's page */ }
+  const error = body && body.error && typeof body.error === "object" ? body.error : {};
+  const detail = body && Array.isArray(body.detail) ? body.detail.map((d) => d.msg).join("; ") : "";
+  return new ServiceError(
+    response.status,
+    error.code || (response.status === 422 ? "invalid_request" : `http_${response.status}`),
+    error.message || detail || response.statusText,
+    response.headers.get("Retry-After"),
+  );
+}
+
+async function call(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+  });
+  if (!response.ok) throw await refusal(response);
+  return response.json();
+}
+
+// `line`: the element the error is written to; the View panel has its own (patch 40.12)
+function showError(error, line = "error") {
+  if (error instanceof ServiceError) {
+    let text = `${error.status ? error.status + " " : ""}${error.code}: ${error.message}`;
+    if (error.retryAfter) text += ` (retry after ${error.retryAfter} s)`;
+    if (error.status === 401) text += "\nThe page has no key: the service must run in demo mode (DEMO_KEY_NAME).";
+    $(line).textContent = text;
+  } else {
+    $(line).textContent = `error: ${error && error.message ? error.message : error}`;
+  }
+}
+
+function clearResult() {
+  $("steps").textContent = "";
+  $("error").textContent = "";
+  $("turns").replaceChildren();
+  turn = null;
+  kept = [];  // what is no longer shown is no longer kept
+  endConversation();
+}
+
+// no conversation to continue: the follow-up row goes away
+function endConversation() {
+  conversationId = null;
+  $("followup").value = "";  // a draft of the old conversation does not come back
+  $("followup-row").hidden = true;
+  saveKept();  // a reload must not bring the follow-up row back
+}
+
+// --- What the tab keeps (patch 40.15): the finished turns, for a reload and for Download ---------
+
+// a turn that got its answer, with the two lines under it as shown (the tools line is not part of
+// the result). A turn without an answer is not kept: after a reload it is gone. `time` is the
+// stages as one line, for the file: the page itself draws the bars again from the result
+function keepTurn(result) {
+  kept.push({
+    question: turn.question, result, meta: turn.meta.textContent, time: stageLine(result),
+    tools: turn.tools.textContent,
+  });
+  saveKept();
+}
+
+// the storage of the tab, never one without an end: a turn holds the question as typed, an answer
+// that can hold the asker's own values, and the token of the conversation. A private mode or a
+// full quota throws here; the page then works as it did before the patch, and a write that failed
+// must not leave the value before it
+function saveKept() {
+  $("keep-row").hidden = !kept.length;
+  try {
+    if (!kept.length) sessionStorage.removeItem(KEEP);
+    else sessionStorage.setItem(KEEP, JSON.stringify({
+      turns: kept, steps: $("steps").textContent, open: conversationId !== null,
+    }));
+  } catch {
+    try { sessionStorage.removeItem(KEEP); } catch { /* the storage is off: nothing is kept */ }
+  }
+}
+
+// the stored text as {turns, steps, open}, or null when the page could not draw it: it is read
+// back by this page only, but an older version of the page may have written another shape
+function readKept(text) {
+  let state = null;
+  try { state = JSON.parse(text); } catch { return null; }
+  if (!state || !Array.isArray(state.turns) || !state.turns.length) return null;
+  for (const t of state.turns) {
+    if (!t || typeof t.question !== "string" || typeof t.meta !== "string") return null;
+    if (typeof t.tools !== "string" || !t.result || typeof t.result.answer !== "string") return null;
+    if (t.time !== undefined && typeof t.time !== "string") return null;  // none before patch 40.18
+    const sources = t.result.sources === undefined ? [] : t.result.sources;
+    if (!Array.isArray(sources) || sources.some((s) => !s || typeof s !== "object")) return null;
+  }
+  return {
+    turns: state.turns, steps: typeof state.steps === "string" ? state.steps : "",
+    open: state.open === true,
+  };
+}
+
+// at load: the kept turns go to the page through `render`, the one way a result is drawn
+function restore() {
+  let state = null;
+  try { state = readKept(sessionStorage.getItem(KEEP)); } catch { /* the storage is off */ }
+  if (!state) { saveKept(); return; }  // nothing is shown, so nothing stays in the tab
+  try {
+    for (const t of state.turns) {
+      newTurn(t.question);
+      render(t.result, false);
+      turn.tools.textContent = t.tools;
+      kept.push(t);
+    }
+    $("steps").textContent = state.steps;
+    if (!state.open) endConversation();  // saves, and so shows the Download row
+    else saveKept();
+  } catch {
+    clearResult();  // a half-drawn result is worse than none
+  }
+}
+
+// the kept turns as Markdown: the question, the answer, its sources and the lines under it.
+// A source gets its address under the rule of `render`: https only. The answer is the model's
+// Markdown as it came; a question and the fields of a source are one line each, so a line break
+// in one of them cannot start a block of its own in the file
+function markdown(turns) {
+  const line = (value) => String(value).replace(/\s*[\r\n]+\s*/g, " ").trim();
+  const out = ["# AWS Architecture Advisor", ""];
+  for (const t of turns) {
+    out.push(`## ${line(t.question)}`, "", t.result.answer, "");
+    const sources = t.result.sources || [];
+    // a label of their own: an answer often ends with a list, and Markdown would join the two
+    if (sources.length) out.push("Sources:", "");
+    for (const s of sources) {
+      const name = line(`${s.label} ${s.title}${s.section ? " › " + s.section : ""}`);
+      out.push(/^https:\/\//.test(s.url) ? `- ${name} — ${line(s.url)}` : `- ${name}`);
+    }
+    if (sources.length) out.push("");
+    for (const under of [t.meta, t.time, t.tools]) if (under) out.push(under, "");
+  }
+  return out.join("\n");
+}
+
+// the name of the file: the start of the last trace id, letters and digits only (a name, no path)
+function fileName(turns) {
+  const trace = String(turns[turns.length - 1].result.trace_id || "").replace(/[^A-Za-z0-9]/g, "");
+  return `advisor-${trace.slice(0, 8) || "result"}.md`;
+}
+
+// a file made in the browser from what the page already has: no request, so it works during a run
+function download() {
+  if (!kept.length) return;
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob([markdown(kept)], { type: "text/markdown;charset=utf-8" }));
+  link.download = fileName(kept);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// a new turn under the previous ones, with its question above it (textContent only)
+function newTurn(question) {
+  const box = el("div", undefined, "turn");
+  turn = {
+    question,
+    answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta"),
+    stages: el("details", undefined, "stages"),  // filled by `render`; hidden while there is none
+    tools: el("div", "", "tools"), used: new Map(),  // the tools this turn called, with their counts
+  };
+  turn.stages.hidden = true;
+  turn.stages.open = true;
+  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.stages, turn.meta, turn.tools);
+  $("turns").append(box);
+}
+
+// --- Where the time of a request went (patch 40.18): AskResponse.stages -------------------------
+
+// 3.6 s, 525 ms: a duration as both panels write it. Rounded first, so 999.6 ms is 1.0 s, not
+// "1000 ms"
+function duration(ms) {
+  const whole = Math.round(ms);
+  return whole >= 1000 ? `${(whole / 1000).toFixed(1)} s` : `${whole} ms`;
+}
+
+// the stages of a result as rows, the slowest first, each with its share of the slowest; `total`
+// is not a row. A kept result comes through here too, and a job stored before the patch has no
+// stages: an entry of another shape is left out, so the page draws what it can read
+function stageRows(result) {
+  const rows = [];
+  let total = null;
+  for (const s of Array.isArray(result.stages) ? result.stages : []) {
+    if (!s || typeof s.name !== "string" || !Number.isFinite(s.ms) || s.ms < 0) continue;
+    if (s.name === "total") total = s.ms;
+    else rows.push({ name: s.name, ms: s.ms });
+  }
+  rows.sort((a, b) => b.ms - a.ms);
+  const slowest = rows.length ? rows[0].ms : 0;
+  for (const row of rows) row.share = slowest ? row.ms / slowest : 0;
+  return { rows, total };
+}
+
+// the same stages as one line, for the saved file; "" when the result names none
+function stageLine(result) {
+  const { rows, total } = stageRows(result);
+  if (!rows.length) return "";
+  const parts = rows.map((row) => `${row.name} ${duration(row.ms)}`);
+  if (total !== null) parts.push(`total ${duration(total)}`);
+  return `time: ${parts.join(" · ")}`;
+}
+
+// the bars of the turn being written. The stages do not add up to the total: the wait for a run
+// slot and the agent's own work between its calls are no stage
+function drawStages(result) {
+  const box = turn.stages;
+  const { rows, total } = stageRows(result);
+  box.replaceChildren();
+  box.hidden = !rows.length;
+  if (!rows.length) return;
+  box.append(el("summary", `time by stage${total === null ? "" : ` · total ${duration(total)}`}`));
+  for (const row of rows) {
+    const line = el("div", undefined, "stage");
+    const bar = el("div", undefined, "bar");
+    bar.style.width = `${(row.share * 100).toFixed(1)}%`;
+    line.append(el("div", `${row.name} · ${duration(row.ms)}`), bar);
+    box.append(line);
+  }
+}
+
+// a tool call of the turn being written (patch 40.14): its last line, kept when the next turn
+// comes; a tool called again is counted, in the order of the first call
+function usedTool(name) {
+  turn.used.set(name, (turn.used.get(name) || 0) + 1);
+  const names = Array.from(turn.used, ([tool, count]) => (count > 1 ? `${tool} ×${count}` : tool));
+  turn.tools.textContent = `tools: ${names.join(", ")}`;
+}
+
+// a run that ended without an answer after it called tools: the line says so. The next follow-up
+// clears the error line, and without the mark the turn reads as a question that used tools and
+// got nothing. A run that failed before any tool has an empty line, and that stays
+function failedRun() {
+  if (!turn.used.size || turn.failed) return;
+  turn.failed = true;
+  turn.tools.textContent += " (the run failed)";
+}
+
+// the shared line under the turns: the state of a review job, the outcome of a decision
+function step(text) {
+  const prefix = $("steps").textContent ? " " : "";
+  $("steps").textContent += `${prefix}▸ ${text}`;
+}
+
+// the JSON of `done`, of a finished job and of a plain ask: AskResponse (spec §3).
+// `live` is false for a kept result drawn at load: the page reads the approvals once, at its end
+function render(result, live = true) {
+  if (!turn) newTurn("");
+  turn.answer.textContent = result.answer;
+  const list = turn.sources;
+  list.replaceChildren();
+  for (const s of result.sources || []) {
+    const item = el("li");
+    item.append(el("span", `${s.label} ${s.title}${s.section ? " › " + s.section : ""} `));
+    if (/^https:\/\//.test(s.url)) {
+      const link = el("a", "open");
+      link.href = s.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(link);
+    }
+    list.append(item);
+  }
+  const u = result.usage || {};
+  const calls = u.steps ?? 0;  // the "steps" of the usage are the model calls of the run
+  const parts = [
+    `cost $${Number(result.cost_usd || 0).toFixed(4)}`,
+    `${calls} model call${calls === 1 ? "" : "s"}`,
+    `trace ${String(result.trace_id || "").slice(0, 8)}…`,
+    `cached: ${result.cached ? "yes" : "no"}`,
+    `degraded: ${result.degraded ? "yes" : "no"}`,
+  ];
+  if (result.cached_age_s != null) parts.push(`age ${result.cached_age_s} s`);
+  if (result.partial) parts.push(`partial (${result.stop})`);
+  turn.meta.textContent = parts.join(" · ");
+  drawStages(result);
+  if (result.conversation_id) {  // the follow-up box continues this conversation
+    conversationId = result.conversation_id;
+    $("followup-row").hidden = false;
+  }
+  if (live && (result.pending_approvals || []).length) loadApprovals();
+}
+
+function busy(on) {
+  running = on;
+  for (const id of ["question", "ask", "architecture", "review", "followup", "send"]) $(id).disabled = on;
+}
+
+// --- Ask: POST /v1/ask/stream, read with a stream reader (EventSource cannot POST) ---------------
+
+function handleEvent(name, data) {
+  if (name === "step") usedTool(data.tool);
+  else if (name === "token") turn.answer.textContent += data.text;
+  else if (name === "retry") turn.answer.textContent = "";  // the preview so far is void
+  else if (name === "done") {
+    render(data);  // the final answer replaces the preview
+    // a stream names every tool call, so none came: an answer from the conversation, or a cached
+    // one (the run that made it called tools; this request did not)
+    if (!turn.used.size) turn.tools.textContent = data.cached
+      ? "tools: none (cached answer)" : "tools: none";
+    // an outage: the run called these tools and failed, and the answer above is the stored one
+    else if (data.cached) turn.tools.textContent += " (failed run; cached answer shown)";
+    keepTurn(data);
+  } else if (name === "error") {
+    turn.answer.textContent = "";  // the preview of a run that failed is not an answer
+    failedRun();
+    showError(new ServiceError(null, data.code, data.message, data.retry_after));
+  }
+  return name === "done" || name === "error";
+}
+
+// the refusals that end a conversation or hold a follow-up back (design §5.5)
+function conversationRefusal(error) {
+  if (!(error instanceof ServiceError)) return error;
+  if (error.code === "conversation_not_found" || error.code === "conversation_full") {
+    endConversation();
+    return new Error("this conversation has ended: ask a new question");
+  }
+  if (error.code === "conversation_busy") {
+    return new Error("this conversation is still answering: wait for it, then send again");
+  }
+  return error;
+}
+
+// "Ask" starts a conversation: the box above, the result cleared
+function ask() {
+  const question = $("question").value.trim();
+  if (!question || running) return;
+  clearResult();
+  return stream(question, { question, new_conversation: true });
+}
+
+// "Send" continues it: the new turn goes under the others
+async function send() {
+  const question = $("followup").value.trim();
+  if (!question || running || !conversationId) return;
+  $("steps").textContent = "";
+  $("error").textContent = "";
+  saveKept();  // the tab keeps the shared line as the page shows it: cleared, whatever the run does
+  if (await stream(question, { question, conversation_id: conversationId })) $("followup").value = "";
+}
+
+// one run of POST /v1/ask/stream; true when an answer came
+async function stream(question, body) {
+  busy(true);
+  let reader = null;
+  let finished = false;  // a `done` or an `error` came: else the stream broke off
+  let started = false;   // this run has its own turn: before that `turn` is the one before it
+  try {
+    const response = await fetch("/v1/ask/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await refusal(response);
+    newTurn(question);
+    started = true;
+    reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        let name = "message";
+        const data = [];
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) name = line.slice(6).trim();
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        }
+        if (data.length && handleEvent(name, JSON.parse(data.join("\n")))) finished = true;
+      }
+    }
+    if (!finished) {
+      turn.answer.textContent = "";
+      failedRun();
+      showError(new Error("the stream ended without an answer; ask again"));
+    }
+    return finished && !$("error").textContent;
+  } catch (error) {
+    if (started && !finished) failedRun();  // the connection or a frame broke inside the stream
+    showError(conversationRefusal(error));
+    return false;
+  } finally {
+    // a frame that did not parse leaves the stream open: close it, so the run is not left going
+    if (reader) reader.cancel().catch(() => {});
+    busy(false);
+    // the service counts a request before its last event (`done`, `error`) or its refusal, so
+    // the counters already have it; a refused or failed request is counted too
+    loadStats();
+  }
+}
+
+// --- Run a review: POST /v1/reviews, then the job every two seconds -----------------------------
+
+function placeholder(text) {
+  const option = el("option", text);
+  option.value = "";  // else the option's text would be sent as the architecture id
+  return option;
+}
+
+async function loadArchitectures() {
+  const select = $("architecture");
+  try {
+    const body = await call("/v1/architectures");
+    select.replaceChildren();
+    for (const a of body.architectures || []) {
+      const option = el("option", `${a.architecture_id} — ${a.name}`);
+      option.value = a.architecture_id;
+      select.append(option);
+    }
+    if (!select.options.length) select.append(placeholder("no architectures for this team"));
+    // back from the form: select what was saved, if the list has it (a restart may have taken it)
+    const wanted = new URLSearchParams(location.search).get("architecture");
+    if (wanted && Array.from(select.options).some((o) => o.value === wanted)) select.value = wanted;
+  } catch (error) {
+    select.replaceChildren(placeholder("not available"));
+    showError(error);
+  }
+}
+
+// --- View: GET /v1/architectures/{id}, the text of the selected architecture (patch 40.12) -------
+// The panel is not part of a result: `clearResult` and `busy` leave it alone, so the architecture
+// can be read next to a running review and next to its findings.
+
+function hideArchitecture() {
+  viewSeq += 1;  // an answer still on its way is for a panel that is closed
+  shown = null;
+  $("arch").hidden = true;
+  $("arch").replaceChildren();
+  $("view").textContent = "View";
+}
+
+// "key: value · key: value" of a flat object; no key is named here, and false and 0 are printed
+function pairs(object) {
+  return Object.entries(object || {}).map(([key, value]) => `${key}: ${value}`).join(" · ");
+}
+
+// the registry's document (HW 3 spec §9: the architecture registry) as text nodes only
+function renderArchitecture(a) {
+  const panel = $("arch");
+  panel.replaceChildren(
+    el("div", `${a.name} · ${a.region} · updated ${a.updated}`, "head"),
+    el("div", a.description),
+  );
+  for (const c of a.components || []) {
+    const box = el("div", undefined, "component");
+    box.append(el("div", `${c.service} — ${c.purpose}`), el("div", pairs(c.settings), "settings"));
+    panel.append(box);
+  }
+  const nfr = el("div", undefined, "component");
+  nfr.append(el("div", "NFR"), el("div", pairs(a.nfr), "settings"));
+  panel.append(nfr);
+  panel.hidden = false;
+}
+
+// `toggle`: a click on the button, which closes the panel of the architecture it shows; a change
+// of the selection passes false, and an open panel follows the selection
+async function viewArchitecture(toggle) {
+  const id = $("architecture").value;
+  $("arch-error").textContent = "";  // a new click or selection takes the old error away
+  if (!id || (toggle && shown === id)) { hideArchitecture(); return; }
+  const mine = ++viewSeq;  // only the answer to the last request is shown
+  shown = id;
+  if (!$("arch").hidden) {  // the panel follows the selection: the old text goes at once
+    $("arch").replaceChildren(el("div", `loading ${id}…`, "muted"));
+  }
+  try {
+    const a = await call(`/v1/architectures/${encodeURIComponent(id)}`);
+    if (mine !== viewSeq) return;
+    renderArchitecture(a);
+    $("view").textContent = "Hide";
+  } catch (error) {
+    if (mine !== viewSeq) return;
+    hideArchitecture();
+    showError(error, "arch-error");  // its own line: the shared one belongs to a run
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// one poll of the job; a refusal that will pass (503 not ready, 429 limited) is waited out
+async function poll(id) {
+  try {
+    return await call(`/v1/jobs/${encodeURIComponent(id)}`);
+  } catch (error) {
+    if (!(error instanceof ServiceError) || ![429, 503].includes(error.status)) throw error;
+    const wait = Number(error.retryAfter);
+    await sleep(1000 * (Number.isFinite(wait) && wait > 0 ? Math.min(wait, MAX_WAIT_S) : POLL_MS / 1000));
+    return null;
+  }
+}
+
+// one key per click (Idempotency-Key, patch 40.4): the same click sent twice is one job. Random
+// bytes, not crypto.randomUUID: that one exists only on https or localhost
+function idempotencyKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function review() {
+  const architecture_id = $("architecture").value;
+  if (!architecture_id || running) return;
+  clearResult();
+  busy(true);
+  try {
+    const job = await call("/v1/reviews", {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey() },
+      body: JSON.stringify({ architecture_id }),
+    });
+    const label = `review of ${architecture_id}: job ${job.job_id.slice(0, 8)}…`;
+    step(`${label} ${job.status}`);
+    let polls = 0;
+    for (;;) {
+      if (++polls > MAX_POLLS) {
+        showError(new Error(`${label} still runs; the page stopped asking (job ${job.job_id})`));
+        break;
+      }
+      await sleep(POLL_MS);
+      const now = await poll(job.job_id);
+      if (now === null) continue;
+      $("steps").textContent = `▸ ${label} ${now.status}`;
+      if (now.status === "done") {
+        newTurn(`Review of ${architecture_id}`);
+        render(now.result); keepTurn(now.result);
+        break;
+      }
+      if (now.status === "failed") {
+        const e = now.error || {};
+        showError(new ServiceError(null, e.code || "failed", e.message || "the review failed", e.retry_after));
+        break;
+      }
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    busy(false);
+    loadApprovals();
+    loadStats();  // a job is counted before its record says done or failed
+  }
+}
+
+// --- Pending approvals: GET /v1/approvals, POST /v1/approvals/{id} -------------------------------
+
+async function decide(id, decision, reason, buttons) {
+  const body = decision === "reject" ? { decision, reason } : { decision };
+  for (const b of buttons) b.disabled = true;  // one decision per click, not two POSTs
+  try {
+    const result = await call(`/v1/approvals/${id}`, { method: "POST", body: JSON.stringify(body) });
+    $("error").textContent = "";
+    step(`approval #${id}: ${result.status}${result.outcome ? " (" + result.outcome + ")" : ""}`);
+    saveKept();  // the line is kept with the turns it stands under (none on the page: nothing kept)
+  } catch (error) {
+    showError(error);
+  }
+  loadApprovals();
+}
+
+async function loadApprovals() {
+  const list = $("pending");
+  try {
+    const pending = await call("/v1/approvals");
+    list.replaceChildren();
+    if (!pending.length) list.append(el("li", "nothing waits for a decision", "muted"));
+    for (const a of pending) {
+      const item = el("li");
+      const head = el("div");
+      head.append(
+        el("span", `#${a.id} ${a.architecture_id} · ${a.best_practice} · `),
+        el("span", a.severity, "sev"),
+        el("span", ` · ${a.pillar}`),
+      );
+      const reason = el("input");
+      reason.placeholder = "reason (needed to reject)";
+      reason.maxLength = 300;
+      const approve = el("button", "Approve");
+      const reject = el("button", "Reject");
+      const buttons = [approve, reject];
+      approve.addEventListener("click", () => decide(a.id, "approve", undefined, buttons));
+      reject.addEventListener("click", () => {
+        if (!reason.value.trim()) { reason.focus(); return; }
+        decide(a.id, "reject", reason.value.trim(), buttons);
+      });
+      const actions = el("div", undefined, "row");
+      actions.append(reason, approve, reject);
+      item.append(head, el("div", `“${a.summary}”`), actions);
+      list.append(item);
+    }
+  } catch (error) {
+    list.replaceChildren(el("li", "not available", "muted"));
+    showError(error);
+  }
+}
+
+// --- Service since start: GET /v1/stats (patch 40.18) -------------------------------------------
+// The counters of /metrics as the service sums them: of the whole service, every key together,
+// since the process started. Read at load, after every run and on Refresh; never on a timer.
+
+// the panel as [title, [[label, value], …]]: texts only. "—" is a number that does not exist yet
+// (a mean before the first call), not a zero
+function statsGroups(stats) {
+  const e = stats.efficiency, v = stats.speed, r = stats.reliability, l = stats.limits;
+  const usd = (x) => (x == null ? "—" : `$${Number(x).toFixed(4)}`);
+  const share = (x) => (x == null ? "—" : `${Math.round(x * 100)}%`);
+  const secs = (x) => (x == null ? "—" : duration(x * 1000));
+  // a quantile of a histogram is known as "at most the bound of its bucket"
+  const bound = (b) => (b ? `${b.over ? ">" : "≤"} ${duration(b.s * 1000)}` : "—");
+  const count = (n) => Number(n || 0).toLocaleString("en-US");
+  const counts = (o) => Object.entries(o || {}).map(([name, n]) => `${name} ${n}`).join(" · ") || "0";
+  return [
+    ["Efficiency", [
+      ["Spend since start", usd(e.spend_usd)],
+      ["Avg cost per answer", usd(e.avg_cost_usd)],
+      ["Cache hit rate (questions)", share(e.cache_hit_rate)],
+      ["Tokens in / out", `${count(e.tokens_in)} / ${count(e.tokens_out)}`],
+    ]],
+    ["Speed", [
+      ["Latency p50 / p95", `${bound(v.p50)} / ${bound(v.p95)}`],
+      ["Avg time to first token", secs(v.avg_ttft_s)],
+      ["Avg model call", secs(v.avg_model_s)],
+      ["Avg search: embed / retrieve / rerank",
+        `${secs(v.avg_embed_s)} / ${secs(v.avg_retrieve_s)} / ${secs(v.avg_rerank_s)}`],
+    ]],
+    ["Reliability", [
+      ["Answered (200)", r.requests ? `${share(r.answered / r.requests)} of ${count(r.requests)}` : "—"],
+      ["Server failures (500, 503)", count(r.server_failures)],  // not load shedding, not an outage
+      ["Model provider errors", count(r.provider_errors)],
+      ["Model retries", count(r.model_retries)],
+      ["Degraded answers", counts(r.degraded)],
+      ["Circuit breaker", String(r.circuit)],
+      ["Answers by stop", counts(r.stops)],
+      ["Answers without a relevant hit", count(r.not_found)],  // no search found a chunk in the high band
+    ]],
+    ["Safety and limits", [
+      ["Guardrail blocks", count(l.guardrail_blocks)],
+      ["Refused by a limit", counts(l.rejections)],
+      ["Daily budget used: this key / all keys",
+        `${share(l.budget_used_share)} / ${share(l.budget_used_share_total)}`],
+      ["Runs: running / waiting", `${count(l.runs_running)} / ${count(l.runs_waiting)}`],
+      ["Review jobs: queued / running", `${count(l.jobs_queued)} / ${count(l.jobs_running)}`],
+    ]],
+  ];
+}
+
+let statsAt = null;  // when the numbers in the panel were read; null: none was read yet
+
+// why a read of the stats failed, as one line. A fetch that got no response (the service is
+// stopped, the network is down) is a TypeError with the browser's own words ("Failed to fetch");
+// `reached` is false only for that one. A body that is no JSON (a proxy's page) or of another
+// shape is an answer, and its own message is said
+function statsFailure(error, reached) {
+  if (error instanceof ServiceError) {
+    return `${error.status ? error.status + " " : ""}${error.code}: ${error.message}`;
+  }
+  if (!reached) return "the service is not reachable";
+  return `the answer could not be read: ${error && error.message ? error.message : error}`;
+}
+
+// A failure keeps the numbers read before and marks them stale: they are what the service said
+// last, and the counters are not kept anywhere else (a restart starts them at zero). It is
+// written in the panel's own note: the shared error line belongs to a run
+async function loadStats() {
+  let reached = false;  // a response came, whatever it was
+  try {
+    const response = await fetch("/v1/stats");
+    reached = true;
+    if (!response.ok) throw await refusal(response);
+    const groups = statsGroups(await response.json());
+    $("stats-body").replaceChildren();
+    for (const [title, rows] of groups) {
+      const group = el("div");
+      const list = el("dl");
+      for (const [label, value] of rows) list.append(el("dt", label), el("dd", value));
+      group.append(el("h3", title), list);
+      $("stats-body").append(group);
+    }
+    statsAt = new Date().toLocaleTimeString();
+    $("stats-note").textContent = `as of ${statsAt} · every key together · `
+      + "counters of the process: a restart starts them at zero";
+  } catch (error) {
+    const why = statsFailure(error, reached);
+    const now = new Date().toLocaleTimeString();
+    if (statsAt === null) {
+      $("stats-body").replaceChildren(el("div", "not available", "muted"));
+      $("stats-note").textContent = `${why} (${now})`;
+    } else {
+      $("stats-note").textContent = `stale: the numbers above are as of ${statsAt}; `
+        + `at ${now} ${why}`;
+    }
+  }
+}
+
+$("ask").addEventListener("click", ask);
+$("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) ask(); });
+$("send").addEventListener("click", send);
+$("followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) send(); });
+$("review").addEventListener("click", review);
+$("view").addEventListener("click", () => viewArchitecture(true));
+// the form: an added architecture is changed in place, a shipped one is saved as a copy (40.13)
+$("edit").addEventListener("click", () => {
+  const id = $("architecture").value;
+  if (id) location.assign("/architecture?id=" + encodeURIComponent(id));
+});
+$("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
+$("download").addEventListener("click", download);
+$("refresh").addEventListener("click", loadStats);
+restore();
+loadArchitectures();
+loadApprovals();
+loadStats();
+</script>
+</body>
+</html>

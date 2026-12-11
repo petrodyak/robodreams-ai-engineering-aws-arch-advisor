@@ -9,9 +9,10 @@ window with its summary arrive in Task 24.3; the MCP tools in Task 23.3 (`mcp=No
 prefix stays stable (spec §6).
 """
 
+import asyncio
 import json
-import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,14 @@ from src.agent.findings import (
     BP_PATTERN,
     Confirm,
     FindingContext,
+    Proposal,
+    asks_to_record,
     make_record_finding,
     normalize_bp,
+    not_shown,
 )
 from src.agent.loop import CallRecord, TurnResult, run_turn
+from src.agent.recording import claims_a_record, disown, recording_report
 from src.agent.search_tool import (
     OVERLAY_DOC,
     SearchArgs,
@@ -36,8 +41,8 @@ from src.agent.search_tool import (
     load_supersedes,
 )
 from src.agent.store import Store
-from src.agent.tools import ToolEntry, load_descriptions, tool_spec
-from src.agent.tracing import Tracer
+from src.agent.tools import ToolEntry, ToolOutcome, load_descriptions, tool_spec
+from src.agent.tracing import RequestTrace, Tracer
 from src.rag.config import RagConfig, load_config
 from src.rag.index import Index
 
@@ -57,12 +62,44 @@ def service_stopped(calls: list) -> bool:
     return any(c.outcome.is_error and c.outcome.text.startswith(reasons) for c in calls)
 
 
+def relevant_searches(
+    calls: list[CallRecord], relevance_threshold: float | None
+) -> list[CallRecord]:
+    """The searches that found something relevant: a labelled hit, in the high band when a
+    threshold was measured. An honest "not found" after none of them needs no citation (review I5);
+    the service counts such answers apart (HW 4, spec §11)."""
+    return [
+        c
+        for c in calls
+        if c.name == "search_corpus"
+        and not c.outcome.is_error
+        and (c.outcome.data or {}).get("labels")
+        and (relevance_threshold is None or 'relevance="high"' in c.outcome.text)
+    ]
+
+
 def rejection_note(rows: list[dict]) -> str:
-    """`Rejected by the user for this version: REL01-BP01 (<reason>)`, or "" (spec §6.1)."""
+    """`Rejected by the user for this version: REL01-BP01 (<reason>). …`, or "" (spec §6.1).
+
+    The second sentence is patch 34.1: the model filed a rejected gap under a neighbour id (F60), so
+    the note says what a rejection covers. The gate in `record_finding` does not rest on it.
+    """
     if not rows:
         return ""
     items = "; ".join(f"{r['best_practice']} ({r['reason']})" for r in rows)
-    return f"Rejected by the user for this version: {items}"
+    return (
+        f"Rejected by the user for this version: {items}. A rejection covers the gap itself: "
+        "do not raise or record the same gap under another best-practice id."
+    )
+
+
+@dataclass(frozen=True)
+class Resume:
+    """A stored session to continue (HW 4, step 41): the service builds it, the CLI never does."""
+
+    session_id: int
+    # id -> hash, verified by the caller; the last key was read last
+    architectures: dict[str, str]
 
 
 def system_blocks(
@@ -89,12 +126,21 @@ class AgentSession:
         mcp: Any = None,
         rag_cfg: RagConfig | None = None,
         supersedes: dict[str, str] | None = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         on_tool: Callable[[Any], None] = lambda _: None,
         run_id: str | None = None,
         candidates_path: Path = Path("evals/agent/feedback_candidates.jsonl"),
         ablation: str | None = None,  # "fixed_rag" or "no_memory" (spec §13, Task 25.2)
         today_fn: Callable[[], date] = date.today,
+        # HW 4: with autonomy `queue`, what record_finding hands a validated finding to
+        propose: Callable[[Proposal], ToolOutcome] | None = None,
+        # HW 4: the service's check of retrieved text (spec §10); off in the CLI and the evals
+        chunk_guard: Callable[[str], str | None] | None = None,
+        # HW 4: the search reports the time of its parts (spec §11); off in the CLI and the evals
+        search_timings: bool = False,
+        # HW 4: the stored session to continue (step 41); the first start only, `new()` opens a
+        # fresh one; the CLI chat never passes it
+        resume: Resume | None = None,
     ):
         self.cfg = cfg
         self.llm = llm
@@ -124,6 +170,9 @@ class AgentSession:
         # cfg.today is frozen for the prompt and the editions (§10); purge, finding dates and
         # episodes use the real date (final review, finding 4)
         self.today_fn = today_fn
+        self.propose = propose
+        self.chunk_guard = chunk_guard
+        self.search_timings = search_timings
         self.blocked_docs: set[str] = set(self.supersedes) | {OVERLAY_DOC}
         # ids of current documents only: not of the planted chunk or a superseded edition (review M9)
         self.known_bp = best_practice_ids(
@@ -138,22 +187,41 @@ class AgentSession:
         self._rejected_now: list[
             str
         ] = []  # /reject since the last answer, for its meta
-        store.purge_sessions(today_fn())
-        self._start()
+        if resume is None:
+            store.purge_sessions(today_fn())
+        # else: the caller purged before it resolved the session (the service's admission); a
+        # second purge on another date (past midnight) could delete the session it resumes
+        self._start(resume)
 
-    def _start(self) -> None:
-        self.session_id = self.store.new_session(self.team)
-        # architectures read in this session, id -> hash; filled by the get_architecture wrapper
-        # (23.3) and fresh per session: "read in this session" (spec §8; final review, finding 5)
-        self.arch_hashes: dict[str, str] = {}
-        self.last_arch: str | None = (
-            None  # the architecture read last; `/reject` applies to it
+    def _start(self, resume: Resume | None = None) -> None:
+        # a resumed session keeps its id, so its history, labels and episode go on (step 41)
+        self.session_id = (
+            self.store.new_session(self.team) if resume is None else resume.session_id
         )
+        # architectures read in this session, id -> hash; filled by the get_architecture wrapper
+        # (23.3) and fresh per session: "read in this session" (spec §8; final review, finding 5).
+        # A resumed session starts from the reads the caller verified, as a copy it may grow.
+        self.arch_hashes: dict[str, str] = (
+            {} if resume is None else dict(resume.architectures)
+        )
+        # the architecture read last; `/reject` applies to it
+        self.last_arch: str | None = next(reversed(self.arch_hashes), None)
         # feedback rates an answer of this session only (review M4)
         self.last_trace_id: str | None = None
         self.last_result: TurnResult | None = None
         self.last_question = ""
-        self.questions: list[str] = []
+        # the stored questions count for the episode (step 41)
+        self.questions: list[str] = (
+            []
+            if resume is None
+            else [
+                m.text for m in self.store.history(self.session_id) if m.role == "user"
+            ]
+        )
+        # the number of the request in the session, raised when it starts: `questions` grows
+        # only after an answer, and a request may die before one (patch 34.1). A resumed
+        # session counts on from its stored requests, so the gate's numbers stay apart.
+        self._request = 0 if resume is None else self.store.exchanges(self.session_id)
         self.search_tool = SearchTool(
             self.index,
             self.store,
@@ -162,6 +230,8 @@ class AgentSession:
             rag_cfg=self.rag_cfg,
             relevance_threshold=self.cfg.relevance_threshold,
             supersedes=self.supersedes,
+            chunk_guard=self.chunk_guard,
+            timings=self.search_timings,
         )
         self.findings_ctx = FindingContext(
             store=self.store,
@@ -173,7 +243,12 @@ class AgentSession:
             blocked_docs=self.blocked_docs,
             today=self.today_fn(),
             faults=self.faults,
-            rejected=self._rejection,
+            rejections=self.store.rejections,
+            # what the gate of patch 34.1 reads: the user's message of this request and the
+            # request's number in the session
+            user_text=lambda: self._question,
+            turn=lambda: self._request,
+            propose=self.propose,
         )
         local = {
             "search_corpus": ToolEntry(
@@ -227,13 +302,11 @@ class AgentSession:
     def _architecture_read(self, architecture_id: str, architecture_hash: str) -> str:
         """Called when get_architecture returned a version: remember it, attach its rejections."""
         self.last_arch = architecture_id
+        # stored with the session, so a later request over the API can resume the read (step 41)
+        self.store.note_architecture(
+            self.session_id, architecture_id, architecture_hash
+        )
         return rejection_note(self.store.rejections(architecture_id, architecture_hash))
-
-    def _rejection(
-        self, architecture_id: str, architecture_hash: str, bp: str
-    ) -> dict | None:
-        rows = self.store.rejections(architecture_id, architecture_hash)
-        return next((r for r in rows if r["best_practice"] == bp), None)
 
     def _take_rejected(self) -> list[str]:
         taken, self._rejected_now = self._rejected_now, []
@@ -300,6 +373,9 @@ class AgentSession:
             or best_practice not in self.known_bp
         ):
             return f"not a Well-Architected best-practice id of the corpus: {bp} (e.g. REL09-BP01)"
+        if not_shown(reason):
+            # the reason is read by the model and shown in the report of a write (patch 34.1)
+            return "the reason must be one line without control characters"
         arch, arch_hash = self.last_arch, self.arch_hashes[self.last_arch]
         self.store.add_rejection(
             arch, best_practice, reason, arch_hash, self.today_fn()
@@ -316,8 +392,20 @@ class AgentSession:
         """`/forget <key>`: delete one fact (D24)."""
         return self.store.delete_fact(key)
 
-    def ask(self, question: str) -> TurnResult:
+    async def ask(
+        self,
+        question: str,
+        *,
+        trace: RequestTrace | None = None,
+        on_event: Callable[[str, dict], None] | None = None,
+    ) -> TurnResult:
+        """One request. With `trace`, the caller owns the trace: it opened it and writes its line.
+
+        `on_event` receives every loop event after the session's own handling (HW 4: the service
+        streams `token`, `tool_start` and `retry` to its client).
+        """
         self._question = question  # what `remember` checks a value against (D24)
+        self._request += 1
         self.search_tool.new_request()
         meta = {
             "model": self.cfg.model,
@@ -328,79 +416,111 @@ class AgentSession:
             "prompt_version": self.cfg.prompt_version,
             "faults": [f"{f.kind}:{f.tool}" if f.tool else f.kind for f in self.faults],
         }
-        with self.tracer.request(self.session_id, question, meta) as trace:
+        if trace is None:
+            with self.tracer.request(self.session_id, question, meta) as own:
+                result = await self._run(question, own, on_event)
+            trace = own
+        else:
+            trace.fill(self.session_id, meta)
+            result = await self._run(question, trace, on_event)
+        return self._after(question, trace, result)
 
-            def on_event(kind: str, data: dict) -> None:
-                if kind == "model_call":
-                    trace.model_call(data["turn"])
-                elif kind == "tool_call":
-                    trace.tool_call(data["record"])
-                    self.on_tool(data["record"])
-                elif kind == "critic":
-                    trace.critic(data["problems"])
+    async def _run(
+        self,
+        question: str,
+        trace: RequestTrace,
+        forward: Callable[[str, dict], None] | None,
+    ) -> TurnResult:
+        """The request inside its trace: the loop, its events recorded, the trace ended."""
 
-            self._fixed_context = ""
-            if self.ablation == "fixed_rag":
-                # one search with the raw question, before the loop, traced like a tool call so
-                # the trace keeps its labels and retrieved chunks (step 25 review, I7)
-                args = SearchArgs(
-                    query=question[:200], doc_types=None, published_from=None
+        def on_event(kind: str, data: dict) -> None:
+            if kind == "model_call":
+                trace.model_call(data["turn"])
+            elif kind == "tool_call":
+                trace.tool_call(data["record"])
+                self.on_tool(data["record"])
+            elif kind == "critic":
+                trace.critic(data["problems"])
+            if forward is not None:
+                forward(kind, data)
+
+        self._fixed_context = ""
+        if self.ablation == "fixed_rag":
+            # one search with the raw question, before the loop, traced like a tool call so
+            # the trace keeps its labels and retrieved chunks (step 25 review, I7)
+            args = SearchArgs(query=question[:200], doc_types=None, published_from=None)
+            outcome = self.search_tool.label(self.search_tool.search(args))
+            trace.tool_call(
+                CallRecord(
+                    step=0,
+                    name="search_corpus",
+                    input=args.model_dump(mode="json"),
+                    outcome=outcome,
+                    ms=0,
                 )
-                outcome = self.search_tool.label(self.search_tool.search(args))
-                trace.tool_call(
-                    CallRecord(
-                        step=0,
-                        name="search_corpus",
-                        input=args.model_dump(mode="json"),
-                        outcome=outcome,
-                        ms=0,
-                    )
-                )
-                self._fixed_context = outcome.text
-            messages = self._messages(question)
-
-            # the texts a number may come from (spec §10, check 3): this request's tool results,
-            # the history and the question (the string messages), the memory block, the system prompt
-            texts = [m["content"] for m in messages if isinstance(m["content"], str)]
-
-            def check(answer: str, state: Any) -> list[str]:
-                # a search counts only if it found something relevant: an honest "not found"
-                # after an empty or all-low search needs no citation (review I5)
-                ok_searches = [
-                    c
-                    for c in state.calls
-                    if c.name == "search_corpus"
-                    and not c.outcome.is_error
-                    and (c.outcome.data or {}).get("labels")
-                    and (
-                        self.cfg.relevance_threshold is None
-                        or 'relevance="high"' in c.outcome.text
-                    )
-                ]
-                return critic(
-                    answer,
-                    label_map=self.store.label_map(self.session_id),
-                    searched=bool(ok_searches),
-                    number_sources=[c.outcome.text for c in state.calls]
-                    + texts
-                    + [self.system[0]["text"]],
-                    rejected_bp=self.rejected_bp(),
-                    tools_failed=service_stopped(state.calls),
-                )
-
-            result = run_turn(
-                # a fault on the model call is per request: its first call fails twice (patch 25.4)
-                model_with_faults(self.llm, self.faults),
-                self.system,
-                self.tools,
-                messages,
-                self.registry,
-                self.cfg.limits,
-                critic=check,
-                critic_retries=self.cfg.critic_retries,
-                on_event=on_event,
             )
-            trace.end(result)
+            self._fixed_context = outcome.text
+        messages = self._messages(question)
+
+        # the texts a number may come from (spec §10, check 3): this request's tool results,
+        # the history and the question (the string messages), the memory block, the system prompt
+        texts = [m["content"] for m in messages if isinstance(m["content"], str)]
+
+        def check(answer: str, state: Any) -> list[str]:
+            # a search counts only if it found something relevant: an honest "not found"
+            # after an empty or all-low search needs no citation (review I5)
+            ok_searches = relevant_searches(state.calls, self.cfg.relevance_threshold)
+            return critic(
+                answer,
+                label_map=self.store.label_map(self.session_id),
+                searched=bool(ok_searches),
+                number_sources=[c.outcome.text for c in state.calls]
+                + texts
+                + [self.system[0]["text"]],
+                rejected_bp=self.rejected_bp(),
+                tools_failed=service_stopped(state.calls),
+            )
+
+        result = await run_turn(
+            # a fault on the model call is per request (patch 25.4, HW 4)
+            model_with_faults(self.llm, self.faults),
+            self.system,
+            self.tools,
+            messages,
+            self.registry,
+            self.cfg.limits,
+            critic=check,
+            critic_retries=self.cfg.critic_retries,
+            on_event=on_event,
+        )
+        # The report of a write is the code's, appended after the critic so that no retry can
+        # remove it (patch 34.1). It is there when the tool was called or cut, when the
+        # question has a word of recording, or when the model's own text says something was
+        # recorded (a partial result is the code's text, not the model's). A copy of the
+        # header in the model's text is renamed: in the answer and the history, not in the
+        # tokens a streaming client already has, where the code's block is still the last.
+        by_model = result.answer == result.last_text
+        answer, imitated = disown(result.answer) if by_model else (result.answer, False)
+        report = recording_report(
+            result.state.calls,
+            result.state.dropped,
+            stop=result.stop,
+            asked=asks_to_record(question)
+            or imitated
+            or (by_model and claims_a_record(answer)),
+        )
+        result.answer, result.recording = answer, report
+        if report:
+            result.answer = f"{answer}\n\n{report}"
+            # a client that streams sees it too
+            on_event("token", {"text": f"\n\n{report}"})
+        trace.end(result)
+        return result
+
+    def _after(
+        self, question: str, trace: RequestTrace, result: TurnResult
+    ) -> TurnResult:
+        """What the session keeps of a finished request: the ids, the history row."""
         self.last_trace_id = trace.trace_id
         self.last_result = result
         self.last_question = question

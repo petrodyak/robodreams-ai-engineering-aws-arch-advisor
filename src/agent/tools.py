@@ -13,8 +13,15 @@
   the calling (main) thread, which owns the SQLite connection, so no write is left running in an
   abandoned thread. `finish`, when given, turns a read-only tool's raw result into the outcome on the
   main thread (where `search_corpus` assigns its labels).
+- HW 4 (ADR-0015): `execute` is a coroutine and the calling thread is the event loop's. A tool's `fn`
+  may be a plain function or a coroutine function (the MCP tools). `invoke` awaits a coroutine
+  function on the loop; a plain writing tool is called on the loop; a plain read-only tool runs in a
+  daemon thread the loop awaits. Not `asyncio.to_thread`: the threads of its executor are not
+  daemons, so a hung search would hold the exit of the CLI or of an eval run.
 """
 
+import asyncio
+import inspect
 import json
 import threading
 from collections.abc import Callable
@@ -57,7 +64,7 @@ class ToolOutcome(BaseModel):
 
 @dataclass
 class ToolEntry:
-    fn: Callable[[BaseModel], Any]
+    fn: Callable[[BaseModel], Any]  # a plain function or a coroutine function
     args_model: type[BaseModel]
     read_only: bool
     finish: Callable[[Any], ToolOutcome] | None = None
@@ -132,28 +139,48 @@ def tool_spec(name: str, args_model: type[BaseModel], descriptions: dict) -> dic
     }
 
 
-def call_with_timeout(fn: Callable[[Any], Any], args: Any, timeout: float) -> Any:
-    """Run `fn(args)` in a daemon thread; raise `ToolTimeout` if it takes longer than `timeout`.
+def _in_daemon_thread(fn: Callable[[Any], Any], args: Any) -> asyncio.Future:
+    """A future of `fn(args)` run in a daemon thread, resolved on the calling event loop.
 
-    Used for read-only tools only: a call that times out may still finish in its thread, which is
-    harmless because it writes nothing.
+    Used for read-only tools only: a call the caller stops waiting for may still finish in its
+    thread, which is harmless because it writes nothing.
     """
-    box: dict[str, Any] = {}
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future = loop.create_future()
+
+    def settle(error: BaseException | None, value: Any) -> None:
+        if future.done():  # the caller stopped waiting (timeout, cancellation)
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(value)
+
+    def hand_over(error: BaseException | None, value: Any) -> None:
+        try:
+            loop.call_soon_threadsafe(settle, error, value)
+        except RuntimeError:  # the loop closed before the call ended: no one is waiting
+            pass
 
     def run() -> None:
         try:
-            box["value"] = fn(args)
-        except BaseException as error:  # noqa: BLE001 - re-raised in the calling thread below
-            box["error"] = error
+            value = fn(args)
+        except BaseException as error:  # noqa: BLE001 - handed to the awaiting coroutine
+            hand_over(error, None)
+        else:
+            hand_over(None, value)
 
-    worker = threading.Thread(target=run, daemon=True)
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        raise ToolTimeout()
-    if "error" in box:
-        raise box["error"]
-    return box["value"]
+    threading.Thread(target=run, daemon=True).start()
+    return future
+
+
+async def invoke(entry: ToolEntry, args: BaseModel) -> Any:
+    """Run one tool call where it belongs (see the module docstring)."""
+    if inspect.iscoroutinefunction(entry.fn):
+        return await entry.fn(args)
+    if entry.read_only:
+        return await _in_daemon_thread(entry.fn, args)
+    return entry.fn(args)
 
 
 def _validation_text(name: str, error: ValidationError) -> str:
@@ -182,7 +209,7 @@ def _to_outcome(raw: Any) -> ToolOutcome:
     )
 
 
-def execute(
+async def execute(
     name: str, raw_input: dict, registry: dict[str, ToolEntry], *, timeout: float
 ) -> ToolOutcome:
     entry = registry.get(name)
@@ -197,11 +224,13 @@ def execute(
     except ValidationError as error:
         return ToolOutcome(text=_validation_text(name, error), is_error=True)
     try:
-        raw = (
-            call_with_timeout(entry.fn, args, timeout)
-            if entry.read_only
-            else entry.fn(args)
-        )
+        if entry.read_only:
+            try:
+                raw = await asyncio.wait_for(invoke(entry, args), timeout)
+            except TimeoutError:
+                raise ToolTimeout() from None
+        else:
+            raw = await invoke(entry, args)  # a write is never cut off halfway
         attempts, faults = 1, []
         if isinstance(raw, Attempted):
             raw, attempts, faults = raw.value, raw.attempts, raw.faults

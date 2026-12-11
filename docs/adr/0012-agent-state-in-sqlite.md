@@ -9,6 +9,9 @@ The agent keeps several kinds of state: the messages of a session, facts about P
 feedback, rejected findings, session summaries, the session label map and the findings registry. The HW 3
 brief asks to describe what memory stores, when, and how stale data is removed; idempotency of
 `record_finding` needs a constraint, not a check-then-write. Petro decided on SQLite (spec D14, 24.11).
+For the HTTP service of stage 4 this record is amended by ADR-0017: one such database per team (05.12).
+The move to Aurora PostgreSQL named below under "Stage 4" is out of scope for stage 4 (HW 4 spec §22);
+the service stays on SQLite.
 
 ## Decision
 
