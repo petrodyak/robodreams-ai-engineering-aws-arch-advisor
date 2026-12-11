@@ -21,10 +21,12 @@ Statuses: ✅ merged (PR, sha) · 🔄 in progress (branch or open PR) · ⬜ no
 
 Apply to every step and are not repeated in the steps:
 
-- **`main` is frozen.** It stays as submitted for HW 3 (tag `hw3-submitted`, the merge of PR #62,
-  10aac24). HW 4 is collected on the integration branch `hw4`. A unit branch is cut from an up-to-date
-  `hw4`, is named `hw4-step-<n>-<slug>` (a follow-up: `hw4-patch-<n>.<m>-<slug>`), and its PR has `hw4`
-  as the base. Nothing is merged into `main` without Petro's explicit word (Petro, 05.12).
+- **`main` was frozen until the hand-in.** It stayed as submitted for HW 3 (tag `hw3-submitted`, the
+  merge of PR #62, 10aac24), and HW 4 was collected on the integration branch `hw4` (Petro, 05.12).
+  HW 4 was handed in on 11.12 by the merge of `hw4` into `main` (PR #99, 8499db8, tag
+  `hw4-submitted`). Since then `main` is the default branch again (Petro, 11.12): a unit branch is cut
+  from an up-to-date `main`, is named `hw4-patch-<n>.<m>-<slug>`, and its PR has `main` as the base;
+  `hw4` is kept as a record and takes no new commit.
 - **The spec is the source of truth** once step 28 is merged. Code is checked against the spec; a
   decision that changes it is first a spec amendment (and an ADR if a principle changes), then code.
   Until then the source is [`hw4-brief.md`](hw4-brief.md), its decisions table included.
@@ -2345,6 +2347,7 @@ it or the reason it stays open.
 | 10.12 | Patch 40.16 added: the fixes of the findings of the review of patch 40.15. They were meant for PR #91 (Petro, 10.12: 'Так, виправ 1–8'); the PR was merged while they were being made, so they are a unit of their own with the next free number. |
 | 10.12 | Patch 40.17 added on Petro's word ("мені не подобається біло сірий Web UI набір кольорів"): the pages get a palette of their own. Of three shown (navy and orange, dark, cream and teal) he chose the first. It is no unit of the plan after the review; its number is the next free one after 40.16.1. |
 | 11.12 | Petro: HW 4 is handed in by a merge of `hw4` into `main` (the open question of step 39 and spec §25), after patches 40.17–40.18.1. `main` had stayed at the tag `hw3-submitted` (`10aac24`), an ancestor of `hw4`, so the merge adds the 115 commits of HW 4 and changes nothing of HW 3's history; the tag keeps pointing at the HW 3 hand-in. This patch records the decision on `hw4` before the merge, so `main` carries it. |
+| 11.12 | Patch 40.20, after the merge of `hw4` into `main` (PR #99, tag `hw4-submitted`): `main` is the default branch again (Petro, 11.12). A unit branch is cut from `main` and its PR has `main` as the base, as patch 26.3 did after HW 3; `hw4` is kept as a record. The standing rule of section 1, `CLAUDE.md` (the stage list and the git rules) and the README's stage table say so. This patch is the first PR into `main` after the hand-in. |
 
 ## 9. AI-first log
 

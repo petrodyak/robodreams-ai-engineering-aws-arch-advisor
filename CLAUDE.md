@@ -13,10 +13,10 @@ I am taking the AI Engineering course (RobotDreams, cohort 2). This repository i
 1. **Structured extraction** — extracting endpoint and service quota tables from the AWS General Reference PDFs (one per service). Comparison of a paid and a local model. Done (HW 1, submitted 27.10).
 2. **RAG** — search over AWS Prescriptive Guidance / Well-Architected PDFs with answers that cite their sources, plus quality tests. Done (HW 2, last PR #47 merged 19.11; checked by the lecturer, feedback received 30.11; patch 20.8 after that feedback is PR #56).
 3. **Agent** — multi-step tasks with tools (AWS architecture review). Done (HW 3, deadline 02.12 23:59; the report is PR #58, merged 01.12; the hardening after the repository review is PR #61, merged 03.12).
-4. **Service** — API, security, monitoring, cost tracking. ← **current stage (HW 4, case deadline 10.12 19:30; the course project is pitched on 10.12 and, on my decision of 06.12, finished by 10.12 too; the course's own final submission date is 17.12 23:59)**
+4. **Service** — API, security, monitoring, cost tracking. Done (HW 4 and the course project, pitched on 10.12; handed in on 11.12 by the merge of `hw4` into `main`, PR #99, tag `hw4-submitted`; the course's own final submission date is 17.12 23:59).
 
 **The direction is fixed — do not suggest changing it.**
-If a decision at the current stage affects later stages (data structure, file names, JSON format), say so explicitly.
+If a decision in one stage affects another (data structure, file names, JSON format), say so explicitly.
 
 ## Constraints
 
@@ -44,8 +44,8 @@ If a decision at the current stage affects later stages (data structure, file na
 The full rules are in `docs/GIT_RULES.md`. **Read it before any branch, commit, PR or merge.** The ones that must never slip:
 
 - Commit, push, PR and merge only on my explicit word. "Ready to commit" is a report, not a question.
-- Never work on `main` or on `hw4`: one branch = one unit of work = one PR. Names from HW 4 on: `hw4-step-<n>-<slug>`, follow-ups `hw4-patch-<n>.<m>-<slug>` (up to step 26 the names had no `hw4-` prefix).
-- **`main` is frozen for HW 4.** It stays as submitted for HW 3 (tag `hw3-submitted`, PR #62). HW 4 is collected on the integration branch `hw4`: a unit branch is cut from `hw4` and its PR has `hw4` as the base. Where `docs/GIT_RULES.md` says "the default branch", read `hw4`. Nothing is merged into `main` without my explicit word.
+- Never work on `main` directly, and never on `hw4`: one branch = one unit of work = one PR. Names from HW 4 on: `hw4-step-<n>-<slug>`, follow-ups `hw4-patch-<n>.<m>-<slug>` (up to step 26 the names had no `hw4-` prefix).
+- **`main` is the default branch again (my decision of 11.12).** HW 4 was collected on the integration branch `hw4` while `main` stayed as submitted for HW 3 (tag `hw3-submitted`, PR #62), and was handed in by the merge of `hw4` into `main` (PR #99, tag `hw4-submitted`). A unit branch is cut from `main` and its PR has `main` as the base; where `docs/GIT_RULES.md` says "the default branch", read `main`. `hw4` is kept as a record and takes no new commit.
 - `make check` (ruff check + ruff format --check + pytest) is green before every commit; never edit an expected value to make a test pass.
 - Commit subject `<type>: <Unit name> — <what it is>` (`feat|fix|test|docs|chore|refactor`), prose body, evidence line, trailer.
 - The unit's entry in the current tracking file (`docs/hw4-implementation-steps.md` for HW 4) is updated in the same PR; a status row names the PR, never "on main".
