@@ -109,6 +109,7 @@ the plan under the same number.
 | 40.16 | Patch: the findings of the review of patch 40.15, which finished after PR #91 was opened. What the tab keeps now matches what the page shows (the shared line after a follow-up and after a decision; nothing left behind by a stored text that cannot be read or by a full storage), a line break in a question or a source cannot start a block of its own in the saved file, `restore` and its neighbours are tested by running them, and the wording on what the storage holds and how long is corrected in the spec, the README and the page | `hw4-patch-40.16-kept-result-review` | — | 10.12 | ✅ PR #92 (268f90f) |
 | 40.17 | Patch: the palette of the page. Both pages get one fixed light palette in place of the browser's own colours: a navy header, orange for the button that asks the model (`Ask`, `Send`) and for `Save` on the form, white panels on a blue-grey page. They no longer follow a dark system scheme. Style blocks only: no script, no markup, no route and no test changed | `hw4-patch-40.17-page-palette` | — | 10.12 | ✅ PR #94 (358d6d5) |
 | 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | ✅ PR #95 (321e11b) |
+| 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | 🔄 PR #101 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2221,6 +2222,106 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     text of the panel except the label "Server failures (500, 503)", and are covered by the
     tests above. No second browser check was made.
 
+### Patch 40.21 — the history of decisions
+
+- **Branch:** `hw4-patch-40.21-approval-history`, cut from `main` at a179baf (the merge of PR #100),
+  the first unit after the hand-in that changes code. PR #101.
+- **Why:** Petro, 11.12, after his first walk through the service (said in Ukrainian, given here
+  in English): under "Pending approvals", add a section with the approved items and the date each
+  was approved; and, after a reject left only the line `approval #2: rejected (rejected)`: "I want
+  a button (or a click on the text) that opens a window with the list of approvals and rejects". The decisions were kept all
+  along (`status`, `decided_at`, `decided_by`, `reason`, `finding_id`, `outcome` of the approvals
+  file, spec §9), but `GET /v1/approvals` returned the pending rows only, so nothing showed them.
+- **Three ways to give the page the decisions.** A, a `status` parameter on the list route; B, a
+  route of its own (`/v1/approvals/history`); C, every row in one list, filtered by the page. A
+  was taken (Petro's "ok", 11.12): the default is the pending list, so every client, the README's
+  `curl` and the tests of that list stay as they were, and the key, the team and the limits of the
+  route hold for it with no new code. C changes the answer of the route and grows without end.
+- **What changed.**
+  - `src/api/approvals.py`: `ApprovalStore.decided(statuses, limit)`, the decided rows, the last
+    decision first (ties by id, the later first); it refuses `pending` and an empty set, and a
+    team with no approvals file reads an empty list without making the file.
+  - `src/api/routes/approvals.py`: `GET /v1/approvals?status=pending|approved|rejected|decided`,
+    `pending` by default; `decided` is both kinds; at most `HISTORY_LIMIT` (200) rows. Another
+    value is 422 (FastAPI's own check of the `Literal`).
+  - `src/api/static/index.html`: a `History` button in the heading row of "Pending approvals"; a
+    native `<dialog>` opened with `showModal()` (closed by `Close` or Esc) with a filter (all,
+    approved, rejected) and a table: the number, the decision, the architecture and best practice
+    with the summary, the severity and pillar, the time (`decided_at` in the reader's time zone)
+    with the key, and the details (`finding #7 (recorded)` or `reason: “…”`); a note counts the
+    rows, and a full list names the limit. Read again on every open, every change of the filter
+    and every decision while it is open; an answer to an earlier read is dropped by its number,
+    as `View` does. Every text is written with `textContent`.
+  - The line under the turns after a decision says what it did:
+    `approval #1: approved — finding #1 (recorded)`, `approval #2: rejected — reason: “…”`. It
+    was `approved (recorded)` and `rejected (rejected)`: the outcome of a rejection repeats its
+    status.
+  - The spec (§3 the route, §14 the drawing and the window), the README (the page, two `curl`).
+- **Decisions.**
+  - *A time in the reader's time zone, as `YYYY-MM-DD HH:MM`*: the service stores UTC; a fixed
+    shape, not `toLocaleString`, so the test pins it (under node, in UTC, Kyiv and New York). The
+    service sends six digits of a fraction and a `Date` is promised three, so the rest is cut
+    before it is read. A row without a time shows a dash.
+  - *200 rows, no paging*: a demo makes a handful of decisions, and one page reads them all. The
+    page's `HISTORY_LIMIT` is pinned to the route's by a test.
+  - *Read on open, not kept*: the window is modal, so no click on the page decides while it is
+    open; a decision already sent (Approve, then History at once) or made by another client can
+    still land after the read, so a decision of this page reads an open window again.
+  - *The schema is not changed* (`APPROVALS_SCHEMA_VERSION` stays 1): the history reads columns
+    that were there since step 33.
+- **Tests:** 2515 → 2543 (28 new; 24 before the fixes of the review below). `tests/test_api_approvals.py` (7 with their parameters): the
+  order of `decided` and its filters, the limit, ties by id, no file for a team without
+  proposals, `pending` refused. `tests/test_api_approvals_routes.py` (5): the list of decisions by
+  every status and the default one, the decisions of another team are not seen, the limit, an
+  unknown status is 422, and the history needs a key with demo mode off (an existing test that
+  now asks for it too). `tests/test_api_page.py` (16 more: 14 new, and 2 cases of the test
+  below): the button and the closed window, the
+  statuses and the limit of the route in the page, an approved row and a rejected row under node,
+  a row without a time, the note in five cases, and four from the review: the time in two other
+  time zones, a `Date` that reads three digits of a fraction only, an open window read again
+  after a decision, a new read that clears the rows of the last one. One existing test was changed with the behaviour,
+  not to make it pass: `test_the_outcome_of_a_decision_is_kept_with_the_turns_it_stands_under`
+  pinned the old line `approval #3: approved (recorded)`, the line this patch replaces on
+  Petro's word; it now pins the new one in three cases (recorded, already open, a rejection).
+- **The browser check** (the service of this branch on port 8021, its own Redis database and a
+  state folder outside the synced one; $0.0046). One review of `lakehouse-iceberg` from the page:
+  seven findings in the answer, but the model did not call `record_finding`, so nothing was
+  queued. Three proposals were then put in the demo team's approvals file with `ApprovalStore.add`
+  and the current hash of the architecture ($0), and decided from the page: `Approve` of #1 wrote
+  `approval #1: approved — finding #1 (recorded)`, `Reject` of #2 with a reason wrote its reason.
+  `History`: two rows, the rejection first, `2026-12-11 19:13 by demo`, the reason and
+  `finding #1 (recorded)`; the filter `rejected` left one row and `1 rejected decision, the last
+  first`; Esc closed the window; no console error (the policy's hashes come from the file). The
+  first look broke `#2` and `approved` inside the word (`overflow-wrap: anywhere` of every cell);
+  the number, the decision and the time are kept on one line now, seen after a reload.
+- **Not checked:** Safari and Firefox, a narrow screen, a list cut by the limit (tested only).
+- **Review of the unit** (a fresh agent, 11.12, before the first commit; no Critical, one
+  Important, seven Minor). It ran the three test files and the linters and found correct: the
+  order of `decided_at` as text (every value is UTC with `+00:00`, and a time without a fraction
+  sorts before one with it in the same second), the team's own file, no HTML from the service,
+  the policy's hashes, the guard of `loadHistory`, the `nth-child` rule. Petro's word (11.12,
+  "Так, виправ усі"): fix all eight.
+  - Important 1, fixed: the "Why" above quoted Petro in Ukrainian; it is given in English now
+    (the record of patch 40.18 has a Ukrainian quote of its own, left as it was).
+  - Minor 1, fixed: Approve, then History at once could read the list before the decision was
+    written; a decision of the page reads an open window again.
+  - Minor 2, fixed: a change of the filter left the old rows under it until the answer came;
+    a read clears them and writes `loading…`.
+  - Minor 3, fixed: a list of exactly 200 said "older ones are not listed"; a full list now says
+    `(the list holds at most 200)`, which is true either way. The route does not say whether more
+    exist (a 201st row or a header would), on purpose: a demo is far from 200.
+  - Minor 4, fixed: the spec and this record wrote the reason in straight quotes; the page writes
+    `“…”`.
+  - Minor 5, fixed: the time was tested in UTC only, where a time read as UTC passes too; it is
+    tested in Kyiv (`16:32`) and New York (`09:32`) as well.
+  - Minor 6, fixed: the test of another team's key read a team without an approvals file; that
+    team has a decision of its own now, and only it is listed.
+  - Minor 7, fixed: a `Date` is promised three digits of a fraction and the service sends six;
+    the rest is cut before it is read, and the row tests run under a `Date` that refuses more
+    than three. Each of the four new page tests fails with its fix taken out (checked once).
+  - The browser check was made before these fixes; they change no text of a row, and are
+    covered by the tests above. No second browser check was made.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2245,10 +2346,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the browser check of the tools line, seven requests: one question and two follow-ups; after a reload the same question twice from the cache and one follow-up; one review job | 40.14 | yes (the change is in the page's script) | < $0.05 | ≈ $0.014: $0.0033 + $0.0004 + $0.0005, $0 + $0 + $0.0005, $0.0095 (a throw-away state folder and Redis database) |
 | the browser check of the kept result: one question, then reloads | 40.15 | yes (the change is in the page's script) | ≈ $0.003 | $0.0011 (2 model calls, `search_corpus`; the service on port 8000, the other cases with prepared answers in the tab) |
 | the browser check of the stage bars and the panel: one question, the same from the cache, one review job | 40.18 | yes (the change is in the page's script and the response) | < $0.03 | $0.0122: the question $0.0027 (3 model calls), its repeat $0 (cached), the review of `lakehouse-iceberg` $0.0095 (5 model calls); its own Redis database and a state folder outside the synced one |
+| the browser check of the history of decisions: one review from the page (the decisions themselves call no model) | 40.21 | yes (the change is in the page's script and the route) | ≈ $0.01–0.02 | $0.0046 (3 model calls, `lakehouse-iceberg`; it queued nothing, so the approvals were put in the file by hand); its own Redis database and a state folder outside the synced one |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.65** (≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.66** (≈ $0.005 of the page check of patch 40.21, ≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 

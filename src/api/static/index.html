@@ -18,13 +18,15 @@
   Two panels say where the time and the money went (patch 40.18): under an answer, the stages of
   its own request as bars (AskResponse.stages); at the end of the page, the service's counters
   since it started (GET /v1/stats).
+  History (patch 40.21) opens a window with the team's decisions, approved and rejected, the last
+  one first, with the time each was made (GET /v1/approvals?status=…).
 -->
 <style>
   /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
      panels on a blue-grey page. The page does not follow a dark system scheme: it
      looks the same on every machine, and there is one set of colours to keep. */
   :root { color-scheme: light; --bg: #eef3f9; --card: #fff; --text: #16191f; --line: #c9d3e0; --field: #7d8998;
-          --muted: #5f6b7a; --accent: #0969c3; --navy: #232f3e; --primary: #f90; --danger: #b91c1c; }
+          --muted: #5f6b7a; --accent: #0969c3; --navy: #232f3e; --primary: #f90; --danger: #b91c1c; --ok: #1a7f37; }
   html { background: var(--bg); }
   body { font: 15px/1.5 system-ui, sans-serif; color: var(--text); margin: 0 auto; max-width: 860px; padding: 16px; }
   /* the navy band: the header keeps the width of the text, and a shadow wider than any screen,
@@ -63,6 +65,20 @@
   #error { color: var(--danger); white-space: pre-wrap; }
   #approvals li { margin: 6px 0; list-style: none; background: var(--card); border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
   #approvals ul { padding: 0; }
+  #approvals h2 { margin: 0; flex: 1; }
+  /* the history of decisions (patch 40.21): a modal window over the page, closed by Close or Esc */
+  #history { width: min(960px, 94vw); max-height: 85vh; padding: 12px 16px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  #history::backdrop { background: rgb(22 25 31 / .45); }
+  #history h2 { margin: 0; flex: 1; }
+  #history select { flex: 0 1 12em; }
+  #history table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); font-size: 13px; }
+  #history th, #history td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  #history th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+  /* the number, the decision and the time are never broken inside a word */
+  #history td:nth-child(-n+2), #history td.when { white-space: nowrap; overflow-wrap: normal; }
+  #history-error { color: var(--danger); white-space: pre-wrap; }
+  .approved { color: var(--ok); font-weight: 600; }
+  .rejected { color: var(--danger); font-weight: 600; }
   .sev { font-weight: 600; }
   #arch { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; overflow-wrap: anywhere; }
   #arch .head { font-weight: 600; }
@@ -119,9 +135,31 @@
 
 <hr>
 <section id="approvals">
-  <h2>Pending approvals</h2>
+  <div class="row">
+    <h2>Pending approvals</h2>
+    <button id="history-open">History</button>
+  </div>
   <ul id="pending"></ul>
 </section>
+
+<dialog id="history" aria-labelledby="history-title">
+  <div class="row">
+    <h2 id="history-title">Decisions</h2>
+    <label for="history-filter" class="muted">Show</label>
+    <select id="history-filter">
+      <option value="decided">all</option>
+      <option value="approved">approved</option>
+      <option value="rejected">rejected</option>
+    </select>
+    <button id="history-close">Close</button>
+  </div>
+  <div id="history-error"></div>
+  <table>
+    <thead><tr><th>#</th><th>Decision</th><th>Finding</th><th>Severity</th><th>Decided</th><th>Details</th></tr></thead>
+    <tbody id="history-rows"></tbody>
+  </table>
+  <div id="history-note" class="muted"></div>
+</dialog>
 
 <hr>
 <section id="stats">
@@ -721,12 +759,15 @@ async function decide(id, decision, reason, buttons) {
   try {
     const result = await call(`/v1/approvals/${id}`, { method: "POST", body: JSON.stringify(body) });
     $("error").textContent = "";
-    step(`approval #${id}: ${result.status}${result.outcome ? " (" + result.outcome + ")" : ""}`);
+    step(decisionLine(id, result));
     saveKept();  // the line is kept with the turns it stands under (none on the page: nothing kept)
   } catch (error) {
     showError(error);
   }
   loadApprovals();
+  // a decision sent before History was opened can land after the window read its list (review
+  // of patch 40.21, M1): an open window reads it again
+  if ($("history").open) loadHistory();
 }
 
 async function loadApprovals() {
@@ -763,6 +804,111 @@ async function loadApprovals() {
     list.replaceChildren(el("li", "not available", "muted"));
     showError(error);
   }
+}
+
+// --- History of decisions: GET /v1/approvals?status=… (patch 40.21) ------------------------------
+// The service keeps every decision; the list under "Pending approvals" shows only what still waits.
+// History opens a modal window with the decided ones, the last first, read again on every open and
+// on every change of the filter. The service sends at most HISTORY_LIMIT of them.
+
+const HISTORY_LIMIT = 200;   // HISTORY_LIMIT of src/api/routes/approvals.py
+let historySeq = 0;          // the number of the last read: an answer to an earlier one is dropped
+
+// what a decision did, for the line under the turns and the Details cell. The outcome of an
+// approval is the HW 3 write: recorded, already_open or reopened
+function decisionDetails(a) {
+  if (a.status === "rejected") return a.reason ? `reason: “${a.reason}”` : "";
+  if (a.status !== "approved") return "";
+  const outcome = a.outcome ? ` (${String(a.outcome).replace(/_/g, " ")})` : "";
+  return a.finding_id != null ? `finding #${a.finding_id}${outcome}` : outcome.trim();
+}
+
+function decisionLine(id, a) {
+  const details = decisionDetails(a);
+  return `approval #${id}: ${a.status}${details ? " — " + details : ""}`;
+}
+
+// a time of the service (ISO, UTC) in the reader's own time zone: 2026-12-11 14:32
+// The service sends microseconds; a Date reads three digits of a fraction for sure (more is left
+// to the browser by the standard), so the rest is cut before it is read
+function localTime(iso) {
+  if (!iso) return "—";
+  const t = new Date(String(iso).replace(/(\.\d{3})\d+/, "$1"));
+  if (Number.isNaN(t.getTime())) return "—";
+  const two = (n) => String(n).padStart(2, "0");
+  return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} `
+    + `${two(t.getHours())}:${two(t.getMinutes())}`;
+}
+
+// one decision as the texts of its row
+function historyRow(a) {
+  return {
+    id: `#${a.id}`,
+    decision: a.status,
+    finding: `${a.architecture_id} · ${a.best_practice}`,
+    summary: a.summary || "",
+    severity: `${a.severity} · ${a.pillar}`,
+    decided: localTime(a.decided_at),
+    by: a.decided_by ? `by ${a.decided_by}` : "",
+    details: decisionDetails(a),
+  };
+}
+
+function historyNote(count, filter) {
+  const what = filter === "decided" ? "decision" : `${filter} decision`;
+  if (!count) return filter === "decided" ? "nothing decided yet" : `no ${what} yet`;
+  const many = `${count} ${what}${count === 1 ? "" : "s"}`;
+  // a full list may hold every decision or only the last ones: the service does not say which
+  return count >= HISTORY_LIMIT
+    ? `the last ${many} (the list holds at most ${HISTORY_LIMIT})`
+    : `${many}, the last first`;
+}
+
+function drawHistory(list, filter) {
+  const rows = $("history-rows");
+  rows.replaceChildren();
+  for (const a of list) {
+    const r = historyRow(a);
+    const tr = el("tr");
+    const finding = el("td");
+    finding.append(el("div", r.finding), el("div", r.summary, "muted"));
+    const decided = el("td", undefined, "when");
+    decided.append(el("div", r.decided), el("div", r.by, "muted"));
+    tr.append(
+      el("td", r.id),
+      el("td", r.decision, r.decision === "approved" || r.decision === "rejected" ? r.decision : undefined),
+      finding,
+      el("td", r.severity),
+      decided,
+      el("td", r.details),
+    );
+    rows.append(tr);
+  }
+  $("history-note").textContent = historyNote(list.length, filter);
+}
+
+async function loadHistory() {
+  const filter = $("history-filter").value;
+  const seq = ++historySeq;
+  $("history-error").textContent = "";
+  // the rows of the last read do not stand under a filter they were not read for (review, M2)
+  $("history-rows").replaceChildren();
+  $("history-note").textContent = "loading…";
+  try {
+    const list = await call(`/v1/approvals?status=${encodeURIComponent(filter)}`);
+    if (seq !== historySeq) return;
+    drawHistory(list, filter);
+  } catch (error) {
+    if (seq !== historySeq) return;
+    $("history-rows").replaceChildren();
+    $("history-note").textContent = "";
+    showError(error, "history-error");
+  }
+}
+
+function openHistory() {
+  if (!$("history").open) $("history").showModal();
+  loadHistory();
 }
 
 // --- Service since start: GET /v1/stats (patch 40.18) -------------------------------------------
@@ -877,6 +1023,9 @@ $("edit").addEventListener("click", () => {
 $("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
 $("download").addEventListener("click", download);
 $("refresh").addEventListener("click", loadStats);
+$("history-open").addEventListener("click", openHistory);
+$("history-close").addEventListener("click", () => $("history").close());
+$("history-filter").addEventListener("change", loadHistory);
 restore();
 loadArchitectures();
 loadApprovals();

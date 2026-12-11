@@ -644,6 +644,7 @@ curl -X POST localhost:8000/v1/reviews -H 'Content-Type: application/json' \
      -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id; the same key again: the same job
 curl localhost:8000/v1/jobs/<job_id>                              # queued | running | done | failed
 curl localhost:8000/v1/approvals                                  # the team's pending approvals
+curl 'localhost:8000/v1/approvals?status=decided'                 # its decisions, the last first (or approved, rejected)
 curl -X POST localhost:8000/v1/approvals/1 -H 'Content-Type: application/json' \
      -d '{"decision": "approve"}'                                 # or reject, with a reason
 ```
@@ -755,6 +756,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
 
   ```bash
   curl localhost:8000/v1/approvals -H 'X-API-Key: …'                   # the team's pending list
+  curl 'localhost:8000/v1/approvals?status=decided' -H 'X-API-Key: …'  # what was decided, when and by whom
   curl -X POST localhost:8000/v1/approvals/1 -H 'X-API-Key: …' -H 'Content-Type: application/json' \
        -d '{"decision": "reject", "reason": "the bucket is copied to a second account"}'
   ```
@@ -802,7 +804,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
   (the job is polled every two seconds), shows the sources, the cost, the number of model calls and
   the trace id, keeps under every question of a conversation the tools it called
   (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
-  pending approvals with Approve and Reject (a reject needs a reason). A reload of the tab shows
+  pending approvals with Approve and Reject (a reject needs a reason); `History` opens a window
+  with the team's decisions, approved and rejected, the last first, each with its time, the key
+  that made it and the finding it wrote or the reason it was rejected for (patch 40.21). A reload of the tab shows
   the finished turns again (they are kept in the tab's `sessionStorage`: the question as typed, the
   answer and the conversation token, until the tab's session ends, which a browser can bring back
   with a reopened tab; a new question or review replaces them), and `Download .md` saves them as a
