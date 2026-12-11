@@ -80,6 +80,7 @@ The contract is the source of truth for stage 1 code, the HW 2 spec for stage 2 
 │                                # HW 4: API_KEYS, DEMO_KEY_NAME, UI_ENABLED, ALLOWED_HOSTS, REDIS_URL, ALERT_WEBHOOK_URL
 ├── .gitignore                   # .env, .venv, data/source/, data/pool/*.pdf, data/raw/*.pdf, var/
 ├── README.md                    # problem, user, 4 stages, how to run, how to reproduce the data
+├── HOW-TO-USE.md                # HW 4: the page button by button, requests to try, what to do when it fails
 ├── REPORT.md                    # HW 1 comparison report
 ├── REPORT-hw2.md                # HW 2 RAG report (step 20)
 ├── REPORT-hw3.md                # HW 3 agent report (step 26)

@@ -110,6 +110,7 @@ the plan under the same number.
 | 40.17 | Patch: the palette of the page. Both pages get one fixed light palette in place of the browser's own colours: a navy header, orange for the button that asks the model (`Ask`, `Send`) and for `Save` on the form, white panels on a blue-grey page. They no longer follow a dark system scheme. Style blocks only: no script, no markup, no route and no test changed | `hw4-patch-40.17-page-palette` | — | 10.12 | ✅ PR #94 (358d6d5) |
 | 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | ✅ PR #95 (321e11b) |
 | 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | 🔄 PR #101 |
+| 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 branch `hw4-patch-40.22-how-to-use` |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2322,6 +2323,80 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   - The browser check was made before these fixes; they change no text of a row, and are
     covered by the tests above. No second browser check was made.
 
+### Patch 40.22 — a guide for the user
+
+- **Branch:** `hw4-patch-40.22-how-to-use`, cut from `main` at 56879c8 (the merge of PR #101), in
+  a worktree of its own (`.claude/worktrees/hw4-patch-40.22-how-to-use`): the main checkout was
+  in use by another session.
+- **Why:** Petro, 11.12, before he recorded the video of the course project, asked which requests
+  to type for a positive and a negative scenario and what the difference between Ask and Run a
+  review is, then whether the repository has a how-to-use file. It had none: the page was
+  described in one paragraph of the README's "Stage 4" section, the endpoints in its `curl`
+  list, and a demo in `docs/pitch.md`, which is a script for the pitch, not a guide. He chose a
+  file of its own ("Так, напиши", 11.12).
+- **What changed.**
+  - `HOW-TO-USE.md` (new, at the root, next to the README): start and check the service, start
+    it fresh before a demo (the sandbox is rebuilt at every start), the cost of the demo key; a
+    table of every control of the page with what it does and its endpoint (Ask, the follow-up,
+    the architecture list, View, New, Edit, Run a review, Download .md, Approve / Reject,
+    History, the panel of counters); Ask against Run a review; the normal path in ten steps
+    with the text to type and what to see; six refused or guarded cases (a question outside the
+    corpus, an injection, an attack in Ukrainian, an e-mail address, a rejection with a reason,
+    the rate limit) with their expected result and the commands that check the masked e-mail
+    and the limit; a table of the errors (`address already in use`, a smoke check that reached
+    an older process, `503 not_ready`, `not_configured`, `provider_unavailable`, `busy`,
+    `429 rate_limited`, `budget_exhausted`, `401`, `interrupted_by_restart`) with what to do;
+    where the API without the page is described.
+  - `README.md`: one paragraph in "Start here" points at it. `CLAUDE.md`: its line in the
+    repository structure.
+- **Decisions.**
+  - *A file of its own, not a longer README section:* the README explains the project and its
+    measurements for a reviewer; the guide is for the person at the page, and both stay short
+    enough to read.
+  - *Only what is built and tested is promised.* Most questions of the normal path and of the
+    refusals are those of `scripts/demo_scenario.py` and `docs/pitch.md`, which run against the
+    service; the attack in Ukrainian is case `a08` of `evals/guardrails/cases.jsonl`, and the
+    follow-up (`Which of these options gives the lowest RPO?`) is new to the guide. The rejection uses a cost finding the design really has (Athena with no
+    bytes-scanned cutoff per query, COST02-BP05 is in the corpus), because a reject is a
+    person's call, not a wrong finding. The error rows come from the codes in `src/api/`.
+  - *The two lines on port 8000* come from this session: `make serve` failed with
+    `address already in use` because a service of an older worktree still held the port, and
+    `smoke_service.py` passed against that older process.
+- **Review of the unit** (a fresh agent, 11.12, before the first commit: every claim of the guide
+  against the code, the guardrail check run offline on the guide's texts, the recorded runs of
+  `evals/e2e/results/`). Two Important, twelve Minor; Petro's word (11.12, "yes, fix them all"):
+  all fourteen fixed.
+  - Important 1, fixed: a second `make serve` against the same Redis does not fail on the port:
+    the lease is taken before the port is bound (`src/api/main.py`, `src/api/lease.py`), so it
+    waits about 35 s and stops with `another process of the service is running`. That message
+    has a row of its own; `address already in use` is the case of a process on another Redis or
+    Redis database (as in this session, a service of the worktree of patch 40.18).
+  - Important 2, fixed: the question outside the corpus was promised "no sources"; the promise of
+    the scenario is no price, and a related source is allowed (its recorded runs cite one).
+  - Minor 3–4, fixed: the times are those of the recorded runs: about 0.1 s from the cache (with
+    `tools: none (cached answer)`), 5–10 s for a first question.
+  - Minor 5, fixed: the form's required fields (a name, a description, every component's service
+    and purpose) are named.
+  - Minor 6, fixed: the rate limit is a clock minute, so fewer `400`s may come before the `429`;
+    only Ask, Send and Run a review are held by it, the other controls count in the limit of 120.
+  - Minor 7, fixed: an error inside a stream or a job is shown without its HTTP status.
+  - Minor 8, fixed: `busy` also comes from the service's four run slots and from a registry that
+    did not answer.
+  - Minor 9, fixed: the page cannot send a key, so another key is an API call; the reservation of
+    $0.05 a run makes the refusals begin at about $0.45.
+  - Minor 10, fixed: a restart shows on the page as `error: Failed to fetch`;
+    `interrupted_by_restart` is read with `GET /v1/jobs/{id}`.
+  - Minor 11, fixed: a rejection and its reason are kept; only no finding is written.
+  - Minor 12, fixed: with a model key the smoke check prints one `skip` line.
+  - Minor 13, fixed: `demo_scenario.py` runs most of the steps, not all.
+  - Minor 14, fixed: the record above said every question came from the scenario or the pitch.
+  - Outside this patch, not changed: row 40.21 of the status table still reads "🔄 PR #101"; its
+    own status-row patch (40.21.1) changes it.
+- **Tests:** no code changed; `make check` before the commit. No model was called ($0).
+- **Not checked:** the guide's walk-through was not run end to end on this branch; its steps are
+  those of the scenario (its recorded run of 08.12) and the pitch. The rejection with a
+  reason is the one of the browser check of patch 40.21.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2450,6 +2525,7 @@ it or the reason it stays open.
 | 10.12 | Patch 40.17 added on Petro's word ("мені не подобається біло сірий Web UI набір кольорів"): the pages get a palette of their own. Of three shown (navy and orange, dark, cream and teal) he chose the first. It is no unit of the plan after the review; its number is the next free one after 40.16.1. |
 | 11.12 | Petro: HW 4 is handed in by a merge of `hw4` into `main` (the open question of step 39 and spec §25), after patches 40.17–40.18.1. `main` had stayed at the tag `hw3-submitted` (`10aac24`), an ancestor of `hw4`, so the merge adds the 115 commits of HW 4 and changes nothing of HW 3's history; the tag keeps pointing at the HW 3 hand-in. This patch records the decision on `hw4` before the merge, so `main` carries it. |
 | 11.12 | Patch 40.20, after the merge of `hw4` into `main` (PR #99, tag `hw4-submitted`): `main` is the default branch again (Petro, 11.12). A unit branch is cut from `main` and its PR has `main` as the base, as patch 26.3 did after HW 3; `hw4` is kept as a record. The standing rule of section 1, `CLAUDE.md` (the stage list and the git rules) and the README's stage table say so. This patch is the first PR into `main` after the hand-in. |
+| 11.12 | Patch 40.22 added on Petro's word, before he recorded the video of the course project: a guide for the user, `HOW-TO-USE.md`. It is no unit of the plan; the next free number after 40.21 (40.21.1 is the status row of 40.21). |
 
 ## 9. AI-first log
 
