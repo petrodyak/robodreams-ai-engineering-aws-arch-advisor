@@ -110,7 +110,7 @@ the plan under the same number.
 | 40.17 | Patch: the palette of the page. Both pages get one fixed light palette in place of the browser's own colours: a navy header, orange for the button that asks the model (`Ask`, `Send`) and for `Save` on the form, white panels on a blue-grey page. They no longer follow a dark system scheme. Style blocks only: no script, no markup, no route and no test changed | `hw4-patch-40.17-page-palette` | — | 10.12 | ✅ PR #94 (358d6d5) |
 | 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | ✅ PR #95 (321e11b) |
 | 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | 🔄 PR #101 |
-| 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 branch `hw4-patch-40.22-how-to-use` |
+| 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 PR #103 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2327,7 +2327,7 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 - **Branch:** `hw4-patch-40.22-how-to-use`, cut from `main` at 56879c8 (the merge of PR #101), in
   a worktree of its own (`.claude/worktrees/hw4-patch-40.22-how-to-use`): the main checkout was
-  in use by another session.
+  in use by another session. PR #103.
 - **Why:** Petro, 11.12, before he recorded the video of the course project, asked which requests
   to type for a positive and a negative scenario and what the difference between Ask and Run a
   review is, then whether the repository has a how-to-use file. It had none: the page was
