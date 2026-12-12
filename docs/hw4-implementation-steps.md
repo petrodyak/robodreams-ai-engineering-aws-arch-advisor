@@ -116,7 +116,7 @@ the plan under the same number.
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | ✅ PR #106 (7aed04d) |
 | 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | ✅ PR #107 (dec8d24) |
 | 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
-| 40.29 | Patch: the course project's points. The criteria table Petro showed on 12.12 gives 50 + 1 (12, 10, 12, 10, 6), the lesson copy of 07.12 gave 40 + 1 (10, 8, 10, 8, 4); the same items and text. `hw4-brief.md`, `REPORT-Course-Project.md` §6 and section 11 here take the new points; the points of the HW 4 case (40) are not changed | `hw4-patch-40.29-criteria-points` | — | 12.12 | 🔄 |
+| 40.29 | Patch: the course project's points. The criteria table Petro showed on 12.12 gives 50 + 1 (12, 10, 12, 10, 6), the lesson copy of 07.12 gave 40 + 1 (10, 8, 10, 8, 4); the same items and text. `hw4-brief.md`, `REPORT-Course-Project.md` §6 and section 11 here take the new points; the points of the HW 4 case (40) are not changed | `hw4-patch-40.29-criteria-points` | — | 12.12 | 🔄 PR #111 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2785,7 +2785,8 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 ### Patch 40.29 — the course project's points
 
-- **Branch:** `hw4-patch-40.29-criteria-points`, cut from `main` at 3426a10 (the merge of PR #109).
+- **Branch:** `hw4-patch-40.29-criteria-points`, cut from `main` at 3426a10 (the merge of PR #109);
+  PR #111.
 - **Why:** Petro, 12.12, showed the criteria table of the course project: "Разом 50 балів + 1
   бонусний за презентацію", with 12, 10, 12, 10 and 6 points. `hw4-brief.md` carried the lesson
   copy of 07.12: 40 + 1, with 10, 8, 10, 8 and 4. The items and the text of what each checks are
