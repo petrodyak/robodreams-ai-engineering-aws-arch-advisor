@@ -115,6 +115,7 @@ the plan under the same number.
 | 40.24 | Patch: the last review of the selected architecture. A job that ends `done` points `aaa:review:<team>:<architecture id>` at itself, kept as long as its record (a day); `GET /v1/architectures/{id}/review` returns that job (404 when none is kept); the page has a `Last review` button by `Run a review` that shows it, with the time it finished, without a model call | `hw4-patch-40.24-last-review` | — | 12.12 | ✅ PR #105 (54911a7) |
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | ✅ PR #106 (7aed04d) |
 | 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | ✅ PR #107 (dec8d24) |
+| 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2752,6 +2753,34 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   - Minor 6, noted: patches 40.24 and 40.25 change the same lines of the page, the tests, the spec
     and this file; the PR merged later takes `main` first.
   - Minor 7, not changed: `String(undefined)` would show "undefined", but every path gives a string.
+
+### Patch 40.27 — a review's title is not said twice
+
+- **Branch:** `hw4-patch-40.27-review-title`, cut from `main` at dd456b8 (the merge of PR #108);
+  PR #109.
+- **Why:** Petro, 12.12, at the page after patch 40.26, a review under `Result`:
+  "Review of lakehouse-iceberg-v2", then "**Review: lakehouse-iceberg-v2** (eu-central-1)".
+  "Навіщо два тексти майже аналогічні … видали "Review of lakehouse-iceberg-v2"". The first is
+  the page's title of the turn (`newTurn` in `review()`), the second the first line of the
+  model's answer.
+- **Three ways shown** (Petro chose A, 12.12: "Так, варіант A"). A, hide the page's title only when
+  the answer's first line names the architecture; B, never show it for a review (the name goes
+  when the model writes no heading: of the recorded review answers most start with
+  `**Review: <id>**`, some with `Review of **<id>**` or other words, none is promised); C, take the
+  heading out of the answer through the agent's prompt (a change of HW 3, and its evals again).
+- **What changed** (`src/api/static/index.html`; no route, no API change).
+  - `echoes(question, answer)`: true for a title `Review of <id>` when the first non-empty line of
+    the answer holds the id as a whole name (not inside a longer id such as `<id>-v2`).
+  - `newTurn` keeps the title element (`turn.q`); `render` hides it when `echoes` says so. In
+    `render`, so a kept turn redrawn after a reload hides it too; the kept turn and the Download
+    file keep the title, where `## Review of <id>` heads the section.
+  - Not touched: `Last review of <id> · finished <time>` (patch 40.24), which carries the time and
+    the note that the architecture changed; a question's own line; `(within <id>)` of 40.25.
+  - The spec (§14) and the `Run a review` row of `HOW-TO-USE.md`.
+- **Tests:** 2641 → 2650 (9 new, `tests/test_api_page.py`): `echoes` under node for Petro's case,
+  a heading `Review of **<id>**` after blank lines, an answer with no heading, the name further
+  down only, a longer id that holds this one, a question, the last review and an empty title (8);
+  the title kept on the turn and hidden in `render` (1). Each failed before the code was written.
 
 ## 5. Run matrix and budget
 

@@ -62,7 +62,7 @@ demo key's team is `data-platform`.
 | **View** | Shows the selected architecture as the agent reads it: components, settings, NFR (RPO, RTO, availability, budget) | `GET /v1/architectures/{id}` |
 | **New** | Opens the form (`/architecture`) to add an architecture of your own | `PUT /v1/architectures/{id}` |
 | **Edit** | Opens the form with the selected architecture. An added one is changed in place; a shipped one is saved as a copy under a new id | `PUT /v1/architectures/{id}` |
-| **Run a review** | Starts a review job of the selected architecture; the page asks for its status every 2 s until it is `done` | `POST /v1/reviews`, `GET /v1/jobs/{id}` |
+| **Run a review** | Starts a review job of the selected architecture; the page asks for its status every 2 s until it is `done`. The review is titled by its own first line, `Review: <id> (<region>)`; when that line does not name the architecture, the page adds `Review of <id>` above it | `POST /v1/reviews`, `GET /v1/jobs/{id}` |
 | **Last review** | Shows the team's last finished review of the selected architecture, with the time it finished, without a new run ($0). A review is kept for a day; with none kept the page says so, and when the architecture was changed after the review its title says that too | `GET /v1/architectures/{id}/review` |
 | **Download .md** | Saves the turns on the page (questions, answers, sources) as a Markdown file | — (in the browser) |
 | **Pending approvals: Approve / Reject** | Decides a finding the agent proposed to record. A reject needs a reason | `POST /v1/approvals/{id}` |
