@@ -114,6 +114,7 @@ the plan under the same number.
 | 40.23 | Patch: the history says when the sandbox was cleared. After a restart the History window of the page was empty: the page acts for the demo team, whose files every start rebuilds (D47). The answer to the sandbox team's `GET /v1/approvals` carries `X-Sandbox-Since` (the time this process rebuilt it), and the window writes above its table that the demo team's approvals and findings are cleared at every start and the list holds those since that time; D47 itself is not changed | `hw4-patch-40.23-sandbox-note` | — | 11.12 | 🔄 PR #104 |
 | 40.24 | Patch: the last review of the selected architecture. A job that ends `done` points `aaa:review:<team>:<architecture id>` at itself, kept as long as its record (a day); `GET /v1/architectures/{id}/review` returns that job (404 when none is kept); the page has a `Last review` button by `Run a review` that shows it, with the time it finished, without a model call | `hw4-patch-40.24-last-review` | — | 12.12 | 🔄 PR #105 |
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | 🔄 PR #106 |
+| 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | 🔄 PR #107 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2675,6 +2676,83 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   - *Minor M6, fixed:* the pattern comes from `ARCH_ID`; `ReviewRequest` still spells it out.
   - *Minor M7, fixed:* a test that a refused id leaves the budget untouched.
 
+### Patch 40.26 — the readability of the page
+
+- **Branch:** `hw4-patch-40.26-page-reading`, cut from `main` at f908252 (the merge of PR #104); PR
+  #107. Made in a worktree of its own: the main checkout held patch 40.24 (PR #105) and patch 40.25 (PR #106) had
+  a worktree of its own, made at the same time on Petro's word ("в паралелі із поточним 40.24",
+  12.12). Begun in a side session of the session of 40.24 and 40.25, which finished it (the review,
+  the browser check) after both PRs were opened, on Petro's word ("почни робити 40.26 після").
+- **Why:** Petro, 12.12, at the page of `main`: the panel of `View` and the result under it read as
+  one, so a review of `improved-v2-lakehouse-iceberg` seemed to belong to `clickstream-ingestion`
+  ("додай їм іменування заголовок"); `Next steps:` was not bold; the sources had no title; and
+  "Pending approvals" stayed empty with nothing saying what fills it. The order of the sources
+  (S13, S12, S5…) is the answer's first citations, and he chose to keep it.
+- **What changed** (`src/api/static/index.html` only; no route, no API change).
+  - The `View` panel starts with the heading `Architecture: <id> — <name> · <region> · updated
+    <date>`; a `Result` heading stands over the result area while it holds an answer, a run's
+    progress or an error (`newTurn`, `step` and `showError` on the shared line show it,
+    `clearResult` hides it).
+  - `answerParts` / `drawAnswer`: `**text**` (no space just inside a marker, never across a line)
+    and a line that is only a label of at most four words ending in a colon are bold, as `strong`
+    elements and text nodes; nothing else of Markdown is rendered. The
+    preview while an answer streams stays as written; the final answer is drawn once.
+  - A `Sources` title per turn, shown only when the answer cites a source; each label is bold.
+  - An empty approvals list says what can put an item there: a request in Ask or a follow-up to
+    record a finding that names the best practice, the architecture and the severity; none
+    appears when the same finding already waits or was rejected for that version of the
+    architecture; a review alone records nothing (agent rule 8). A review is a job, not a conversation, so it has no follow-up box.
+  - The README and the spec (§14).
+- **Decisions.**
+  - *Bold only, not a Markdown renderer:* 559 of the 1230 recorded answers hold `**`, one holds a
+    heading; a renderer would be more code than the page needs, and the page writes no HTML.
+  - *A label line is bold only when it starts with a capital, has no other text and is at most four
+    words* (from the review, Petro's word): `Next steps:`, `Short answer:` and `Finding recorded
+    against lakehouse-iceberg:` are bold, a sentence lead-in such as `Please confirm which is
+    correct:` and a finding line (`Finding 1 [high · …]: …`) are not; `2 ** 3 ** 4` stays as it is.
+- **Tests:** 2555 → 2574 (19 new, `tests/test_api_page.py`; 10 before the review fixes): what is
+  bold and what is not (10 cases), the answer's text kept whole, the titles of the two areas (both
+  headings), the `Sources` title and the bold label, the text of the empty list; from the review,
+  `drawAnswer` run under node with a stand-in DOM (bold as `strong`, the rest text nodes), a new
+  turn holding the `Sources` title between the answer and the sources and hidden at first, the
+  `Result` title shown by a progress line and by an error on the shared line (2) and not by an
+  error on a line of its own. The mutants of the review now fail a test (`drawAnswer` as plain
+  text, the title left out of the turn or shown at first, no word cap, a space inside a marker);
+  `[^*\n]` → `[^*]` cannot fail one, since the answer is split into lines first. The Download file
+  is unchanged (it keeps the model's Markdown as it came).
+- **Browser check** (the service of this worktree on port 8026, Redis db 10, a scratch `VAR_DIR`;
+  one question, $0.0021): `View` of `lakehouse-iceberg` began with "Architecture:
+  lakehouse-iceberg — Lakehouse on Apache Iceberg · eu-central-1 · updated 2026-11-20"; "How
+  should I back up Iceberg tables on S3 for lakehouse-iceberg? Give next steps." came under
+  `Result` with `Short answer:`, `Options:`, five bold `**…**` lead-ins and `Next steps:` bold and
+  no `**` left in the text, then `Sources` with S1, S6, S9, S10, S7 bold in the answer's order; the
+  empty list showed its text; a reload drew the kept turn the same way; no console error. After the
+  review fixes, a reload without a new question ($0): the panel's title is an `h2`, the empty list
+  says "An item can appear when you ask, in Ask or a follow-up, …", the kept answer has the same
+  seven bold pieces (no label line in it is over four words), no console error. The `Result` title
+  over a review's progress is checked by the tests only (a review costs ≈ $0.005).
+- **Review of the unit** (a fresh agent, read-only, 12.12; no Critical, one Important, seven
+  Minor). It found correct: no text lost on the 1193 distinct recorded answers (the parts joined
+  equal the answer without its matched pairs), no HTML written, every final path through
+  `drawAnswer` (`done` of a stream, cached or not, a review, a kept turn, the last review of
+  40.24), the stream's preview and `retry`, the title's state across `clearResult` and `restore`,
+  and the numbers of the decisions (559 of 1230, one heading). Petro's word (12.12, "Так, виправ"):
+  the Important and Minors 1–5 fixed, the word cap for Minor 1.
+  - Important 1, fixed: the tests read the call to `drawAnswer`, not what it draws; five mutants
+    passed. Now `drawAnswer` and `newTurn` run under node.
+  - Minor 1, fixed: the 41-character cut bolded sentence lead-ins (`It asks you to:` in 24 answers)
+    and split alike lines; now at most four words, any length.
+  - Minor 2, fixed: `2 ** 3 ** 4` showed ` 3 ` bold; a marker now needs no space just inside it.
+  - Minor 3, fixed: the empty list said an item "appears"; the gates of a finding refuse one that
+    already waits or was rejected, which in demo mode the example may be. It now says "can appear",
+    names that case and the follow-up.
+  - Minor 4, fixed: the panel's title is an `h2`, as `Result` is.
+  - Minor 5, fixed: during a review the progress line and an error had no title; `step` and
+    `showError` on the shared line show `Result`.
+  - Minor 6, noted: patches 40.24 and 40.25 change the same lines of the page, the tests, the spec
+    and this file; the PR merged later takes `main` first.
+  - Minor 7, not changed: `String(undefined)` would show "undefined", but every path gives a string.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2702,10 +2780,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the browser check of the history of decisions: one review from the page (the decisions themselves call no model) | 40.21 | yes (the change is in the page's script and the route) | ≈ $0.01–0.02 | $0.0046 (3 model calls, `lakehouse-iceberg`; it queued nothing, so the approvals were put in the file by hand); its own Redis database and a state folder outside the synced one |
 | the browser check of the last review: two reviews from the page (`lakehouse-iceberg`, an added copy `my-lake`) | 40.24 | yes (the browser check of the patch) | ≈ $0.01 | $0.0147 ($0.0046 + $0.0101) |
 | the browser check of a question within the selected architecture: two questions from the page with the box ticked, one more after the review fixes | 40.25 | no (≈ $0.01) | ≈ $0.01 | $0.0024 ($0.0010 + $0.0004; after the review fixes $0.0010) |
+| the browser check of the readability of the page: one question from the page | 40.26 | no (≈ $0.005) | ≈ $0.005 | $0.0021 |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.68** (≈ $0.002 of the page check of patch 40.25, ≈ $0.015 of the page check of patch 40.24, ≈ $0.005 of the page check of patch 40.21, ≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.68** (≈ $0.002 of the page check of patch 40.26, ≈ $0.002 of the page check of patch 40.25, ≈ $0.015 of the page check of patch 40.24, ≈ $0.005 of the page check of patch 40.21, ≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 

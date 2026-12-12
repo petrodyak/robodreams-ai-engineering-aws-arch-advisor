@@ -69,6 +69,8 @@
   .q { font-weight: 600; white-space: pre-wrap; }
   .answer { white-space: pre-wrap; min-height: 2em; }
   .sources { font-size: 13px; padding-left: 18px; }
+  .sources-title { font-size: 13px; font-weight: 600; margin-top: 6px; }
+  #result-title { margin: 0 0 8px; }
   .meta, .muted, .tools { color: var(--muted); font-size: 13px; }
   #error { color: var(--danger); white-space: pre-wrap; }
   #approvals li { margin: 6px 0; list-style: none; background: var(--card); border: 1px solid var(--line); padding: 8px; border-radius: 6px; }
@@ -89,7 +91,7 @@
   .rejected { color: var(--danger); font-weight: 600; }
   .sev { font-weight: 600; }
   #arch { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 8px 0; overflow-wrap: anywhere; }
-  #arch .head { font-weight: 600; }
+  #arch .head { font-weight: 600; margin: 0 0 4px; }
   #arch .component { margin-top: 8px; }
   #arch .settings { color: var(--muted); font-size: 13px; padding-left: 16px; }
   #arch-error { color: var(--danger); white-space: pre-wrap; }
@@ -134,6 +136,7 @@
 <div id="arch" hidden></div>
 
 <hr>
+<h2 id="result-title" hidden>Result</h2>
 <div id="turns"></div>
 <div id="steps"></div>
 <div id="error"></div>
@@ -246,12 +249,14 @@ function showError(error, line = "error") {
   } else {
     $(line).textContent = `error: ${error && error.message ? error.message : error}`;
   }
+  if (line === "error") $("result-title").hidden = false;  // the shared line is in the result area
 }
 
 function clearResult() {
   $("steps").textContent = "";
   $("error").textContent = "";
   $("turns").replaceChildren();
+  $("result-title").hidden = true;
   turn = null;
   kept = [];  // what is no longer shown is no longer kept
   endConversation();
@@ -374,15 +379,18 @@ function download() {
 // a new turn under the previous ones, with its question above it (textContent only)
 function newTurn(question) {
   const box = el("div", undefined, "turn");
+  $("result-title").hidden = false;
   turn = {
     question,
     answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta"),
+    sourcesTitle: el("div", "Sources", "sources-title"),  // shown only when the answer cites one
     stages: el("details", undefined, "stages"),  // filled by `render`; hidden while there is none
     tools: el("div", "", "tools"), used: new Map(),  // the tools this turn called, with their counts
   };
   turn.stages.hidden = true;
   turn.stages.open = true;
-  box.append(el("div", question, "q"), turn.answer, turn.sources, turn.stages, turn.meta, turn.tools);
+  turn.sourcesTitle.hidden = true;
+  box.append(el("div", question, "q"), turn.answer, turn.sourcesTitle, turn.sources, turn.stages, turn.meta, turn.tools);
   $("turns").append(box);
 }
 
@@ -458,6 +466,7 @@ function failedRun() {
 
 // the shared line under the turns: the state of a review job, the outcome of a decision
 function step(text) {
+  $("result-title").hidden = false;  // a run's progress is in the result area (review of 40.26)
   const prefix = $("steps").textContent ? " " : "";
   $("steps").textContent += `${prefix}▸ ${text}`;
 }
@@ -466,12 +475,14 @@ function step(text) {
 // `live` is false for a kept result drawn at load: the page reads the approvals once, at its end
 function render(result, live = true) {
   if (!turn) newTurn("");
-  turn.answer.textContent = result.answer;
+  drawAnswer(turn.answer, result.answer);
   const list = turn.sources;
   list.replaceChildren();
+  turn.sourcesTitle.hidden = !(result.sources || []).length;
   for (const s of result.sources || []) {
     const item = el("li");
-    item.append(el("span", `${s.label} ${s.title}${s.section ? " › " + s.section : ""} `));
+    // the label bold, the rest plain (patch 40.26); the order is the answer's first citations
+    item.append(el("strong", s.label), el("span", ` ${s.title}${s.section ? " › " + s.section : ""} `));
     if (/^https:\/\//.test(s.url)) {
       const link = el("a", "open");
       link.href = s.url;
@@ -499,6 +510,31 @@ function render(result, live = true) {
     $("followup-row").hidden = false;
   }
   if (live && (result.pending_approvals || []).length) loadApprovals();
+}
+
+// --- Bold in an answer (patch 40.26) -------------------------------------------------------------
+// Not a Markdown renderer: `**text**` (no space just inside a marker, never across a line) and a
+// line that is only a label of at most four words ending in ":" (such as "Next steps:") are bold,
+// the rest is the text as written. Parts, then text nodes: no HTML.
+function answerParts(text) {
+  const parts = [];
+  const lines = String(text).split("\n");
+  lines.forEach((line, i) => {
+    if (/^[A-Z][^:*\n]*:\s*$/.test(line) && line.trim().split(/\s+/).length <= 4) {
+      parts.push(["b", line]);
+    } else {
+      line.split(/\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/).forEach((piece, j) => {
+        if (piece) parts.push([j % 2 ? "b" : "t", piece]);
+      });
+    }
+    if (i < lines.length - 1) parts.push(["t", "\n"]);
+  });
+  return parts;
+}
+
+function drawAnswer(node, text) {
+  node.replaceChildren(...answerParts(text).map(([kind, piece]) =>
+    kind === "b" ? el("strong", piece) : document.createTextNode(piece)));
 }
 
 function busy(on) {
@@ -694,7 +730,7 @@ function pairs(object) {
 function renderArchitecture(a) {
   const panel = $("arch");
   panel.replaceChildren(
-    el("div", `${a.name} · ${a.region} · updated ${a.updated}`, "head"),
+    el("h2", `Architecture: ${a.id} — ${a.name} · ${a.region} · updated ${a.updated}`, "head"),
     el("div", a.description),
   );
   for (const c of a.components || []) {
@@ -841,12 +877,20 @@ async function decide(id, decision, reason, buttons) {
   if ($("history").open) loadHistory();
 }
 
+// what puts an item here (patch 40.26): a review alone records nothing (agent rule 8), and the
+// gates of a finding may still refuse a request (src/agent/findings.py)
+const EMPTY_QUEUE = "Nothing waits for a decision. An item can appear when you ask, in Ask or a "
+  + "follow-up, to record a finding: name the best practice, the architecture and the severity, "
+  + "e.g. \"Record the finding REL09-BP01 for lakehouse-iceberg, severity high: the S3 Tables have "
+  + "no backup.\" None appears when the same finding already waits or was rejected for this "
+  + "version of the architecture. A review alone records nothing.";
+
 async function loadApprovals() {
   const list = $("pending");
   try {
     const pending = await call("/v1/approvals");
     list.replaceChildren();
-    if (!pending.length) list.append(el("li", "nothing waits for a decision", "muted"));
+    if (!pending.length) list.append(el("li", EMPTY_QUEUE, "muted"));
     for (const a of pending) {
       const item = el("li");
       const head = el("div");

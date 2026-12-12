@@ -1908,3 +1908,195 @@ withinName();
 process.stdout.write($("within-name").textContent);
 """
     assert _run("function withinName()", script) == name
+
+
+# patch 40.26: the readability of the page ------------------------------------------------------------
+
+
+def _parts(text: str) -> list:
+    return json.loads(
+        _run(
+            "function answerParts(text)",
+            "process.stdout.write(JSON.stringify(answerParts(process.argv[1])));",
+            text,
+        )
+    )
+
+
+@node
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        ("Next steps:", [["b", "Next steps:"]]),
+        (
+            "**Review: x** done",
+            [["b", "Review: x"], ["t", " done"]],
+        ),
+        (
+            "Next steps:\n- Decide on backup (Finding 1).",
+            [
+                ["b", "Next steps:"],
+                ["t", "\n"],
+                ["t", "- Decide on backup (Finding 1)."],
+            ],
+        ),
+        # not labels: a sentence with a colon inside, a lower-case line, a lone pair of stars
+        (
+            "Finding 1 [high]: no backup [S1]",
+            [["t", "Finding 1 [high]: no backup [S1]"]],
+        ),
+        ("note:", [["t", "note:"]]),
+        ("2 ** 3 is 8", [["t", "2 ** 3 is 8"]]),
+        # review of 40.26: a label is at most four words, however long they are (M1)
+        (
+            "Finding recorded against lakehouse-iceberg:",
+            [["b", "Finding recorded against lakehouse-iceberg:"]],
+        ),
+        (
+            "Please confirm which is correct:",
+            [["t", "Please confirm which is correct:"]],
+        ),
+        # bold pairs: never across a line (I1), never with a space inside a marker (M2)
+        ("**a\nb**", [["t", "**a"], ["t", "\n"], ["t", "b**"]]),
+        ("2 ** 3 ** 4", [["t", "2 ** 3 ** 4"]]),
+    ],
+)
+def test_an_answer_is_bold_only_where_it_asks_for_it(text, parts):
+    assert _parts(text) == parts
+
+
+@node
+def test_an_answer_keeps_its_text_whole():
+    text = "**Review: a** (eu)\n\nFinding 1 [x] y [S1].\nNext steps:\n- z"
+    assert "".join(piece for _kind, piece in _parts(text)) == text.replace("**", "")
+
+
+# a node stand-in for the page's DOM: elements with their tag, text, class, hidden and children
+DOM = """
+const make = (tag) => ({ tag, textContent: "", className: "", hidden: false, open: false,
+  children: [], append(...k) { this.children.push(...k); }, replaceChildren(...k) { this.children = k; } });
+const document = { createElement: make, createTextNode: (t) => ({ tag: "#text", textContent: t }) };
+const nodes = {};
+const $ = (id) => (nodes[id] ??= make("div"));
+let turn = null;
+"""
+
+
+@node
+def test_an_answer_is_drawn_as_bold_elements_and_text_nodes():
+    # review of 40.26, I1: the drawing itself, not only the call to it
+    script = (
+        DOM
+        + """
+const box = make("div");
+drawAnswer(box, process.argv[1]);
+process.stdout.write(JSON.stringify(box.children.map((c) => [c.tag, c.textContent])));
+"""
+    )
+    out = _run(
+        ("function el(", "function answerParts(text)", "function drawAnswer("),
+        script,
+        "Next steps:\n- turn on **versioning** [S1]",
+    )
+    assert json.loads(out) == [
+        ["strong", "Next steps:"],
+        ["#text", "\n"],
+        ["#text", "- turn on "],
+        ["strong", "versioning"],
+        ["#text", " [S1]"],
+    ]
+
+
+@node
+def test_a_turn_has_a_sources_title_hidden_until_it_cites_one():
+    # review of 40.26, I1: the title is in the turn, between the answer and the sources
+    script = (
+        DOM
+        + """
+newTurn("q");
+const box = $("turns").children[0];
+process.stdout.write(JSON.stringify({
+  classes: box.children.map((c) => c.className),
+  title: turn.sourcesTitle.textContent, hidden: turn.sourcesTitle.hidden,
+  result: $("result-title").hidden,
+}));
+"""
+    )
+    out = json.loads(_run(("function el(", "function newTurn("), script))
+    assert out["classes"][:4] == ["q", "answer", "sources-title", "sources"]
+    assert out["title"] == "Sources" and out["hidden"] is True
+    assert out["result"] is False
+
+
+@node
+@pytest.mark.parametrize(
+    ("call", "line"),
+    [
+        ('step("review of x: job 1… queued")', "steps"),
+        ('showError(new Error("boom"))', "error"),
+    ],
+)
+def test_the_result_title_stands_over_progress_and_errors_too(call, line):
+    # review of 40.26, M5: a review's progress line and an error sit in the result area
+    script = (
+        DOM
+        + f"""
+class ServiceError extends Error {{}}
+$("result-title").hidden = true;
+{call};
+process.stdout.write(JSON.stringify([$("result-title").hidden, $("{line}").textContent]));
+"""
+    )
+    hidden, text = json.loads(_run(("function showError(", "function step("), script))
+    assert hidden is False and text
+
+
+@node
+def test_an_error_on_a_line_of_its_own_leaves_the_result_title_alone():
+    script = (
+        DOM
+        + """
+class ServiceError extends Error {}
+$("result-title").hidden = true;
+showError(new Error("boom"), "arch-error");
+process.stdout.write(JSON.stringify($("result-title").hidden));
+"""
+    )
+    assert json.loads(_run("function showError(", script)) is True
+
+
+def test_the_two_areas_have_titles():
+    html = PAGE.read_text(encoding="utf-8")
+    assert re.search(
+        r'<h2 id="result-title" hidden>Result</h2>\s*<div id="turns">', html
+    )
+    panel = _function(html, "function renderArchitecture(")
+    assert "`Architecture: ${a.id} — ${a.name}" in panel
+    # review of 40.26, M4: both titles are headings, so a screen reader finds both
+    assert 'el("h2", `Architecture:' in panel
+    assert '$("result-title").hidden = false;' in _function(html, "function newTurn(")
+    assert '$("result-title").hidden = true;' in _function(
+        html, "function clearResult("
+    )
+
+
+def test_the_sources_have_a_title_and_a_bold_label():
+    html = PAGE.read_text(encoding="utf-8")
+    assert 'el("div", "Sources", "sources-title")' in _function(
+        html, "function newTurn("
+    )
+    render = _function(html, "function render(")
+    assert "turn.sourcesTitle.hidden = !(result.sources || []).length;" in render
+    assert 'el("strong", s.label)' in render
+    assert "drawAnswer(turn.answer, result.answer);" in render
+
+
+def test_an_empty_queue_says_what_puts_an_item_in_it():
+    html = PAGE.read_text(encoding="utf-8")
+    assert 'el("li", EMPTY_QUEUE, "muted")' in html
+    assert "A review alone records nothing." in html
+    # review of 40.26, M3: an item can appear; the gates of a finding may still refuse it
+    assert "An item can appear when you ask" in html
+    assert "already waits or was rejected" in html
+    assert "in the box at the top" not in html
+    assert 'nothing waits for a decision"' not in html

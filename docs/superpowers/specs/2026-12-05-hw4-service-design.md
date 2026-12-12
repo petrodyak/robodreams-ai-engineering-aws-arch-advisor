@@ -842,6 +842,20 @@ Under the Ask box, a tick box "Ask within the selected architecture (<id>)", off
 the turn shows the question as `<question> (within <id>)`; a line under it says that without the
 tick Ask does not use the selected architecture, so the question has to name it.
 
+Since patch 40.26 the page reads more easily. The panel of `View` starts with
+`Architecture: <id> — <name> · <region> · updated <date>`, and the area of the results has the
+title `Result` while it holds an answer, a run's progress or an error, so the two are not read as
+one; both titles are headings. In an answer, `**text**` (no space just inside a marker, never
+across a line) and a line that is only a label of at most four words ending in a colon
+(`Next steps:`, `Short answer:`) are bold; nothing else of
+Markdown is rendered, and the text is still written as text nodes, never as HTML. Over the sources
+stands `Sources`, each label bold and the rest plain, in the order the answer first cites them
+(the number is the label its search gave the passage). An empty "Pending approvals" says what can
+put an item there: a request in Ask or a follow-up to record a finding that names the best
+practice, the architecture and the severity; none appears when the same finding already waits or
+was rejected for that version of the architecture (the gates of `src/agent/findings.py`); a review
+alone records nothing (agent rule 8).
+
 It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
 written with `textContent`, never as HTML. The list of architectures comes from an endpoint that
 returns the caller's team's architectures (`GET /v1/architectures`, the MCP `list_architectures`).

@@ -835,7 +835,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
   team. Everything the service returns is written as text, never as HTML, and the page is served
   with a Content-Security-Policy that lets it load and call only its own origin, keeps it out of
   frames and runs only its own inline script and style (named by their sha256 hash, no
-  `'unsafe-inline'`). One run at a time: Ask, Run a review and Last review are off while a run goes. Markdown in an answer is shown as written (`**bold**`), not rendered.
+  `'unsafe-inline'`). One run at a time: Ask, Run a review and Last review are off while a run goes. Markdown in an answer is not rendered, except that `**bold**` and a line that is only a label of at most four words ending in a colon (`Next steps:`) are bold; the sources have a title, `Sources`, with each label bold, and the two areas are titled `Architecture: <id> — <name>` and `Result`, the second also over a run's progress and errors (patch 40.26). With no approval waiting, the list says what can put one there: a request to record a finding, since a review alone records nothing.
   **The limit, stated plainly:** with demo mode on, anyone who can reach the page can spend the
   demo key's daily budget (`daily_usd: 0.50` in `config/api.yaml`), approve or reject the
   findings of the sandbox team, and add or change up to ten of its architectures. The damage is
