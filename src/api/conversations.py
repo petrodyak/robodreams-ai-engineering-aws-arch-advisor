@@ -135,7 +135,8 @@ async def resolve(adm: "Admission", res: "Resources", token: str, typed: str) ->
             # `<EMAIL_1>` of an earlier turn names another value: new masks come after it. The
             # trace keeps the question as the model gets it
             masker = Masker(last=last)
-            adm.masker, adm.question = masker, masker.mask(typed)
+            # the prefix of an architecture after the mask, as `admit` writes it (40.25)
+            adm.masker, adm.question = masker, adm.scoped(masker.mask(typed))
             adm.trace.set_question(adm.question)
     return store
 

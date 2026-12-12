@@ -916,7 +916,13 @@ function saveKept() { order.push("save:" + $("steps").textContent); }
 async function stream() { order.push("stream"); return false; }
 send().then(() => process.stdout.write(JSON.stringify(order)));
 """
-    assert json.loads(_run("async function send()", script)) == ["save:", "stream"]
+    # patch 40.25: `send` asks `scope` and `asked` for the architecture; the box is off here
+    heads = (
+        "function scope()",
+        "function asked(question, id)",
+        "async function send()",
+    )
+    assert json.loads(_run(heads, script)) == ["save:", "stream"]
 
 
 DECISION_HEADS = (
@@ -1807,6 +1813,101 @@ def test_the_last_review_button_sits_by_run_a_review_and_waits_for_a_run():
     assert '"lastreview"' in busy  # it replaces the result: never while a run writes it
     last = _function(html, "async function lastReview()")
     assert "`/v1/architectures/${encodeURIComponent(id)}/review`" in last
+
+
+# patch 40.25: a question asked within the selected architecture -------------------------------------
+
+WITHIN_HEADS = (
+    "function scope()",
+    "function asked(question, id)",
+    "function ask()",
+    "async function send()",
+)
+WITHIN_SCRIPT = """
+const input = JSON.parse(process.argv[1]);
+const nodes = {
+  question: { value: "How do I back it up?" },
+  followup: { value: "And its RPO?" },
+  architecture: { value: input.selected },
+  within: { checked: input.ticked },
+};
+const $ = (id) => (nodes[id] ??= { textContent: "", value: "" });
+let running = false, conversationId = "c1";
+const sent = [];
+function clearResult() {}
+function saveKept() {}
+async function stream(question, body) { sent.push([question, body]); return false; }
+(input.call === "ask" ? Promise.resolve(ask()) : send())
+  .then(() => process.stdout.write(JSON.stringify(sent)));
+"""
+
+
+@node
+@pytest.mark.parametrize(
+    ("ticked", "selected", "field"),
+    [
+        (True, "lakehouse-iceberg", "lakehouse-iceberg"),
+        (False, "lakehouse-iceberg", None),  # the default: the question as typed
+        (True, "", None),  # ticked, but the list has nothing selected
+    ],
+)
+@pytest.mark.parametrize("call", ["ask", "send"])
+def test_the_tick_sends_the_selected_architecture_and_the_turn_names_it(
+    ticked, selected, field, call
+):
+    out = json.loads(
+        _run(
+            WITHIN_HEADS,
+            WITHIN_SCRIPT,
+            json.dumps({"ticked": ticked, "selected": selected, "call": call}),
+        )
+    )
+    question = "How do I back it up?" if call == "ask" else "And its RPO?"
+    expected = (
+        {"question": question, "new_conversation": True}
+        if call == "ask"
+        else {"question": question, "conversation_id": "c1"}
+    )
+    if field:
+        expected["architecture_id"] = field
+    shown = f"{question} (within {field})" if field else question
+    assert out == [[shown, expected]]
+
+
+def test_the_tick_is_off_at_first_with_the_hint_by_the_ask_box():
+    html = PAGE.read_text(encoding="utf-8")
+    box = re.search(r'<input type="checkbox" id="within"[^>]*>', html)
+    assert box and "checked" not in box.group(0)  # off by default (Petro, 12.12)
+    # review of 40.25, M4: a browser that keeps a form's state over a reload keeps none of it
+    assert 'autocomplete="off"' in box.group(0)
+    assert "Ask within the selected architecture" in html
+    assert (
+        "Without the tick, Ask does not use the architecture selected below: name it in the "
+        "question" in html
+    )
+    # review of 40.25, M5: a tick with no architecture in the list asks as without it
+    assert "With nothing selected, the tick does nothing." in html
+    assert html.index('id="within"') < html.index('id="architecture"')  # by the Ask box
+    assert '"within"' in _function(
+        html, "function busy(on)"
+    )  # not changed during a run
+    assert '$("architecture").addEventListener("change", withinName);' in html
+    assert "  withinName();" in _function(html, "async function loadArchitectures()")
+
+
+@node
+@pytest.mark.parametrize(
+    ("selected", "name"),
+    [("lakehouse-iceberg", "(lakehouse-iceberg)"), ("", "(no architecture selected)")],
+)
+def test_the_tick_names_the_architecture_it_would_use(selected, name):
+    script = f"""
+const nodes = {{ architecture: {{ value: {json.dumps(selected)} }} }};
+const $ = (id) => (nodes[id] ??= {{ textContent: "" }});
+withinName();
+process.stdout.write($("within-name").textContent);
+"""
+    assert _run("function withinName()", script) == name
 
 
 # patch 40.26: the readability of the page ------------------------------------------------------------

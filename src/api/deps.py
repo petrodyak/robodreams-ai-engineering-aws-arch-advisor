@@ -115,6 +115,7 @@ async def get_admission(
         # step 41 (D48): refused here too, so a 404 or 409 is a status on the stream as well
         new_conversation=body.new_conversation,
         conversation_id=body.conversation_id,
+        architecture_id=body.architecture_id,  # patch 40.25: checked and written in `admit`
     )
     try:
         if llm is None:

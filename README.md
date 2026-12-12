@@ -637,6 +637,8 @@ curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
      -d '{"question": "Review lakehouse-iceberg for reliability", "new_conversation": true}'   # the answer has a conversation_id
 curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
      -d '{"question": "Which of these is the most urgent?", "conversation_id": "<conversation_id>"}'   # a follow-up
+curl -X POST localhost:8000/v1/ask -H 'Content-Type: application/json' \
+     -d '{"question": "How do I back it up?", "architecture_id": "lakehouse-iceberg"}'   # within that architecture
 curl -N -X POST localhost:8000/v1/ask/stream -H 'Content-Type: application/json' \
      -H 'X-API-Key: example-payments-key-replace-me' -d '{"question": "…"}'   # SSE: step, token, retry, done | error
 curl localhost:8000/v1/architectures                              # the team's architectures
@@ -808,7 +810,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
   `max_concurrent_runs` are busy for longer than `run_wait_s`, the job ends `failed` with `busy`,
   and so it does at once when its key already holds its `max_runs` of them.
 - **The page** (spec §14): with `UI_ENABLED=1`, `http://localhost:8000/` is one static file that
-  asks a question (the answer streams in), shows the text of a team architecture (`View`: its
+  asks a question (the answer streams in; with the tick "Ask within the selected architecture",
+  off at first, about the architecture selected in the list, patch 40.25), shows the text of a team architecture (`View`: its
   components, settings and NFR, in a panel that stays open during a run), runs a review of it
   (the job is polled every two seconds), shows the sources, the cost, the number of model calls and
   the trace id, keeps under every question of a conversation the tools it called
