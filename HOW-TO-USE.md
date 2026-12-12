@@ -56,6 +56,7 @@ demo key's team is `data-platform`.
 | Control | What it does | Endpoint |
 |---|---|---|
 | **Ask** (with the text field) | Sends your question to the agent. The answer streams in: first the tools it calls, then the text, then the sources, the cost, the number of model calls, the trace id and bars of where the time went | `POST /v1/ask/stream` |
+| **Ask within the selected architecture** (tick box under Ask) | Off at first. Without it, Ask does not use the architecture selected in the list: name the architecture in the question. Ticked, Ask and Send ask about the selected one (its id is in brackets by the box), and the turn shows `(within <id>)`. Leave other architectures out of the text: the box says which one the question is about, but the model reads the text too. With nothing selected the box does nothing | `POST /v1/ask/stream` with `architecture_id` |
 | **Ask a follow-up… / Send** | Appears under an answer. Continues the same conversation: the agent sees the earlier turns (at most 20). Never answered from the cache | `POST /v1/ask/stream` with `conversation_id` |
 | **Architecture** list | The team's architectures: `lakehouse-iceberg` and `streaming-ingest`, plus any you add | `GET /v1/architectures` |
 | **View** | Shows the selected architecture as the agent reads it: components, settings, NFR (RPO, RTO, availability, budget) | `GET /v1/architectures/{id}` |
@@ -111,7 +112,8 @@ Each step names what to type or choose and what you should see.
 6. **Ask to record a finding.** Type
    `Record the finding REL09-BP01 for lakehouse-iceberg, severity high: the S3 Tables have no backup.`
    and press **Ask**. The answer says it waits for approval, and the finding appears under
-   *Pending approvals*.
+   *Pending approvals*. The question names the architecture: the list below does not count for
+   Ask unless **Ask within the selected architecture** is ticked.
 7. **Decide.** Press **Approve**. The line says `approval #1: approved — finding #1 (recorded)`.
    **History** now shows the decision with its time.
 8. **Optional: the other design.** Choose `streaming-ingest` and **Run a review**: OpenSearch in

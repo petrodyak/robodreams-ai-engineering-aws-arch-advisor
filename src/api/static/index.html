@@ -22,6 +22,8 @@
   one first, with the time each was made (GET /v1/approvals?status=…). The page acts for the demo
   team, a sandbox rebuilt at every start (D47): the window says since when its list is kept, from
   the X-Sandbox-Since of the answer (patch 40.23).
+  "Ask within the selected architecture" (patch 40.25), off at first: ticked, Ask and Send send the
+  architecture of the list as architecture_id, and the service asks the model about it.
 -->
 <style>
   /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
@@ -59,6 +61,8 @@
   hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   [hidden] { display: none !important; }
   #steps { color: var(--muted); font-size: 13px; min-height: 1.5em; }
+  #within-row { margin: -2px 0 8px; }
+  #within-row label { cursor: pointer; }
   .turn { margin: 0 0 12px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
   .q { font-weight: 600; white-space: pre-wrap; }
   .answer { white-space: pre-wrap; min-height: 2em; }
@@ -110,6 +114,10 @@
 <div class="row">
   <input id="question" maxlength="4000" placeholder="Ask about AWS architecture, e.g. how to back up a data lake">
   <button id="ask">Ask</button>
+</div>
+<div id="within-row">
+  <label><input type="checkbox" id="within" autocomplete="off"> Ask within the selected architecture <span id="within-name" class="muted"></span></label>
+  <div class="muted">Without the tick, Ask does not use the architecture selected below: name it in the question, e.g. "… for lakehouse-iceberg". With nothing selected, the tick does nothing.</div>
 </div>
 <div class="row wrap">
   <label for="architecture">Architecture:</label>
@@ -492,7 +500,9 @@ function render(result, live = true) {
 
 function busy(on) {
   running = on;
-  for (const id of ["question", "ask", "architecture", "review", "followup", "send"]) $(id).disabled = on;
+  for (const id of ["question", "ask", "within", "architecture", "review", "followup", "send"]) {
+    $(id).disabled = on;
+  }
 }
 
 // --- Ask: POST /v1/ask/stream, read with a stream reader (EventSource cannot POST) ---------------
@@ -531,12 +541,36 @@ function conversationRefusal(error) {
   return error;
 }
 
+// --- Ask within the selected architecture (patch 40.25) ----------------------------------------
+// Ticked, a question is sent with the architecture of the list, and the service asks the model
+// about it (POST /v1/ask/stream checks that the team has it). Off, the question goes as typed.
+
+// the architecture a question is asked within: the one of the list when the box is ticked
+function scope() {
+  const id = $("architecture").value;
+  return $("within").checked && id ? id : null;
+}
+
+// the question as the turn shows it: as typed, with the architecture it was asked within
+function asked(question, id) {
+  return id ? `${question} (within ${id})` : question;
+}
+
+// the box says which architecture it would use: the list's, as it changes
+function withinName() {
+  const id = $("architecture").value;
+  $("within-name").textContent = id ? `(${id})` : "(no architecture selected)";
+}
+
 // "Ask" starts a conversation: the box above, the result cleared
 function ask() {
   const question = $("question").value.trim();
   if (!question || running) return;
   clearResult();
-  return stream(question, { question, new_conversation: true });
+  const id = scope();
+  const body = { question, new_conversation: true };
+  if (id) body.architecture_id = id;
+  return stream(asked(question, id), body);
 }
 
 // "Send" continues it: the new turn goes under the others
@@ -546,7 +580,10 @@ async function send() {
   $("steps").textContent = "";
   $("error").textContent = "";
   saveKept();  // the tab keeps the shared line as the page shows it: cleared, whatever the run does
-  if (await stream(question, { question, conversation_id: conversationId })) $("followup").value = "";
+  const id = scope();  // a follow-up may be asked within the architecture too (patch 40.25)
+  const body = { question, conversation_id: conversationId };
+  if (id) body.architecture_id = id;
+  if (await stream(asked(question, id), body)) $("followup").value = "";
 }
 
 // one run of POST /v1/ask/stream; true when an answer came
@@ -630,6 +667,7 @@ async function loadArchitectures() {
     select.replaceChildren(placeholder("not available"));
     showError(error);
   }
+  withinName();  // the tick box names what the list now selects (patch 40.25)
 }
 
 // --- View: GET /v1/architectures/{id}, the text of the selected architecture (patch 40.12) -------
@@ -1042,6 +1080,7 @@ $("edit").addEventListener("click", () => {
   if (id) location.assign("/architecture?id=" + encodeURIComponent(id));
 });
 $("architecture").addEventListener("change", () => { if (shown) viewArchitecture(false); });
+$("architecture").addEventListener("change", withinName);
 $("download").addEventListener("click", download);
 $("refresh").addEventListener("click", loadStats);
 $("history-open").addEventListener("click", openHistory);

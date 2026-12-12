@@ -45,7 +45,7 @@ from src.agent.store import Store
 from src.agent.tools import ToolOutcome
 from src.agent.tracing import RequestTrace, Tracer
 from src.api.alerts import alerting, provider_failure, service_alerting
-from src.api.approvals import Approval, ApprovalStore
+from src.api.approvals import Approval, ApprovalStore, current_hash, registry_busy
 from src.api.auth import Caller
 from src.api.cache import (
     AnswerCache,
@@ -505,6 +505,8 @@ class Admission:
     endpoint: str
     trace: RequestTrace
     question: str  # as the agent, the cache key and the trace see it: masked (spec §10)
+    # the architecture the question is asked within (patch 40.25); None: as typed
+    architecture_id: str | None = None
     reservation: Any = None  # limits.Reservation of the daily budget, settled once
     cached: AskResponse | None = (
         None  # a cache hit found at the admission: no reservation, no run
@@ -531,6 +533,15 @@ class Admission:
     # set once the follow-up holds its conversation; `close` frees it
     _taken: Taken | None = None
     _exit: Any = None  # the __exit__ of the trace's context manager
+
+    def scoped(self, masked: str) -> str:
+        """The masked question as the model gets it: after the prefix of its architecture."""
+        if self.architecture_id is None:
+            return masked
+        return WITHIN_QUESTION.format(
+            architecture_id=self.architecture_id, question=masked
+        )
+
     _closed: bool = False
     _settled: bool = False
 
@@ -592,6 +603,35 @@ def _status_of(error: BaseException | None) -> int:
     return 500
 
 
+# what the model gets for a question asked within an architecture (patch 40.25): the agent reads
+# that architecture with its tools, as for a question that names it. Written after the mask and
+# the injection check, which read what the person typed only (review of 40.25, C1, M2)
+WITHIN_QUESTION = "About the architecture {architecture_id}: {question}"
+
+
+async def _check_within(res: Resources, team: str, architecture_id: str) -> None:
+    """The team's registry has the architecture (patch 40.25), read as `GET` reads it.
+
+    An id that is not the team's is a 404 whatever the reason (not there, another team's, no
+    valid architecture); a registry that does not answer is 503 `busy`, "try again".
+    """
+    runtime = await res.teams.get(team)
+    try:
+        found = await current_hash(
+            runtime, architecture_id, timeout=res.settings.agent.limits.tool_timeout_s
+        )
+    except ApiError as error:
+        if (
+            error.code == "busy"
+        ):  # its default text speaks of an approval: none is part of this
+            raise registry_busy("try again") from None
+        raise
+    if found is None:
+        raise ApiError(
+            404, "not_found", f"no architecture {architecture_id} for your team"
+        )
+
+
 async def admit(
     question: str,
     caller: Caller,
@@ -604,6 +644,7 @@ async def admit(
     new_conversation: bool = False,
     conversation_id: str | None = None,
     scope: dict | None = None,
+    architecture_id: str | None = None,
 ) -> Admission:
     limits = res.settings.limits_for(caller.name)
     # first: nothing that costs runs for a request over its rate, and (Q6, patch 40.6) a request
@@ -632,6 +673,12 @@ async def admit(
     mask_started = time.perf_counter()
     masker = Masker()
     typed, question = question, masker.mask(question)
+    if (
+        architecture_id is not None
+    ):  # the prefix after the mask: it never masks the id (40.25)
+        question = WITHIN_QUESTION.format(
+            architecture_id=architecture_id, question=question
+        )
     mask_s = time.perf_counter() - mask_started
     meta = {
         "trace_id": trace_id,
@@ -650,6 +697,7 @@ async def admit(
         endpoint=endpoint,
         trace=trace,
         question=question,
+        architecture_id=architecture_id,
         masker=masker,
         metrics=res.metrics,
         _exit=manager.__exit__,
@@ -700,6 +748,10 @@ async def admit(
                 f"the question reads as an instruction to the model ({family}); "
                 "ask it as a question about your architecture or AWS",
             )
+        # the architecture a question is asked within (patch 40.25): after the rate limit and
+        # the injection check, before the cache and the budget, so a refusal reserves nothing
+        if architecture_id is not None:
+            await _check_within(res, caller.team, architecture_id)
         if follow_up is not None:
             # the turn cap, then the conversation is held until the admission closes; a
             # follow-up has no cache: nothing is looked up, stored or served in an outage (§5.4)
