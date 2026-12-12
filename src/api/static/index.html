@@ -19,7 +19,9 @@
   its own request as bars (AskResponse.stages); at the end of the page, the service's counters
   since it started (GET /v1/stats).
   History (patch 40.21) opens a window with the team's decisions, approved and rejected, the last
-  one first, with the time each was made (GET /v1/approvals?status=…).
+  one first, with the time each was made (GET /v1/approvals?status=…). The page acts for the demo
+  team, a sandbox rebuilt at every start (D47): the window says since when its list is kept, from
+  the X-Sandbox-Since of the answer (patch 40.23).
 -->
 <style>
   /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
@@ -153,6 +155,7 @@
     </select>
     <button id="history-close">Close</button>
   </div>
+  <div id="history-sandbox" class="muted" hidden></div>
   <div id="history-error"></div>
   <table>
     <thead><tr><th>#</th><th>Decision</th><th>Finding</th><th>Severity</th><th>Decided</th><th>Details</th></tr></thead>
@@ -887,6 +890,15 @@ function drawHistory(list, filter) {
   $("history-note").textContent = historyNote(list.length, filter);
 }
 
+// The demo team is a sandbox (D47): a restart of the service clears what it approved and rejected.
+// The service sends the time of that start with the list (X-Sandbox-Since); a team with a key of
+// its own gets none, and its list is kept (patch 40.23)
+function sandboxNote(since) {
+  if (!since) return "";
+  return "The page acts for the demo team, a sandbox: its approvals and findings are cleared at "
+    + `every start of the service, so this list holds only those since ${localTime(since)}.`;
+}
+
 async function loadHistory() {
   const filter = $("history-filter").value;
   const seq = ++historySeq;
@@ -894,9 +906,18 @@ async function loadHistory() {
   // the rows of the last read do not stand under a filter they were not read for (review, M2)
   $("history-rows").replaceChildren();
   $("history-note").textContent = "loading…";
+  $("history-sandbox").hidden = true;
   try {
-    const list = await call(`/v1/approvals?status=${encodeURIComponent(filter)}`);
+    // its own fetch, not `call`: the note needs a header of the answer
+    const response = await fetch(`/v1/approvals?status=${encodeURIComponent(filter)}`, {
+      headers: { "Content-Type": "application/json" },
+    });
+    if (!response.ok) throw await refusal(response);
+    const list = await response.json();
     if (seq !== historySeq) return;
+    const note = sandboxNote(response.headers.get("X-Sandbox-Since"));
+    $("history-sandbox").textContent = note;
+    $("history-sandbox").hidden = !note;
     drawHistory(list, filter);
   } catch (error) {
     if (seq !== historySeq) return;

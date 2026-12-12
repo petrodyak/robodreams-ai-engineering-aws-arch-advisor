@@ -93,7 +93,8 @@ GET  /v1/architectures   → 200 JSON    the architectures of the caller's team 
 GET  /v1/architectures/{id} → 200 JSON one architecture of the caller's team (patch 40.12)
 PUT  /v1/architectures/{id} → 201 | 200 JSON add an architecture of the team, or change an added one (patch 40.13)
 GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team; ?status=approved | rejected |
-                                       decided: its decisions instead, the last first, at most 200 (patch 40.21)
+                                       decided: its decisions instead, the last first, at most 200 (patch 40.21);
+                                       for the sandbox team, X-Sandbox-Since: when this process rebuilt it (40.23)
 POST /v1/approvals/{id}  → 200 JSON    {"decision": "approve" | "reject", "reason": "…"}
 GET  /v1/stats           → 200 JSON    the counters of /metrics since the start, as sums and shares (patch 40.18)
 GET  /healthz            → 200 | 503   ready, or still loading the index
@@ -797,6 +798,12 @@ of a rejection). A filter shows all, the approved or the rejected ones; the wind
 on every open and every change of the filter, and is closed by `Close` or Esc. The line under the
 turns after a decision says the same: `approval #3: approved — finding #7 (recorded)`,
 `approval #4: rejected — reason: “…”`.
+The page acts for the demo team, the sandbox of D47, whose files a restart rebuilds, so a restart
+empties its history. Since patch 40.23 the window says so: the answer to the sandbox team's list
+carries `X-Sandbox-Since`, the time this process rebuilt the sandbox, and the window writes above
+its table that the demo team's approvals and findings are cleared at every start and the list
+holds those since that time (in the reader's time zone). A team with a key of its own gets no such
+header, and its window has no note: its list is kept across restarts.
 
 It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
 written with `textContent`, never as HTML. The list of architectures comes from an endpoint that

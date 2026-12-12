@@ -28,6 +28,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -131,9 +132,11 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
     if not await lease.acquire():
         await redis.aclose()
         raise RuntimeError(TAKEN)
+    sandbox_since = None
     if settings.sandbox_team:
         team = settings.sandbox_team
         renamed = rebuild_sandbox(team, settings.api.var_dir)
+        sandbox_since = datetime.now(UTC)
         if renamed:
             log.info("sandbox team %s: %d file(s) moved to .prev", team, len(renamed))
         for name in settings.keys.names:
@@ -160,6 +163,7 @@ async def build_resources(settings: Settings, *, build_index: bool = True) -> Re
         slots=RunSlots(settings.api.max_concurrent_runs, settings.api.run_wait_s),
         redis=redis,
         lease=lease,
+        sandbox_since=sandbox_since,
         llm=(
             ToolUseLLM(cfg.model, cfg.effort, cfg.max_tokens_per_call)
             if settings.model_configured

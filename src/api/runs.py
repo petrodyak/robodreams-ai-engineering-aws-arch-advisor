@@ -319,6 +319,9 @@ class Resources:
     lease_task: Any = None  # the lifespan's task that renews it
     # the conversations with a request in progress (step 41, design §5.4)
     taken: Taken = field(default_factory=Taken)
+    # when this process rebuilt the sandbox team (D47); None with demo mode off. The sandbox's
+    # approvals and findings are those made since then (patch 40.23)
+    sandbox_since: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.health is None:

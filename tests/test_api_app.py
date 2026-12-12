@@ -5,6 +5,7 @@ import logging
 import re
 import sqlite3
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
@@ -116,6 +117,23 @@ async def test_start_up_rebuilds_the_sandbox_and_warns_about_a_shared_one(
     assert _mark(var / "data-platform.db.prev") == "old"
     assert _mark(var / "payments.db") == "kept"
     assert "dp-ci" in caplog.text and "sandbox" in caplog.text
+
+
+async def test_start_up_marks_when_the_sandbox_was_rebuilt(tmp_path):
+    # patch 40.23: the page says since when the sandbox's decisions are kept
+    before = datetime.now(UTC)
+    res = await build_resources(settings(tmp_path), build_index=False)
+    await res.lease.release()
+    await res.teams.close()
+    assert res.sandbox_since is not None
+    assert before <= res.sandbox_since <= datetime.now(UTC)
+
+
+async def test_start_up_with_demo_mode_off_has_no_sandbox_time(tmp_path):
+    res = await build_resources(settings(tmp_path, demo=False), build_index=False)
+    await res.lease.release()
+    await res.teams.close()
+    assert res.sandbox_since is None
 
 
 async def test_start_up_with_demo_mode_off_rebuilds_nothing(tmp_path):

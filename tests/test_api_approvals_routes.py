@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
+from starlette.testclient import TestClient
 
 from src.agent.findings import Proposal, canonical_hash
 from src.agent.store import Store
@@ -16,9 +17,18 @@ from src.api.approvals import ApprovalStore, approve
 from src.api.deps import get_llm
 from src.api.errors import ApiError
 from src.api.guardrails import injection
+from src.api.main import create_app
 from src.api.runs import TeamRuntime, Teams
 from tests.agent_fixtures import LAKEHOUSE, FakeLLM, FakeMcpClient, turn
-from tests.api_fixtures import KEY, app_client, fake_mcp, search_turn, settings
+from tests.api_fixtures import (
+    KEY,
+    KEYS,
+    app_client,
+    fake_mcp,
+    resources,
+    search_turn,
+    settings,
+)
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
 ARCH = "lakehouse-iceberg"
@@ -130,6 +140,49 @@ def test_an_unknown_status_of_the_list_is_422(tmp_path, status):
     with app_client(tmp_path) as (c, _a):
         r = c.get(f"/v1/approvals?status={status}", headers=KEY)
     assert r.status_code == 422
+
+
+SINCE = datetime(2026, 12, 11, 19, 58, 5, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("query", ["", "?status=decided"])
+def test_the_sandbox_teams_list_says_since_when_it_is_kept(tmp_path, query):
+    # patch 40.23: the demo key's team is rebuilt at every start (D47); its list names the time
+    with app_client(tmp_path, sandbox_since=SINCE) as (c, _a):
+        theirs = c.get(f"/v1/approvals{query}", headers=DEMO_KEY)
+        keyless = c.get(f"/v1/approvals{query}")  # the page: the demo key's call
+        other = c.get(f"/v1/approvals{query}", headers=KEY)
+    for r in (theirs, keyless):
+        assert r.status_code == 200
+        assert r.headers["X-Sandbox-Since"] == "2026-12-11T19:58:05+00:00"
+    assert other.status_code == 200 and "X-Sandbox-Since" not in other.headers
+
+
+def test_a_list_without_a_sandbox_time_has_no_header(tmp_path):
+    with app_client(tmp_path, demo=False) as (c, _a):
+        r = c.get("/v1/approvals?status=decided", headers=DEMO_KEY)
+    assert r.status_code == 200 and "X-Sandbox-Since" not in r.headers
+
+
+def test_a_sandbox_without_its_time_sends_no_header(tmp_path):
+    # review of patch 40.23, M2: demo mode on, the team is the sandbox, but the Resources have no
+    # time (built elsewhere than build_resources): the guard on the time holds on its own
+    with app_client(tmp_path) as (c, _a):
+        r = c.get("/v1/approvals?status=decided", headers=DEMO_KEY)
+    assert r.status_code == 200 and "X-Sandbox-Since" not in r.headers
+
+
+def test_another_key_of_the_sandbox_team_gets_the_header_too(tmp_path):
+    # review, M2: the team decides, not the key; a second key on the sandbox team shares it (§7)
+    s = settings(tmp_path, API_KEYS=KEYS + ",dp-ci:k-dp-0123456789ab:data-platform")
+
+    async def build(_settings):
+        return resources(tmp_path, s, llm=object(), sandbox_since=SINCE)
+
+    with TestClient(create_app(s, build=build), raise_server_exceptions=False) as c:
+        r = c.get("/v1/approvals", headers={"X-API-Key": "k-dp-0123456789ab"})
+    assert r.status_code == 200
+    assert r.headers["X-Sandbox-Since"] == "2026-12-11T19:58:05+00:00"
 
 
 def test_approve_writes_the_finding_and_marks_the_approval(tmp_path):
