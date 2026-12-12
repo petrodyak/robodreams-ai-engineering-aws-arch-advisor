@@ -2100,3 +2100,57 @@ def test_an_empty_queue_says_what_puts_an_item_in_it():
     assert "already waits or was rejected" in html
     assert "in the box at the top" not in html
     assert 'nothing waits for a decision"' not in html
+
+
+# patch 40.27: a review's title is not said twice ----------------------------------------------------
+
+
+@node
+@pytest.mark.parametrize(
+    ("question", "answer", "echoed"),
+    [
+        # Petro's case: the answer's first line names the architecture
+        (
+            "Review of lakehouse-iceberg-v2",
+            "**Review: lakehouse-iceberg-v2** (eu-central-1)\n\nFinding 1 …",
+            True,
+        ),
+        ("Review of streaming-ingest", "\n\nReview of **streaming-ingest** (L…)", True),
+        # no heading of its own: the page's title stays
+        ("Review of streaming-ingest", "Finding 1 [high]: one AZ [S1]", False),
+        # the name further down only: the first line does not name it
+        ("Review of streaming-ingest", "Findings:\nstreaming-ingest has one AZ", False),
+        # another architecture whose id holds this one: not a name of it
+        (
+            "Review of lakehouse-iceberg",
+            "**Review: lakehouse-iceberg-v2** (eu-central-1)",
+            False,
+        ),
+        # not a review: a question, the last review (its time and note stay), none
+        ("How do I back it up?", "How do I back it up?", False),
+        (
+            "Last review of streaming-ingest · finished 2026-12-12 08:46",
+            "**Review: streaming-ingest**",
+            False,
+        ),
+        ("", "", False),
+    ],
+)
+def test_a_review_title_the_answer_repeats_is_not_shown(question, answer, echoed):
+    out = _run(
+        "function echoes(question, answer)",
+        "process.stdout.write(JSON.stringify(echoes(process.argv[1], process.argv[2])));",
+        question,
+        answer,
+    )
+    assert json.loads(out) is echoed
+
+
+def test_a_turn_hides_its_title_when_the_answer_repeats_it():
+    html = PAGE.read_text(encoding="utf-8")
+    new_turn = _function(html, "function newTurn(question)")
+    assert 'q: el("div", question, "q")' in new_turn
+    assert "box.append(turn.q, turn.answer," in new_turn
+    # in `render`, so a kept turn redrawn after a reload hides it too
+    render = _function(html, "function render(")
+    assert "turn.q.hidden = echoes(turn.question, result.answer);" in render

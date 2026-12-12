@@ -381,7 +381,7 @@ function newTurn(question) {
   const box = el("div", undefined, "turn");
   $("result-title").hidden = false;
   turn = {
-    question,
+    question, q: el("div", question, "q"),  // the title, hidden when the answer repeats it (40.27)
     answer: el("div", "", "answer"), sources: el("ul", undefined, "sources"), meta: el("div", "", "meta"),
     sourcesTitle: el("div", "Sources", "sources-title"),  // shown only when the answer cites one
     stages: el("details", undefined, "stages"),  // filled by `render`; hidden while there is none
@@ -390,7 +390,7 @@ function newTurn(question) {
   turn.stages.hidden = true;
   turn.stages.open = true;
   turn.sourcesTitle.hidden = true;
-  box.append(el("div", question, "q"), turn.answer, turn.sourcesTitle, turn.sources, turn.stages, turn.meta, turn.tools);
+  box.append(turn.q, turn.answer, turn.sourcesTitle, turn.sources, turn.stages, turn.meta, turn.tools);
   $("turns").append(box);
 }
 
@@ -476,6 +476,7 @@ function step(text) {
 function render(result, live = true) {
   if (!turn) newTurn("");
   drawAnswer(turn.answer, result.answer);
+  turn.q.hidden = echoes(turn.question, result.answer);
   const list = turn.sources;
   list.replaceChildren();
   turn.sourcesTitle.hidden = !(result.sources || []).length;
@@ -530,6 +531,17 @@ function answerParts(text) {
     if (i < lines.length - 1) parts.push(["t", "\n"]);
   });
   return parts;
+}
+
+// patch 40.27: a review's title "Review of <id>" is not said twice. The answer of a review mostly
+// starts with its own heading ("**Review: <id>** (<region>)"), written by the model and not
+// promised; the page's title is hidden only when the answer's first line names the id, so the
+// name of the architecture is always on the page. The title stays in a kept turn and Download.
+function echoes(question, answer) {
+  const review = /^Review of ([a-z0-9][a-z0-9-]*)$/.exec(question);
+  if (!review) return false;
+  const first = String(answer).split("\n").find((line) => line.trim()) || "";
+  return new RegExp(`(^|[^a-z0-9-])${review[1]}([^a-z0-9-]|$)`).test(first);
 }
 
 function drawAnswer(node, text) {

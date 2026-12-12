@@ -854,7 +854,10 @@ stands `Sources`, each label bold and the rest plain, in the order the answer fi
 put an item there: a request in Ask or a follow-up to record a finding that names the best
 practice, the architecture and the severity; none appears when the same finding already waits or
 was rejected for that version of the architecture (the gates of `src/agent/findings.py`); a review
-alone records nothing (agent rule 8).
+alone records nothing (agent rule 8). A review's turn is titled `Review of <id>`; since patch 40.27
+the page hides that title when the first line of the answer names the id, as the model's own
+heading mostly does (`**Review: <id>** (<region>)`), so it is not said twice. The heading is the
+model's and not promised, so without it the title stays; a kept turn and Download keep it.
 
 It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
 written with `textContent`, never as HTML. The list of architectures comes from an endpoint that
