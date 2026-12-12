@@ -111,6 +111,7 @@ the plan under the same number.
 | 40.18 | Patch: where the time and the money went, on the page. Every answer names the stages of its own request (`AskResponse.stages`: model, the parts of a search, cache, the checks, `total`), drawn as bars under it; `GET /v1/stats` returns the counters of `/metrics` since the start as sums, means and shares (spend, cost per answer, cache hit rate, p50 / p95, errors, retries, limits), shown in a panel "Service since start"; a search is timed by its parts in `aaa_stage_seconds` | `hw4-patch-40.18-page-stats` | — | 10.12 | ✅ PR #95 (321e11b) |
 | 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | ✅ PR #101 (56879c8) |
 | 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 PR #103 |
+| 40.23 | Patch: the history says when the sandbox was cleared. After a restart the History window of the page was empty: the page acts for the demo team, whose files every start rebuilds (D47). The answer to the sandbox team's `GET /v1/approvals` carries `X-Sandbox-Since` (the time this process rebuilt it), and the window writes above its table that the demo team's approvals and findings are cleared at every start and the list holds those since that time; D47 itself is not changed | `hw4-patch-40.23-sandbox-note` | — | 11.12 | 🔄 PR #104 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2397,6 +2398,83 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 - **Not checked:** the guide's walk-through was not run end to end on this branch; its steps are
   those of the scenario (its recorded run of 08.12) and the pitch. The rejection with a
   reason is the one of the browser check of patch 40.21.
+
+### Patch 40.23 — the history says when the sandbox was cleared
+
+- **Branch:** `hw4-patch-40.23-sandbox-note`, cut from `main` at 56879c8 (the merge of PR #101)
+  as `hw4-patch-40.22-sandbox-note`. Before the first commit `main` was merged in (0e5acaa: PR #102
+  and PR #103), and PR #103 had taken the number 40.22 for `HOW-TO-USE.md`, so this patch is 40.23
+  and its branch was renamed before it was pushed. PR #104.
+- **Why:** Petro, 11.12, an hour after patch 40.21: he opened `History` and saw nothing, with the
+  request log beside it (every `GET /v1/approvals?status=decided` a 200 in 2–3 ms), and asked why
+  the tests had not caught it. The cause: the service on port 8000 had started again at 21:58 to
+  load the new code, and at every start the demo team's two files are renamed to `.prev` and made
+  again (D47, spec §7). The page sends no key, so it always acts for that team. His two decisions
+  of the afternoon (#1 approved 16:26 UTC, #2 rejected 16:48 UTC, "Not confirmed by the review, no
+  cost data") were in `data-platform.approvals.db.prev`. No code was wrong: the history worked and
+  the sandbox did what D47 asks. The tests of each held, and no test, nor the browser check of
+  patch 40.21, crossed a restart; the plan of 40.21 did not name D47, so neither the person nor the
+  page expected a history that ends at a restart.
+- **Three ways shown** (Petro chose A, 11.12: "Так, роби A"). A, keep D47 and say it in the window,
+  with the time of the start; B, keep the approvals file across a restart, which would list
+  `finding #1 (recorded)` for a finding the rebuilt store no longer has; C, give up the sandbox,
+  so what a visitor without a key decides stays for good: D47's own question, Petro's to reopen.
+- **What changed.**
+  - `src/api/main.py`, `src/api/runs.py`: `Resources.sandbox_since`, the time `build_resources`
+    rebuilt the sandbox; `None` with demo mode off.
+  - `src/api/routes/approvals.py`: the list of the sandbox team (any status) carries
+    `X-Sandbox-Since` (ISO, UTC). The body is not changed; another team gets no header.
+  - `src/api/static/index.html`: `sandboxNote(since)` and a line above the table of the window,
+    hidden unless the header came: "The page acts for the demo team, a sandbox: its approvals and
+    findings are cleared at every start of the service, so this list holds only those since
+    2026-12-11 22:23." `loadHistory` reads the list with its own `fetch`, as `loadStats` does,
+    because `call` gives the body only.
+  - The spec (§3 the header, §14 the note) and the README; the row `History` of `HOW-TO-USE.md`
+    (patch 40.22, which came in with the merge of `main`) names the line.
+- **Decisions.**
+  - *A header, not a field.* The list is a JSON array that clients read since step 33; a field
+    would change its shape. A header adds to it.
+  - *The time of the rebuild, not of the process.* They are the same moment today; the header
+    says what the list depends on.
+  - *The team decides, not the key*: another key bound to the sandbox team shares the sandbox
+    (spec §7), so it gets the header too.
+  - *No note under "Pending approvals".* A pending item still on the list is not lost; the
+    surprise was the empty history.
+- **Tests:** 2543 → 2555 (12 new; 10 before the fixes of the review below). `tests/test_api_app.py` (2): a start in demo mode marks the
+  time of the rebuild, a start with demo mode off has none. `tests/test_api_approvals_routes.py`
+  (5 with their parameters): the sandbox team's list has the header with and without `status`,
+  with the demo key and with no key (the page), another team's has none; none with demo mode off;
+  none for the sandbox when the Resources have no time; a second key bound to the sandbox team
+  gets it too.
+  `tests/test_api_page.py` (5): the note's text in the reader's time and none without a time, the
+  window shows it only when the header came (a team with a key, a failed read), and its place is
+  hidden at first. Each new test failed before the code was written but one: the list with
+  demo mode off has no header with the old code either. Two tests of patch 40.21
+  were changed with the code, not to pass: the static check of `loadHistory` pinned the call
+  through `call(`, and now pins the URL; the test that a read clears the old rows replaced `call`
+  with a stand-in, and now replaces `fetch` (its assertion is the same).
+- **The browser check** (the service of this branch on port 8022, its own Redis database and a
+  state folder outside the synced one; $0, no model call). Two proposals put in the demo team's
+  file, approved and rejected from the page; `History` showed both under the note with the start
+  `22:23`. The service was started again: the same window had no row, "nothing decided yet", and
+  the note with the new start. No console error.
+- **Not checked:** the window of a team with a key in a browser (the page has none; tested only).
+- **Review of the unit** (a fresh agent, 11.12, before the first commit; no Critical, no
+  Important, four Minor). It found correct: the header through every middleware and for every
+  status, no CORS concern (same origin, no CORS middleware), nothing of `call` lost in the own
+  `fetch` (the refusal, the 401 hint, the order of the sequence check), no time when the rebuild
+  fails (`build_resources` raises), `textContent` and the policy, and every claim of these docs.
+  Petro's word (11.12, "Так, виправ"): fix 1 and 2.
+  - Minor 1, fixed: the stand-in of the note test made every element hidden, so the cases "a
+    failed read" and "a team with a key" passed with the reset of the note taken out. The note
+    of an earlier read is now on show at the start; with the reset taken out the failed read
+    fails (checked once). A read that succeeds sets the note itself either way.
+  - Minor 2, fixed: the guard on the time was never tested on its own (the test with demo mode
+    off has no sandbox team either way), and "another key of the team gets it" had no test. Two
+    tests now; with the guard taken out the first fails with a 500 (checked once).
+  - Minor 3, resolved by the merge of `main`: row 40.21 reads ✅ since PR #102 (patch 40.21.1).
+  - Minor 4, kept in mind: two untracked files of the pitch are in the checkout; the commit
+    names its files.
 
 ## 5. Run matrix and budget
 

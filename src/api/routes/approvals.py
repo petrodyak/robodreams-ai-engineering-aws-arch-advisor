@@ -3,6 +3,8 @@
 `GET /v1/approvals` lists the pending approvals; with `?status=approved`, `rejected` or `decided`
 (both) it lists the decisions instead, the last one first, at most `HISTORY_LIMIT` of them: the
 history of the page (patch 40.21). Without the parameter the answer is what it always was.
+For the sandbox team (D47) the answer has `X-Sandbox-Since`, the time this process rebuilt it: its
+list holds the approvals made since then, and a page can say so (patch 40.23).
 
 Any key of the team decides (in demo mode, the page's key too). An approval of another team is 404,
 as one that does not exist: a caller learns nothing of another team's queue. A second decision
@@ -20,7 +22,7 @@ and a stored mask has no number (`<EMAIL>`), so a later request's own `<EMAIL_1>
 from datetime import UTC, date, datetime
 from typing import Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from redis.exceptions import RedisError
 
 from src.api.approvals import Approval, approve, current_hash, reject
@@ -47,9 +49,12 @@ DECIDED = {
 async def list_approvals(
     caller: CallerDep,
     res: ResourcesDep,
+    response: Response,
     status: Literal["pending", "approved", "rejected", "decided"] = "pending",
 ) -> list[Approval]:
     team = await res.teams.get(caller.team)
+    if res.sandbox_since is not None and caller.team == res.settings.sandbox_team:
+        response.headers["X-Sandbox-Since"] = res.sandbox_since.isoformat()
     if status == "pending":
         return team.approvals.pending()
     return team.approvals.decided(DECIDED[status], limit=HISTORY_LIMIT)

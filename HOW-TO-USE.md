@@ -64,7 +64,7 @@ demo key's team is `data-platform`.
 | **Run a review** | Starts a review job of the selected architecture; the page asks for its status every 2 s until it is `done` | `POST /v1/reviews`, `GET /v1/jobs/{id}` |
 | **Download .md** | Saves the turns on the page (questions, answers, sources) as a Markdown file | — (in the browser) |
 | **Pending approvals: Approve / Reject** | Decides a finding the agent proposed to record. A reject needs a reason | `POST /v1/approvals/{id}` |
-| **History** | A window with the team's decisions, the last first, with their time, the key, the finding written or the reason of a rejection; a filter all / approved / rejected | `GET /v1/approvals?status=…` |
+| **History** | A window with the team's decisions, the last first, with their time, the key, the finding written or the reason of a rejection; a filter all / approved / rejected. For the demo team a line above the table names the start of the service: the list holds only the decisions made since then | `GET /v1/approvals?status=…` (header `X-Sandbox-Since`) |
 | **Service since start: Refresh** | The service's counters since it started: requests, spend, cost per answer, cache hit rate, p50 / p95, errors, limits | `GET /v1/stats` |
 
 Ask and Run a review are off while a run goes: one run at a time. A reload of the tab shows the

@@ -810,7 +810,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
   (`tools: get_architecture, search_corpus ×3`; a review job's result does not name them), and lists the
   pending approvals with Approve and Reject (a reject needs a reason); `History` opens a window
   with the team's decisions, approved and rejected, the last first, each with its time, the key
-  that made it and the finding it wrote or the reason it was rejected for (patch 40.21). A reload of the tab shows
+  that made it and the finding it wrote or the reason it was rejected for (patch 40.21). The page
+  acts for the demo team, a sandbox that every start of the service rebuilds (D47), so a restart
+  empties that list; the window says so and names the time of the start (patch 40.23). A reload of the tab shows
   the finished turns again (they are kept in the tab's `sessionStorage`: the question as typed, the
   answer and the conversation token, until the tab's session ends, which a browser can bring back
   with a reopened tab; a new question or review replaces them), and `Download .md` saves them as a

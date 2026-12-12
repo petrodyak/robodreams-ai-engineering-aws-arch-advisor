@@ -1502,7 +1502,7 @@ def test_the_history_asks_for_the_statuses_and_the_limit_of_the_route():
     assert options[0] == "decided" and set(options) == set(route.DECIDED)
     assert f"const HISTORY_LIMIT = {route.HISTORY_LIMIT};" in html
     load = _function(html, "async function loadHistory()")
-    assert "call(`/v1/approvals?status=${encodeURIComponent(filter)}`)" in load
+    assert "(`/v1/approvals?status=${encodeURIComponent(filter)}`" in load
 
 
 @node
@@ -1572,10 +1572,11 @@ const $ = (id) => (nodes[id] ??= { textContent: "", value: "rejected",
   rows: ["old"], replaceChildren() { this.rows = []; } });
 let historySeq = 0;
 const seen = [];
-async function call() {
+async function fetch() {
   seen.push({ rows: $("history-rows").rows.length, note: $("history-note").textContent });
-  return [];
+  return { ok: true, headers: { get: () => null }, json: async () => [] };
 }
+function sandboxNote() { return ""; }
 function drawHistory() {}
 function showError() {}
 loadHistory().then(() => process.stdout.write(JSON.stringify(seen)));
@@ -1620,3 +1621,78 @@ def test_the_note_under_the_history_counts_what_it_lists(count, filter, note):
     )
     out = _run("function historyNote(count, filter)", call, str(count), filter)
     assert out == note
+
+
+# patch 40.23: the history of the sandbox team says since when it is kept ------------------------
+
+SANDBOX_NOTE = (
+    "The page acts for the demo team, a sandbox: its approvals and findings are cleared at "
+    "every start of the service, so this list holds only those since 2026-12-11 19:58."
+)
+
+
+@node
+def test_the_sandbox_note_names_the_start_in_the_readers_time():
+    call = (
+        'process.env.TZ = "UTC";'
+        "process.stdout.write(JSON.stringify("
+        '[sandboxNote("2026-12-11T19:58:05.123456+00:00"), sandboxNote(null)]));'
+    )
+    out = _run(("function localTime(iso)", "function sandboxNote(since)"), call)
+    assert json.loads(out) == [SANDBOX_NOTE, ""]
+
+
+LOAD_HISTORY = """
+process.env.TZ = "UTC";
+// the note of an earlier read is on show: each case must hide or write it itself (review, M1)
+const nodes = { "history-sandbox": { textContent: "an earlier note", hidden: false } };
+const $ = (id) => (nodes[id] ??= { textContent: "", value: "decided", hidden: true,
+  replaceChildren() {} });
+let historySeq = 0;
+const answer = JSON.parse(process.argv[1]);
+async function fetch(path) {
+  return {
+    ok: answer.ok, status: answer.ok ? 200 : 503,
+    headers: { get: (name) => (name === "X-Sandbox-Since" ? answer.since : null) },
+    json: async () => [],
+  };
+}
+async function refusal(response) { return new Error(String(response.status)); }
+function drawHistory() {}
+function showError() {}
+loadHistory().then(() => process.stdout.write(JSON.stringify(
+  { hidden: $("history-sandbox").hidden, text: $("history-sandbox").textContent })));
+"""
+LOAD_HISTORY_HEADS = (
+    "function localTime(iso)",
+    "function sandboxNote(since)",
+    "async function loadHistory()",
+)
+
+
+@node
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        ({"ok": True, "since": "2026-12-11T19:58:05+00:00"}, SANDBOX_NOTE),
+        ({"ok": True, "since": None}, None),  # a team with a key: kept across restarts
+        (
+            {"ok": False, "since": None},
+            None,
+        ),  # a failed read says nothing of the sandbox
+    ],
+)
+def test_the_history_shows_the_sandbox_note_only_when_the_service_sends_its_time(
+    answer, shown
+):
+    out = json.loads(_run(LOAD_HISTORY_HEADS, LOAD_HISTORY, json.dumps(answer)))
+    if shown is None:
+        assert out["hidden"] is True
+    else:
+        assert out == {"hidden": False, "text": shown}
+
+
+def test_the_window_has_a_place_for_the_sandbox_note_hidden_at_first():
+    html = PAGE.read_text(encoding="utf-8")
+    window = html[html.index('<dialog id="history"') : html.index("</dialog>")]
+    assert re.search(r'<div id="history-sandbox"[^>]*\bhidden\b', window)
