@@ -14,10 +14,12 @@ import pytest
 from fakeredis import FakeAsyncRedis, FakeRedis, FakeServer
 from redis.exceptions import ConnectionError as RedisConnectionError
 
+from src.agent.findings import canonical_hash
 from src.api.auth import Caller
 from src.api.deps import get_llm
 from src.api.errors import ApiError
 from src.api.jobs import ACTIVE, REVIEW_QUESTION, Job, Jobs, _key
+from src.api.routes.reviews import kept_for
 from src.api.runs import Teams
 from src.api.schemas import AskResponse, Usage
 from tests.agent_fixtures import LAKEHOUSE, FakeLLM, FakeMcpClient, turn
@@ -709,3 +711,273 @@ def test_redis_down_at_the_mark_is_503(tmp_path):
 
 def _today() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+# patch 40.24: the last review of an architecture -----------------------------------------------------
+# A job that ends `done` points `aaa:review:<team>:<architecture id>` at itself, kept as long as its
+# record; `GET /v1/architectures/{id}/review` reads it. A failed job leaves the pointer alone.
+
+
+async def test_a_done_job_points_its_team_and_architecture_at_itself():
+    js, server = jobs(ttl_s=120)
+    job = await js.submit(
+        PAY, "lakehouse-iceberg", lambda: asyncio.sleep(0, response()), job_id="x"
+    )
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    r = FakeRedis(server=server)
+    pointer = "aaa:review:payments:lakehouse-iceberg"
+    assert r.get(pointer).decode() == job.id
+    assert 0 < r.ttl(pointer) <= 120
+    # one transaction, one expiry: the pointer never outlives its record (review of 40.24, M4)
+    assert r.ttl(pointer) == r.ttl(_key(job.id))
+    latest = await js.latest("payments", "lakehouse-iceberg")
+    assert (latest.id, latest.status, latest.result.answer) == ("x", "done", "ok")
+    await js.close()
+
+
+async def test_a_failed_job_writes_no_pointer_and_keeps_the_last_done_one():
+    js, _ = jobs()
+
+    async def busy():
+        raise ApiError(503, "busy", "4 requests are running", retry_after=5)
+
+    await js.submit(PAY, "lakehouse-iceberg", busy, job_id="failed-first")
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    assert await js.latest("payments", "lakehouse-iceberg") is None
+    await js.submit(
+        PAY, "lakehouse-iceberg", lambda: asyncio.sleep(0, response()), job_id="done"
+    )
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    await js.submit(PAY, "lakehouse-iceberg", busy, job_id="failed-after")
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    assert (await js.latest("payments", "lakehouse-iceberg")).id == "done"
+    await js.close()
+
+
+async def test_a_later_done_job_replaces_the_pointer_and_architectures_stay_apart():
+    js, _ = jobs()
+    for job_id, arch in (("a1", "lakehouse-iceberg"), ("b1", "streaming-ingest")):
+        await js.submit(PAY, arch, lambda: asyncio.sleep(0, response()), job_id=job_id)
+        await wait_for(lambda: js.running == 0 and js.queued == 0)
+    await js.submit(
+        PAY, "lakehouse-iceberg", lambda: asyncio.sleep(0, response()), job_id="a2"
+    )
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    assert (await js.latest("payments", "lakehouse-iceberg")).id == "a2"
+    assert (await js.latest("payments", "streaming-ingest")).id == "b1"
+    await js.close()
+
+
+async def test_the_last_review_of_another_team_or_of_an_unknown_architecture_is_none():
+    js, _ = jobs()
+    await js.submit(
+        PAY, "lakehouse-iceberg", lambda: asyncio.sleep(0, response()), job_id="x"
+    )
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    assert await js.latest("data-platform", "lakehouse-iceberg") is None
+    assert await js.latest("payments", "streaming-ingest") is None
+    await js.close()
+
+
+async def test_a_pointer_whose_record_is_gone_or_another_teams_is_none():
+    js, server = jobs()
+    r = FakeRedis(server=server)
+    r.set("aaa:review:payments:lakehouse-iceberg", "gone")
+    assert await js.latest("payments", "lakehouse-iceberg") is None
+    other = Job(
+        id="theirs",
+        key_name="demo",
+        team="data-platform",
+        architecture_id="lakehouse-iceberg",
+        status="done",
+        created_at=datetime.now(UTC),
+        result=response(),
+    )
+    r.set(_key("theirs"), other.model_dump_json())
+    r.set("aaa:review:payments:lakehouse-iceberg", "theirs")
+    assert await js.latest("payments", "lakehouse-iceberg") is None
+    await js.close()
+
+
+def test_the_last_review_route_returns_the_done_job(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        job_id = c.post("/v1/reviews", json=REVIEW, headers=KEY).json()["job_id"]
+        poll(c, job_id)
+        r = c.get("/v1/architectures/lakehouse-iceberg/review", headers=KEY)
+    assert r.status_code == 200
+    job = r.json()
+    assert (job["id"], job["status"], job["architecture_id"]) == (
+        job_id,
+        "done",
+        "lakehouse-iceberg",
+    )
+    assert job["result"]["answer"] == "Reliability: back up the tables [S1]."
+    assert job["finished_at"]
+
+
+def test_no_review_yet_and_another_teams_review_are_404(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        none_yet = c.get("/v1/architectures/lakehouse-iceberg/review", headers=KEY)
+        app.dependency_overrides[get_llm] = review_llm
+        job_id = c.post("/v1/reviews", json=REVIEW, headers=KEY).json()["job_id"]
+        poll(c, job_id)
+        other = c.get("/v1/architectures/lakehouse-iceberg/review", headers=DEMO_KEY)
+    for r in (none_yet, other):
+        assert r.status_code == 404
+        assert r.json()["error"]["code"] == "not_found"
+        assert r.json()["error"]["message"] == (
+            "no finished review of lakehouse-iceberg for your team; "
+            "a review is kept for 24 h"
+        )
+
+
+@pytest.mark.parametrize("arch_id", ["A", "ab", "Lakehouse", "a" * 41, "a_b_c"])
+def test_a_bad_architecture_id_of_the_last_review_is_422(tmp_path, arch_id):
+    with app_client(tmp_path) as (c, _a):
+        r = c.get(f"/v1/architectures/{arch_id}/review", headers=KEY)
+    assert r.status_code == 422
+
+
+def test_the_last_review_with_redis_down_is_503(tmp_path):
+    class NoPointer(FakeAsyncRedis):
+        async def get(self, name, *args, **kwargs):
+            if str(name).startswith("aaa:review:"):
+                raise RedisConnectionError("Redis went away")
+            return await super().get(name, *args, **kwargs)
+
+    with app_client(tmp_path, redis=NoPointer()) as (c, _a):
+        r = c.get("/v1/architectures/lakehouse-iceberg/review", headers=KEY)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "not_ready"
+    assert r.headers["Retry-After"]
+
+
+def test_the_last_review_needs_a_key(tmp_path):
+    with app_client(tmp_path, demo=False) as (c, _a):
+        r = c.get("/v1/architectures/lakehouse-iceberg/review")
+    assert r.status_code == 401
+
+
+async def test_a_pointer_to_a_failed_job_or_to_another_architecture_is_none():
+    # review of 40.24, M3: the two guards of `latest` beyond the team
+    js, server = jobs()
+    r = FakeRedis(server=server)
+    for job_id, status, arch in (
+        ("failed", "failed", "lakehouse-iceberg"),
+        ("elsewhere", "done", "streaming-ingest"),
+    ):
+        planted = Job(
+            id=job_id,
+            key_name="pay-ci",
+            team="payments",
+            architecture_id=arch,
+            status=status,
+            created_at=datetime.now(UTC),
+            result=response() if status == "done" else None,
+        )
+        r.set(_key(job_id), planted.model_dump_json())
+        r.set("aaa:review:payments:lakehouse-iceberg", job_id)
+        assert await js.latest("payments", "lakehouse-iceberg") is None
+    await js.close()
+
+
+async def test_a_job_keeps_the_hash_of_the_architecture_it_was_posted_for():
+    js, _ = jobs()
+    job = await js.submit(
+        PAY,
+        "lakehouse-iceberg",
+        lambda: asyncio.sleep(0, response()),
+        job_id="x",
+        architecture_hash="h1",
+    )
+    assert job.architecture_hash == "h1"
+    await wait_for(lambda: js.running == 0 and js.queued == 0)
+    assert (await js.latest("payments", "lakehouse-iceberg")).architecture_hash == "h1"
+    await js.close()
+
+
+def test_a_job_record_from_before_the_hash_still_reads():
+    old = {
+        "id": "x",
+        "key_name": "pay-ci",
+        "team": "payments",
+        "architecture_id": "lakehouse-iceberg",
+        "status": "done",
+        "created_at": "2026-12-12T05:40:10+00:00",
+    }
+    assert Job.model_validate(old).architecture_hash is None
+
+
+# the review of patch 40.24, I1: the page says when the architecture changed after its review
+
+
+def test_a_review_records_the_hash_and_its_last_review_is_unchanged(tmp_path):
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        job_id = c.post("/v1/reviews", json=REVIEW, headers=KEY).json()["job_id"]
+        job = poll(c, job_id)
+        last = c.get("/v1/architectures/lakehouse-iceberg/review", headers=KEY).json()
+    assert job["architecture_hash"] == canonical_hash(LAKEHOUSE)
+    assert last["architecture_hash"] == canonical_hash(LAKEHOUSE)
+    assert last["architecture_changed"] is False
+
+
+def _review_then(tmp_path, monkeypatch, now) -> dict:
+    """A review of lakehouse-iceberg, then its last review with the registry answering `now`."""
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        poll(c, c.post("/v1/reviews", json=REVIEW, headers=KEY).json()["job_id"])
+
+        async def current(_team, _architecture_id, *, timeout):
+            if isinstance(now, Exception):
+                raise now
+            return now
+
+        monkeypatch.setattr("src.api.routes.reviews.current_hash", current)
+        r = c.get("/v1/architectures/lakehouse-iceberg/review", headers=KEY)
+    assert r.status_code == 200
+    return r.json()
+
+
+@pytest.mark.parametrize(
+    ("now", "changed"),
+    [
+        ("another-hash", True),  # edited after the review (`PUT`)
+        (None, True),  # no longer in the registry, or no valid architecture any more
+        (ApiError(503, "busy", "the registry does not answer"), None),  # cannot tell
+    ],
+)
+def test_the_last_review_says_whether_the_architecture_changed(
+    tmp_path, monkeypatch, now, changed
+):
+    last = _review_then(tmp_path, monkeypatch, now)
+    assert last["architecture_changed"] is changed
+    assert last["result"]["answer"] == "Reliability: back up the tables [S1]."
+
+
+def test_a_review_posted_while_the_registry_is_silent_has_no_hash(
+    tmp_path, monkeypatch
+):
+    async def silent(_team, _architecture_id, *, timeout):
+        raise ApiError(503, "busy", "the registry does not answer")
+
+    monkeypatch.setattr("src.api.routes.reviews.current_hash", silent)
+    with app_client(tmp_path) as (c, app):
+        app.dependency_overrides[get_llm] = review_llm
+        r = c.post("/v1/reviews", json=REVIEW, headers=KEY)
+        job = poll(c, r.json()["job_id"])
+        last = c.get("/v1/architectures/lakehouse-iceberg/review", headers=KEY).json()
+    assert (
+        r.status_code == 202 and job["status"] == "done"
+    )  # the review is not held back
+    assert job["architecture_hash"] is None
+    assert last["architecture_changed"] is None  # nothing to compare with
+
+
+@pytest.mark.parametrize(
+    ("ttl", "said"),
+    [(86400, "24 h"), (5400, "90 min"), (3600, "1 h"), (90, "90 s"), (45, "45 s")],
+)
+def test_how_long_a_review_is_kept_is_said_without_rounding(ttl, said):
+    # review of 40.24, M5: 5400 s was "1 h"
+    assert kept_for(ttl) == said

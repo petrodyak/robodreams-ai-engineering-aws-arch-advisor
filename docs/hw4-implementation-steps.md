@@ -112,6 +112,7 @@ the plan under the same number.
 | 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | ✅ PR #101 (56879c8) |
 | 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 PR #103 |
 | 40.23 | Patch: the history says when the sandbox was cleared. After a restart the History window of the page was empty: the page acts for the demo team, whose files every start rebuilds (D47). The answer to the sandbox team's `GET /v1/approvals` carries `X-Sandbox-Since` (the time this process rebuilt it), and the window writes above its table that the demo team's approvals and findings are cleared at every start and the list holds those since that time; D47 itself is not changed | `hw4-patch-40.23-sandbox-note` | — | 11.12 | 🔄 PR #104 |
+| 40.24 | Patch: the last review of the selected architecture. A job that ends `done` points `aaa:review:<team>:<architecture id>` at itself, kept as long as its record (a day); `GET /v1/architectures/{id}/review` returns that job (404 when none is kept); the page has a `Last review` button by `Run a review` that shows it, with the time it finished, without a model call | `hw4-patch-40.24-last-review` | — | 12.12 | 🔄 `hw4-patch-40.24-last-review` |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2476,6 +2477,102 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   - Minor 4, kept in mind: two untracked files of the pitch are in the checkout; the commit
     names its files.
 
+### Patch 40.24 — the last review of the selected architecture
+
+- **Branch:** `hw4-patch-40.24-last-review`, cut from `main` at f908252 (the merge of PR #104).
+- **Why:** Petro, 12.12, at the page: with `clickstream-ingestion` selected he saw its text under
+  `View` and, below it, a review of `improved-v2-lakehouse-iceberg`, which has nothing to do with
+  it. The two areas are independent: the panel follows the selection (patch 40.12), the result area
+  keeps the last run of the page until a new Ask or review (patch 40.15). He asked for a button of
+  its own that shows the last review of the selected architecture ("Додай окрему кнопку щоб це
+  побачити"). The service could not answer that: a review is a job record in Redis, kept a day, but
+  it is read by its job id only, and nothing pointed from an architecture to its review.
+- **Three ways shown** (Petro chose A, 12.12: "Так, починай 40.24"). A, a pointer in Redis next to
+  the job record and an endpoint, so any tab and any client sees it, across a restart; B, the page
+  keeps the last review of each architecture in the tab's storage (no API change, but only the
+  reviews of that tab); C, reviews kept for good in the team's SQLite (a new table, and the sandbox
+  team's files are rebuilt at every start anyway, D47).
+- **What changed.**
+  - `src/api/jobs.py`: `_save` sets `aaa:review:<team>:<architecture id>` to the job's id when the
+    job is `done`, in the same transaction as its record and with the same expiry (`job_ttl_s`);
+    `Jobs.latest(team, architecture_id)` reads it back through `get`, so another team's record,
+    a record gone or unreadable, or one that is not `done` or of another architecture is None.
+    `Job.architecture_hash` (from the review below): the hash of the architecture when the review
+    was posted; a record stored before it reads with None.
+  - `src/api/routes/reviews.py`: `GET /v1/architectures/{id}/review` returns that job, the shape of
+    `GET /v1/jobs/{id}`. None kept: 404 `not_found`, "no finished review of <id> for your team; a
+    review is kept for 24 h"; Redis down: 503 `not_ready`; an id that does not fit `ARCH_ID`: 422.
+    After the review below: `POST /v1/reviews` keeps the hash (`current_hash`, read through the
+    team's MCP server as an approval's is), and the answer is a `LastReview`, the job with
+    `architecture_changed` (true: another version or none now; false: the same; null: no hash
+    kept, or the registry gives no answer). A silent registry holds neither request back.
+  - `src/api/static/index.html`: a `Last review` button after `Run a review`. It clears the
+    result, reads the review and draws it under `Last review of <id> · finished <time>` (the
+    reader's time zone, `localTime` of patch 40.21) as a kept result, so Download and a reload of
+    the tab hold it; with none kept the shared error line names the 404. It is off while a run goes
+    (`busy`), because it replaces the result a run writes into. When the architecture changed
+    since, the title adds "· the architecture changed since: run a review of its current version",
+    kept with the turn, so a reload and the file say it too.
+  - The spec (§3, §9, §14), the README (the API list and the page paragraph) and `HOW-TO-USE.md`
+    (a row in the table of the controls, a sentence in step 5).
+- **Decisions.**
+  - *A failed review leaves the pointer alone:* the last review that has a result is still worth
+    showing; a failure is seen in its own job.
+  - *Read from Redis, not checked against the registry:* the review is a record of what was run.
+    It stays readable for its day after a restart and after an added architecture of the sandbox
+    team was moved away by one; the page asks only for the architectures on its list.
+  - *The page clears the result at the click, also when none is kept:* a review of another
+    architecture under the selected one is what Petro saw as wrong.
+  - *No title over the two areas yet:* the headings `Architecture: …` and `Result` are part of the
+    next patch (the readability of the page), as planned with Petro on 12.12.
+- **Tests:** 2555 → 2590 (35 new; 19 before the fixes of the review below). `tests/test_api_jobs.py` (14 with their parameters): a done
+  job sets the pointer with the record's expiry and `latest` returns it; a failed job writes none
+  and keeps the done one before it; a later done job replaces it, and two architectures stay
+  apart; another team or another architecture is None; a pointer to a record gone or of another
+  team is None; the route returns the done job, is 404 before any review and for another team
+  (with the message), 422 for a bad id, 503 with Redis down, 401 without a key. `tests/test_api_page.py`
+  (5): the button shows the review of the selected architecture under its title with the time in
+  the reader's zone, drawn as a kept result and kept; none kept clears and shows the error; nothing
+  happens without a selection or during a run; the button sits by `Run a review`, is in `busy`,
+  and puts the id in the path through `encodeURIComponent`. Each failed before the code was written.
+  After the review (16 more): `tests/test_api_jobs.py` (13): the pointer's expiry equals its
+  record's; a pointer to a same-team failed job or to a done job of another architecture is None;
+  a job keeps the hash it was posted with, and a record without it still reads; a review keeps the
+  registry's hash and its last review is unchanged; changed for another hash and for none, null
+  when the registry does not answer; a review posted with the registry silent is done, without a
+  hash, and its last review says null; `kept_for` says 24 h, 90 min, 1 h, 90 s, 45 s.
+  `tests/test_api_page.py` (3): the title carries the note only for `architecture_changed: true`.
+- **The browser check** (the service of this branch on port 8024, its own Redis database and a
+  state folder in the scratchpad; two reviews, $0.0147). Before any review, `Last review` of
+  `lakehouse-iceberg` showed the 404 with its text; during a review the button was off; after it
+  ($0.0046), `streaming-ingest` selected: the result went and the 404 named it, nothing kept in the
+  tab; `lakehouse-iceberg` again: `Last review of lakehouse-iceberg · finished 2026-12-12 08:46`,
+  its ten sources and its trace, kept across a reload. After the fixes of the review, the service
+  restarted on the same Redis: the record of that review, stored without a hash, came back with
+  `architecture_changed: null`. A copy `my-lake` added over `PUT`, reviewed from the page
+  ($0.0101): `Last review` with no note; its `tables` changed 140 → 99 over `PUT` (200): the
+  title said the architecture changed since. No console error but the browser's own lines for the
+  two 404 answers.
+- **Review of the unit** (a fresh agent, 12.12, before the first commit; no Critical, one
+  Important, four Minor). It found correct: the pointer and its record in one transaction with one
+  expiry, a failed job leaving it alone, the team in the key and in `get`, one 404 for every case,
+  no route clash with `GET` / `PUT /v1/architectures/{id}`, the route in the key's bucket and in
+  the metrics as its siblings, the page's `busy`, `clearResult` and kept turn, `textContent`, and
+  the CSP hash computed when the page is served. Petro's word (12.12, "так давай це варіант" for
+  I1, B over A); the Minors as proposed with it.
+  - Important 1, fixed (way B): the pointer did not move when the architecture was edited, so
+    `Last review` showed a review of an older version as the current one. A, take the pointer away
+    on a `PUT` and at the rebuild of the sandbox; B, keep the hash with the job and compare it:
+    the review is still shown, marked as changed. The limit, written in spec §9: "last" is the
+    last to finish, so a review posted before an edit and finished after a review of the new
+    version is the one shown, marked as changed.
+  - Minor 2, described, not changed: a partial review (a limit stopped it) takes the pointer; it
+    has a result and says `partial` itself (spec §9, `src/api/jobs.py`).
+  - Minor 3, fixed: the guards on the status and the architecture in `latest` had no test; with
+    both taken out the new test fails (checked once).
+  - Minor 4, fixed: the expiry test now pins the pointer's to its record's.
+  - Minor 5, fixed: "kept for" said 1 h for 5400 s; `kept_for` says 90 min.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2501,10 +2598,11 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 | the browser check of the kept result: one question, then reloads | 40.15 | yes (the change is in the page's script) | ≈ $0.003 | $0.0011 (2 model calls, `search_corpus`; the service on port 8000, the other cases with prepared answers in the tab) |
 | the browser check of the stage bars and the panel: one question, the same from the cache, one review job | 40.18 | yes (the change is in the page's script and the response) | < $0.03 | $0.0122: the question $0.0027 (3 model calls), its repeat $0 (cached), the review of `lakehouse-iceberg` $0.0095 (5 model calls); its own Redis database and a state folder outside the synced one |
 | the browser check of the history of decisions: one review from the page (the decisions themselves call no model) | 40.21 | yes (the change is in the page's script and the route) | ≈ $0.01–0.02 | $0.0046 (3 model calls, `lakehouse-iceberg`; it queued nothing, so the approvals were put in the file by hand); its own Redis database and a state folder outside the synced one |
+| the browser check of the last review: two reviews from the page (`lakehouse-iceberg`, an added copy `my-lake`) | 40.24 | yes (the browser check of the patch) | ≈ $0.01 | $0.0147 ($0.0046 + $0.0101) |
 | development and manual checks, the page, the pitch rehearsal | 31–39 | — | ≈ $1.3 | so far ≈ $0.038: the manual questions of 06.12 that met F75 (≈ $0.001), the live check of patch 31.1 (≈ $0.0015), the manual check of step 32 (≈ $0.0012), the live check of step 35 (≈ $0.0022) and the page checks of step 38 (≈ $0.022, and ≈ $0.010 after its review) |
 
 **API budget:** **$10** for the whole of HW 4 (spec D40); the estimate is $3–4 (spec §20). Spent:
-**≈ $2.66** (≈ $0.005 of the page check of patch 40.21, ≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
+**≈ $2.67** (≈ $0.015 of the page check of patch 40.24, ≈ $0.005 of the page check of patch 40.21, ≈ $0.012 of the page check of patch 40.18, ≈ $0.001 of the page check of patch 40.15, ≈ $0.012 of the form check of patch 40.13, ≈ $0.014 of the page check of patch 40.14, ≈ $0.010 of the page check of patch 40.12, ≈ $0.031 of the live checks and the scenarios of step 41, ≈ $0.466 of the final evals of step 40, ≈ $0.045 of its end-to-end scenario, ≈ $0.0084 of the clean clone of step 39, ≈ $0.032 of the page checks of step 38, ≈ $0.98 of the benchmark and the two candidates of step 37, ≈ $0.51 by step 30, ≈ $0.002 of the step 31 smoke run, ≈ $0.24 of the gate above,
 ≈ $0.0059 of the manual checks of 06.12, ≈ $0.054 of the queue runs of step 33, ≈ $0.005 of the
 live guardrail pair of step 34, ≈ $0.22 of the runs of patch 34.1, ≈ $0.0015 of the recorded failure run of step 36).
 
@@ -2605,6 +2703,8 @@ it or the reason it stays open.
 | 11.12 | Petro: HW 4 is handed in by a merge of `hw4` into `main` (the open question of step 39 and spec §25), after patches 40.17–40.18.1. `main` had stayed at the tag `hw3-submitted` (`10aac24`), an ancestor of `hw4`, so the merge adds the 115 commits of HW 4 and changes nothing of HW 3's history; the tag keeps pointing at the HW 3 hand-in. This patch records the decision on `hw4` before the merge, so `main` carries it. |
 | 11.12 | Patch 40.20, after the merge of `hw4` into `main` (PR #99, tag `hw4-submitted`): `main` is the default branch again (Petro, 11.12). A unit branch is cut from `main` and its PR has `main` as the base, as patch 26.3 did after HW 3; `hw4` is kept as a record. The standing rule of section 1, `CLAUDE.md` (the stage list and the git rules) and the README's stage table say so. This patch is the first PR into `main` after the hand-in. |
 | 11.12 | Patch 40.22 added on Petro's word, before he recorded the video of the course project: a guide for the user, `HOW-TO-USE.md`. It is no unit of the plan; the next free number after 40.21 (40.21.1 is the status row of 40.21). |
+| 11.12 | Patch 40.23 numbered after the fact: it was made as 40.22 in this checkout while patch 40.22 (`HOW-TO-USE.md`) was made in a worktree of another session and merged first (PR #103); the branch was renamed before it was pushed. |
+| 12.12 | Patches 40.24–40.26 added on Petro's word, after he used the page of `main`: the last review of the selected architecture (40.24), a question asked within the selected architecture (40.25), the readability of the page: headings of its two areas, bold text, a title over the sources, a hint when no approval waits (40.26). Each is no unit of the plan; their numbers are the next free ones. |
 
 ## 9. AI-first log
 
