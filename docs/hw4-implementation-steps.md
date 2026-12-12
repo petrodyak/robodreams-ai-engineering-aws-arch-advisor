@@ -115,7 +115,7 @@ the plan under the same number.
 | 40.24 | Patch: the last review of the selected architecture. A job that ends `done` points `aaa:review:<team>:<architecture id>` at itself, kept as long as its record (a day); `GET /v1/architectures/{id}/review` returns that job (404 when none is kept); the page has a `Last review` button by `Run a review` that shows it, with the time it finished, without a model call | `hw4-patch-40.24-last-review` | — | 12.12 | ✅ PR #105 (54911a7) |
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | ✅ PR #106 (7aed04d) |
 | 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | ✅ PR #107 (dec8d24) |
-| 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 `hw4-patch-40.27-review-title` |
+| 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2756,7 +2756,8 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 ### Patch 40.27 — a review's title is not said twice
 
-- **Branch:** `hw4-patch-40.27-review-title`, cut from `main` at dd456b8 (the merge of PR #108).
+- **Branch:** `hw4-patch-40.27-review-title`, cut from `main` at dd456b8 (the merge of PR #108);
+  PR #109.
 - **Why:** Petro, 12.12, at the page after patch 40.26, a review under `Result`:
   "Review of lakehouse-iceberg-v2", then "**Review: lakehouse-iceberg-v2** (eu-central-1)".
   "Навіщо два тексти майже аналогічні … видали "Review of lakehouse-iceberg-v2"". The first is
