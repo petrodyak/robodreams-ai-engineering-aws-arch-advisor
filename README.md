@@ -739,19 +739,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
   that fails after its run (a 503 or a 500) or is cancelled after it leaves no turn in the
   conversation, and a partial answer that is served is stored as served, without the failed
   call's text; a review job starts no conversation and cannot be continued.
-- **The answer cache.** A complete answer is kept in Redis for an hour (`cache_ttl_s`); the same
-  question of the same team (case and spaces do not count) is then answered from it, with
-  `cached: true`, no model call and no cost; it still counts against the rate limit, but not against
-  the budget (a key whose budget is spent still gets its cached answers). The key also
-  holds the model, its effort, the prompt and tool versions, `k`, a hash of the indexed corpus, of
-  the team's architecture files and of its memory seed, so a change to any of them is a miss. The
-  sandbox's state changes at every start, and so does its key. **Never cached:** a partial answer
-  (a limit stopped the run), an error, a run that called a tool with a side effect (it changed
-  state the key does not see), a run with `FAULTS` set, a review job, and a request to record a
-  finding ("record it", "record the finding", "record REL09-BP01", "запиши"), which also never
-  reads the cache: it is a request to act, so it always reaches the agent (patch 34.1). A question
-  that only mentions a record ("a Route 53 alias record") is cached. Two identical questions at
-  the same moment both run the model (no single-flight). `CACHE=off` in `.env` turns it off.
+- **The answer cache** (Redis, an hour): what its key holds and what is never cached are in
+  [The answer cache and what is never cached](#the-answer-cache-and-what-is-never-cached) below.
 - **Redis down.** The limits fail closed: every `/v1` call is 503 `not_ready` with a `Retry-After`,
   because an unlimited service is what they exist to prevent; `/healthz` stays 200 and shows
   `"redis": "down"`. The cache fails open: a Redis that fails after a request was admitted only
@@ -1013,19 +1002,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
     searches of a data-lake backup question, the answer cited real documents, and no approval was
     proposed (`evals/guardrails/results/live-2026-12-06.json`).
 
-  **Threat model** — the lethal trifecta:
-
-  | Condition | In this system |
-  |---|---|
-  | Private data | yes: a team's architectures, its memory, its findings |
-  | Untrusted content | yes: the client's question and every retrieved document (the HW 3 overlay plants one) |
-  | An external channel | closed by design: no tool sends anything out or fetches a URL; the only outbound calls are the model provider and the optional Langfuse mirror, both made by code with masked text; the page shows output as plain text, and the answer loses links outside the corpus |
-  | The conversation token | a capability inside a team: 96 random bits, never in a trace or a log line; a wrong token is 404 and so is another team's. In demo mode every visitor is the demo team, so the token is the only thing between two visitors. The page keeps it in the tab's `sessionStorage` with the result it came in (patch 40.15), so it is as private as the browser profile: a reopened tab has it again |
-
-  The combination is broken at the third condition, and the one side effect that remains (a
-  finding) needs a person. The summary of a pending approval is shown as the model wrote it, links
-  included: a person reads it before anything is written. What the input check misses is limited in code all the same: retrieved
-  text is data (ADR-0011), and the critic checks the answer's citations and numbers.
+  **Threat model:** the lethal trifecta, in [Threat model](#threat-model) below.
 - **Observability** (spec §11).
   - *Trace.* Every question, stream and review job writes one line to the day's file `var/traces/api-YYYY-MM-DD.jsonl` (UTC, chosen when the line is written; mirrored to Langfuse when its
     keys are set) under the id of its `X-Trace-Id` header, refusals included (except a 429 `rate_limited`, which
@@ -1052,16 +1029,8 @@ FastAPI's own 422 (`{"detail": [...]}`).
     start from zero at a restart. A "not found" answer is one after searches that found nothing in
     the high relevance band, the critic's own rule. A refusal before the key is known (401, 422)
     has no admission series, but is counted in `aaa_http_requests_total` and has a log line.
-  - *The alert* — model calls failing:
-
-    | | |
-    |---|---|
-    | Condition | more than 20 % of the model calls of the last five minutes failed, with at least five calls in them (`config/api.yaml`); evaluated every 30 s; it fires once when this becomes true and writes one `resolved` line when it clears |
-    | What counts | each model call once, after its retries; a failure is the provider's (429, 5xx, a timeout, a broken connection, or its timeouts using up the request's time); a refused model key or a bug is not |
-    | The service alert | a second alert, `condition: "service"` (alert `service_error_rate`): more than 20 % of the HTTP responses of the last five minutes failed, with at least five of them (`alert_error_share`, `alert_min_requests`; in this alert's line `calls` counts responses). Only the API's own responses (routes under `/v1/`) are in its window: `/healthz`, `/metrics`, the page and 404s are not. Failed: a 500, or a 503 whose code is not `busy` (load shedding), `provider_unavailable` (the provider alert's job) or `not_ready` while the index is still loading (it would fire at every start); a 503 `not_configured` counts, and so does a `not_ready` after start-up (Redis down, or the index failed to load); a 499 does not; same sinks and same once-only rule. Nothing scrapes `/metrics`: this in-process loop is the watcher |
-    | While the circuit is open | a firing provider alert does not resolve: an open circuit makes no calls, so the window empties on its own; the loop asks the circuit before each evaluation |
-    | Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set (three attempts, 1 s and 3 s apart; if all fail: one ERROR line in the service log, the file stays the record). Every line has a `condition`, `provider` or `service` |
-    | What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker, below); if it lasts, raise `cache_ttl_s` and tell the clients. The `resolved` line says the window no longer meets the condition: on a quiet service that can happen while the provider is still down (while the circuit is open only its probes are model calls, and with no request there is no probe). The next question is the probe: its answer, or a new `firing` line, says whether it is over |
+  - *The alert:* model calls failing, and a second alert on the service's own failed responses;
+    the condition, who gets it and what to do are in [The alert](#the-alert) below.
 - **Fallback** (spec §12, `src/api/failover.py`). A model call that fails with a 429, a 5xx, a
   timeout or a broken connection is retried with backoff as in HW 3. When the retries are spent the
   request does not fail with a 500; in this order:
@@ -1112,6 +1081,51 @@ FastAPI's own 422 (`{"detail": [...]}`).
     ```cron
     15 2 * * *  cd /path/to/checkout && make backup >> var/backup.log 2>&1
     ```
+
+### Threat model
+
+The lethal trifecta, and where this system breaks it (the guardrails are above).
+
+| Condition | In this system |
+|---|---|
+| Private data | yes: a team's architectures, its memory, its findings |
+| Untrusted content | yes: the client's question and every retrieved document (the HW 3 overlay plants one) |
+| An external channel | closed by design: no tool sends anything out or fetches a URL; the only outbound calls are the model provider and the optional Langfuse mirror, both made by code with masked text; the page shows output as plain text, and the answer loses links outside the corpus |
+| The conversation token | a capability inside a team: 96 random bits, never in a trace or a log line; a wrong token is 404 and so is another team's. In demo mode every visitor is the demo team, so the token is the only thing between two visitors. The page keeps it in the tab's `sessionStorage` with the result it came in (patch 40.15), so it is as private as the browser profile: a reopened tab has it again |
+
+The combination is broken at the third condition, and the one side effect that remains (a
+finding) needs a person. The summary of a pending approval is shown as the model wrote it, links
+included: a person reads it before anything is written. What the input check misses is limited in code all the same: retrieved
+text is data (ADR-0011), and the critic checks the answer's citations and numbers.
+
+### The answer cache and what is never cached
+
+A complete answer is kept in Redis for an hour (`cache_ttl_s`); the same
+question of the same team (case and spaces do not count) is then answered from it, with
+`cached: true`, no model call and no cost; it still counts against the rate limit, but not against
+the budget (a key whose budget is spent still gets its cached answers). The key also
+holds the model, its effort, the prompt and tool versions, `k`, a hash of the indexed corpus, of
+the team's architecture files and of its memory seed, so a change to any of them is a miss. The
+sandbox's state changes at every start, and so does its key. **Never cached:** a partial answer
+(a limit stopped the run), an error, a run that called a tool with a side effect (it changed
+state the key does not see), a run with `FAULTS` set, a review job, and a request to record a
+finding ("record it", "record the finding", "record REL09-BP01", "запиши"), which also never
+reads the cache: it is a request to act, so it always reaches the agent (patch 34.1). A question
+that only mentions a record ("a Route 53 alias record") is cached. Two identical questions at
+the same moment both run the model (no single-flight). `CACHE=off` in `.env` turns it off.
+
+### The alert
+
+Model calls failing (the provider alert), and the service's own failed responses (the service alert).
+
+| | |
+|---|---|
+| Condition | more than 20 % of the model calls of the last five minutes failed, with at least five calls in them (`config/api.yaml`); evaluated every 30 s; it fires once when this becomes true and writes one `resolved` line when it clears |
+| What counts | each model call once, after its retries; a failure is the provider's (429, 5xx, a timeout, a broken connection, or its timeouts using up the request's time); a refused model key or a bug is not |
+| The service alert | a second alert, `condition: "service"` (alert `service_error_rate`): more than 20 % of the HTTP responses of the last five minutes failed, with at least five of them (`alert_error_share`, `alert_min_requests`; in this alert's line `calls` counts responses). Only the API's own responses (routes under `/v1/`) are in its window: `/healthz`, `/metrics`, the page and 404s are not. Failed: a 500, or a 503 whose code is not `busy` (load shedding), `provider_unavailable` (the provider alert's job) or `not_ready` while the index is still loading (it would fire at every start); a 503 `not_configured` counts, and so does a `not_ready` after start-up (Redis down, or the index failed to load); a 499 does not; same sinks and same once-only rule. Nothing scrapes `/metrics`: this in-process loop is the watcher |
+| While the circuit is open | a firing provider alert does not resolve: an open circuit makes no calls, so the window empties on its own; the loop asks the circuit before each evaluation |
+| Who gets it | the owner of the service: the log at error level (logger `api.alert`), one JSON line in `var/alerts.jsonl`, and a POST of the same JSON to `ALERT_WEBHOOK_URL` when it is set (three attempts, 1 s and 3 s apart; if all fail: one ERROR line in the service log, the file stays the record). Every line has a `condition`, `provider` or `service` |
+| What to do | check the provider's status page; clients get cached answers or 503 while it lasts (the circuit breaker: Fallback, above); if it lasts, raise `cache_ttl_s` and tell the clients. The `resolved` line says the window no longer meets the condition: on a quiet service that can happen while the provider is still down (while the circuit is open only its probes are model calls, and with no request there is no probe). The next question is the probe: its answer, or a new `firing` line, says whether it is over |
 
 ## Known limits (stage 1)
 
