@@ -19,6 +19,14 @@
   `abandon`, so a job cancelled before its run started (a shut-down while it was queued) still gives
   its budget reservation back and writes its trace line. After a run, it does nothing: `handle_ask`
   settled and closed the admission, and both are idempotent.
+- **The last review** (patch 40.24): a job that ends `done` sets `aaa:review:<team>:<architecture
+  id>` to its own id, in the same transaction as its record and kept as long, so `latest` finds the
+  last finished review of an architecture of a team. A failed job leaves the pointer alone: the
+  review before it is still the last one that has a result, also a partial one (stopped by a
+  limit), which says `partial` itself.
+- **The hash of the architecture** (review of patch 40.24, I1): the route passes the hash of the
+  architecture as the registry held it when the review was posted, kept in the record, so a reader
+  of the last review can tell that the architecture was changed since (`LastReview`).
 """
 
 import asyncio
@@ -67,10 +75,27 @@ class Job(BaseModel):
     result: AskResponse | None = None
     error: dict | None = None
     trace_id: str | None = None
+    # the architecture as the review was posted for it; None when the registry gave no answer
+    # then, and in a record stored before the field (review of patch 40.24)
+    architecture_hash: str | None = None
+
+
+class LastReview(Job):
+    """`GET /v1/architectures/{id}/review`: the job, and whether its architecture changed since.
+
+    True: the registry holds another version now, or none; False: the same; None: cannot tell (no
+    hash was kept with the review, or the registry gives no answer now).
+    """
+
+    architecture_changed: bool | None = None
 
 
 def _key(job_id: str) -> str:
     return f"{PREFIX}job:{job_id}"
+
+
+def _latest_key(team: str, architecture_id: str) -> str:
+    return f"{PREFIX}review:{team}:{architecture_id}"
 
 
 def _now() -> datetime:
@@ -101,6 +126,12 @@ class Jobs:
                 pipe.sadd(ACTIVE, job.id)
             else:
                 pipe.srem(ACTIVE, job.id)
+            if (
+                job.status == "done"
+            ):  # the last review of its architecture (patch 40.24)
+                pipe.set(
+                    _latest_key(job.team, job.architecture_id), job.id, ex=self.ttl_s
+                )
             await pipe.execute()
 
     async def _save_quietly(self, job: Job) -> None:
@@ -121,6 +152,7 @@ class Jobs:
         trace_id: str | None = None,
         on_end: Callable[[BaseException | None], Awaitable[None]] | None = None,
         key_limit: int | None = None,
+        architecture_hash: str | None = None,
     ) -> Job:
         """Writes the record (`queued`) and starts the task; a Redis error here is raised.
 
@@ -146,6 +178,7 @@ class Jobs:
             status="queued",
             created_at=_now(),
             trace_id=trace_id,
+            architecture_hash=architecture_hash,
         )
         try:
             await self._save(job)
@@ -221,6 +254,20 @@ class Jobs:
             )
             return None
         return job if job.team == team else None
+
+    async def latest(self, team: str, architecture_id: str) -> Job | None:
+        """The team's last `done` review of the architecture, or None (none kept, or unreadable)."""
+        raw = await self.redis.get(_latest_key(team, architecture_id))
+        if raw is None:
+            return None
+        job = await self.get(raw.decode() if isinstance(raw, bytes) else raw, team)
+        if (
+            job is None
+            or job.status != "done"
+            or job.architecture_id != architecture_id
+        ):
+            return None
+        return job
 
     async def fail_interrupted(self) -> int:
         """At start-up: every job left `queued` or `running` by the last process is `failed`."""

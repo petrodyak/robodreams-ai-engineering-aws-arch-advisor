@@ -91,6 +91,8 @@ POST /v1/reviews         → 202 JSON    a six-pillar review of one architecture
 GET  /v1/jobs/{id}       → 200 JSON    queued | running | done | failed
 GET  /v1/architectures   → 200 JSON    the architectures of the caller's team (id, name, updated)
 GET  /v1/architectures/{id} → 200 JSON one architecture of the caller's team (patch 40.12)
+GET  /v1/architectures/{id}/review → 200 JSON the team's last finished review of it, as a job,
+                                       with architecture_changed; 404 when none is kept (patch 40.24)
 PUT  /v1/architectures/{id} → 201 | 200 JSON add an architecture of the team, or change an added one (patch 40.13)
 GET  /v1/approvals       → 200 JSON    pending approvals of the caller's team; ?status=approved | rejected |
                                        decided: its decisions instead, the last first, at most 200 (patch 40.21);
@@ -460,6 +462,25 @@ admission, so the key's rate limit does not count a repeat; the bucket of every 
 request that is then refused takes its mark away, so a retry with the same key is admitted. Redis
 down: 503 `not_ready`. The page sends a new key with every click.
 
+*The last review (patch 40.24).* A job that ends `done` also sets `aaa:review:<team>:<architecture
+id>` to its id, in the transaction that writes its record and kept as long (`job_ttl_s`).
+`GET /v1/architectures/{id}/review` returns the job it points to, in the shape of
+`GET /v1/jobs/{id}`: the team's last review of that architecture that has a result. A failed job
+leaves the pointer alone, so a failed review does not hide the one before it; a partial one (a
+limit stopped it) is a review with a result and takes the pointer, and says `partial` itself. None
+kept, or another team's: 404 `not_found`, naming how long a review is kept; Redis down: 503
+`not_ready`. It is read from Redis, not from the registry: a review outlives a restart of the
+service (Redis keeps it) and the architecture it was of (an added one that a restart of the sandbox
+moved away). No admission and no model call.
+`POST /v1/reviews` keeps in the job `architecture_hash`, the hash of the architecture as the
+registry holds it when the review is posted (`current_hash`, as an approval keeps it). The last
+review reads the hash again and answers with `architecture_changed`: true when the registry holds
+another version now (an edit over `PUT`) or none, false when the same, null when it cannot tell
+(no hash was kept, or the registry gives no answer). A registry that does not answer holds neither
+request back. The limit: "last" is the last to finish, and the hash is the version at the post, so
+a review posted before an edit and finished after a review of the new version is shown as the last
+one, marked as changed.
+
 *Restart.* The task dies with the process. At start-up every record still `queued` or `running` is
 set to `failed` with code `interrupted_by_restart`. The client sees it on the next poll and posts the
 review again. A test covers this path, and the README says why a worker was not chosen (D30).
@@ -767,7 +788,8 @@ on a blue-grey page), set in each file's `<style>` block; they do not follow a d
 ┌─────────────────────────────────────────────────────────────┐
 │ AWS Architecture Advisor                    team: data-platform │
 │ [ question…                                          ] [Ask]   │
-│ Architecture: [lakehouse-iceberg ▾] [View] [Edit] [New] [Run a review] │
+│ Architecture: [lakehouse-iceberg ▾] [View] [Edit] [New]            │
+│               [Run a review] [Last review]                     │
 │ (the text of the selected architecture, when View is on)       │
 │ ─────────────────────────────────────────────────────────── │
 │ Review lakehouse-iceberg                      (the question)   │
@@ -804,6 +826,16 @@ carries `X-Sandbox-Since`, the time this process rebuilt the sandbox, and the wi
 its table that the demo team's approvals and findings are cleared at every start and the list
 holds those since that time (in the reader's time zone). A team with a key of its own gets no such
 header, and its window has no note: its list is kept across restarts.
+
+`Last review` (patch 40.24) shows the team's last finished review of the selected architecture
+(`GET /v1/architectures/{id}/review`, §9) in place of the result on the page, under the line
+`Last review of <id> · finished <time>` in the reader's time zone; with none kept, the result is
+cleared and the shared error line names the 404. When the architecture was changed after the
+review (`architecture_changed`), the title adds `· the architecture changed since: run a review of
+its current version`. It calls no model, but it replaces the result, so
+it is off while a run goes, as Ask and Run a review are. Download and a reload of the tab hold it
+as any other result. Before it, the area under the architecture panel showed only the last run of
+the page, whichever architecture was selected since.
 
 Since patch 40.26 the page reads more easily. The panel of `View` starts with
 `Architecture: <id> — <name> · <region> · updated <date>`, and the area of the results has the

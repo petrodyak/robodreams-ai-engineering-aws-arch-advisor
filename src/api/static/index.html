@@ -22,6 +22,8 @@
   one first, with the time each was made (GET /v1/approvals?status=…). The page acts for the demo
   team, a sandbox rebuilt at every start (D47): the window says since when its list is kept, from
   the X-Sandbox-Since of the answer (patch 40.23).
+  Last review (patch 40.24) shows the team's last finished review of the selected architecture,
+  kept by the service for a day (GET /v1/architectures/{id}/review); it needs no model call.
 -->
 <style>
   /* One fixed light palette (patch 40.17): a navy header, orange for the main button, white
@@ -120,6 +122,7 @@
   <button id="edit">Edit</button>
   <a id="new" href="/architecture">New</a>
   <button id="review">Run a review</button>
+  <button id="lastreview">Last review</button>
 </div>
 <div id="arch-error"></div>
 <div id="arch" hidden></div>
@@ -528,7 +531,9 @@ function drawAnswer(node, text) {
 
 function busy(on) {
   running = on;
-  for (const id of ["question", "ask", "architecture", "review", "followup", "send"]) $(id).disabled = on;
+  for (const id of ["question", "ask", "architecture", "review", "lastreview", "followup", "send"]) {
+    $(id).disabled = on;
+  }
 }
 
 // --- Ask: POST /v1/ask/stream, read with a stream reader (EventSource cannot POST) ---------------
@@ -787,6 +792,33 @@ async function review() {
     busy(false);
     loadApprovals();
     loadStats();  // a job is counted before its record says done or failed
+  }
+}
+
+// --- Last review: GET /v1/architectures/{id}/review (patch 40.24) -------------------------------
+// The team's last review of the selected architecture that ended done, kept by the service as
+// long as its job (a day), from any tab and across a restart. No model call, so no admission:
+// it is drawn as a kept result, and Download and a reload hold it as any other result. Its title
+// says so when the architecture was changed after the review (`architecture_changed`).
+
+async function lastReview() {
+  const id = $("architecture").value;
+  if (!id || running) return;
+  busy(true);
+  // the result on the page may be another architecture's: it goes at the click, as for a review
+  clearResult();
+  try {
+    const job = await call(`/v1/architectures/${encodeURIComponent(id)}/review`);
+    // the title is kept with the turn, so a reload and the file say it too (review of 40.24, I1)
+    const changed = job.architecture_changed === true
+      ? " · the architecture changed since: run a review of its current version" : "";
+    newTurn(`Last review of ${id} · finished ${localTime(job.finished_at)}${changed}`);
+    render(job.result, false);
+    keepTurn(job.result);
+  } catch (error) {
+    showError(error);
+  } finally {
+    busy(false);
   }
 }
 
@@ -1079,6 +1111,7 @@ $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.i
 $("send").addEventListener("click", send);
 $("followup").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) send(); });
 $("review").addEventListener("click", review);
+$("lastreview").addEventListener("click", lastReview);
 $("view").addEventListener("click", () => viewArchitecture(true));
 // the form: an added architecture is changed in place, a shipped one is saved as a copy (40.13)
 $("edit").addEventListener("click", () => {

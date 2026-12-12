@@ -1698,6 +1698,117 @@ def test_the_window_has_a_place_for_the_sandbox_note_hidden_at_first():
     assert re.search(r'<div id="history-sandbox"[^>]*\bhidden\b', window)
 
 
+# patch 40.24: the last review of the selected architecture ------------------------------------------
+
+LAST_REVIEW = """
+process.env.TZ = "Europe/Kyiv";
+const log = [];
+const input = JSON.parse(process.argv[1]);
+const nodes = { architecture: { value: input.selected } };
+const $ = (id) => (nodes[id] ??= { textContent: "", value: "" });
+let running = input.running;
+class ServiceError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+async function call(path) {
+  log.push(["call", path]);
+  if (input.job) return input.job;
+  throw new ServiceError(404, "not_found", "no finished review");
+}
+function busy(on) { log.push(["busy", on]); }
+function clearResult() { log.push(["clear"]); }
+function newTurn(question) { log.push(["turn", question]); }
+function render(result, live) { log.push(["render", result.answer, live]); }
+function keepTurn(result) { log.push(["keep", result.answer]); }
+function showError(error) { log.push(["error", error.code || error.message]); }
+lastReview().then(() => process.stdout.write(JSON.stringify(log)));
+"""
+LAST_REVIEW_HEADS = ("function localTime(iso)", "async function lastReview()")
+ARCH = "improved-v2-lakehouse-iceberg"
+PATH = f"/v1/architectures/{ARCH}/review"
+
+
+@node
+def test_last_review_shows_the_review_of_the_selected_architecture_with_its_time():
+    job = {"finished_at": "2026-12-12T05:40:10.123456+00:00", "result": {"answer": "A"}}
+    out = _run(
+        LAST_REVIEW_HEADS,
+        LAST_REVIEW,
+        json.dumps({"selected": ARCH, "running": False, "job": job}),
+    )
+    assert json.loads(out) == [
+        ["busy", True],
+        ["clear"],  # what the page showed was another run: it goes at the click
+        ["call", PATH],
+        ["turn", f"Last review of {ARCH} · finished 2026-12-12 07:40"],
+        ["render", "A", False],  # a kept result: it reads the approvals no second time
+        ["keep", "A"],  # Download .md and a reload hold it as any result
+        ["busy", False],
+    ]
+
+
+CHANGED = " · the architecture changed since: run a review of its current version"
+
+
+@node
+@pytest.mark.parametrize(
+    ("changed", "suffix"), [(True, CHANGED), (False, ""), (None, "")]
+)
+def test_last_review_says_when_the_architecture_changed_since(changed, suffix):
+    # review of 40.24, I1: an edit after the review; None (cannot tell) says nothing
+    job = {
+        "finished_at": "2026-12-12T05:40:10+00:00",
+        "result": {"answer": "A"},
+        "architecture_changed": changed,
+    }
+    out = json.loads(
+        _run(
+            LAST_REVIEW_HEADS,
+            LAST_REVIEW,
+            json.dumps({"selected": ARCH, "running": False, "job": job}),
+        )
+    )
+    assert ["turn", f"Last review of {ARCH} · finished 2026-12-12 07:40{suffix}"] in out
+
+
+@node
+def test_last_review_without_a_kept_review_says_so_and_draws_nothing():
+    out = _run(
+        LAST_REVIEW_HEADS,
+        LAST_REVIEW,
+        json.dumps({"selected": ARCH, "running": False, "job": None}),
+    )
+    assert json.loads(out) == [
+        ["busy", True],
+        ["clear"],  # no review of another architecture stays under the selected one
+        ["call", PATH],
+        ["error", "not_found"],
+        ["busy", False],
+    ]
+
+
+@node
+@pytest.mark.parametrize(
+    "state", [{"selected": "", "running": False}, {"selected": ARCH, "running": True}]
+)
+def test_last_review_does_nothing_without_a_selection_or_during_a_run(state):
+    out = _run(LAST_REVIEW_HEADS, LAST_REVIEW, json.dumps({**state, "job": None}))
+    assert json.loads(out) == []
+
+
+def test_the_last_review_button_sits_by_run_a_review_and_waits_for_a_run():
+    html = PAGE.read_text(encoding="utf-8")
+    assert (
+        '<button id="review">Run a review</button>\n  <button id="lastreview">Last review</button>'
+        in html
+    )
+    assert '$("lastreview").addEventListener("click", lastReview);' in html
+    busy = _function(html, "function busy(on)")
+    assert '"lastreview"' in busy  # it replaces the result: never while a run writes it
+    last = _function(html, "async function lastReview()")
+    assert "`/v1/architectures/${encodeURIComponent(id)}/review`" in last
+
+
 # patch 40.26: the readability of the page ------------------------------------------------------------
 
 
