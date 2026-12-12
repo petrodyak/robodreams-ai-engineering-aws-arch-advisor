@@ -63,12 +63,13 @@ demo key's team is `data-platform`.
 | **New** | Opens the form (`/architecture`) to add an architecture of your own | `PUT /v1/architectures/{id}` |
 | **Edit** | Opens the form with the selected architecture. An added one is changed in place; a shipped one is saved as a copy under a new id | `PUT /v1/architectures/{id}` |
 | **Run a review** | Starts a review job of the selected architecture; the page asks for its status every 2 s until it is `done` | `POST /v1/reviews`, `GET /v1/jobs/{id}` |
+| **Last review** | Shows the team's last finished review of the selected architecture, with the time it finished, without a new run ($0). A review is kept for a day; with none kept the page says so, and when the architecture was changed after the review its title says that too | `GET /v1/architectures/{id}/review` |
 | **Download .md** | Saves the turns on the page (questions, answers, sources) as a Markdown file | — (in the browser) |
 | **Pending approvals: Approve / Reject** | Decides a finding the agent proposed to record. A reject needs a reason | `POST /v1/approvals/{id}` |
 | **History** | A window with the team's decisions, the last first, with their time, the key, the finding written or the reason of a rejection; a filter all / approved / rejected. For the demo team a line above the table names the start of the service: the list holds only the decisions made since then | `GET /v1/approvals?status=…` (header `X-Sandbox-Since`) |
 | **Service since start: Refresh** | The service's counters since it started: requests, spend, cost per answer, cache hit rate, p50 / p95, errors, limits | `GET /v1/stats` |
 
-Ask and Run a review are off while a run goes: one run at a time. A reload of the tab shows the
+Ask, Run a review and Last review are off while a run goes: one run at a time. A reload of the tab shows the
 finished turns again; a new question or review replaces them.
 
 ## 3. Ask or Run a review?
@@ -108,7 +109,8 @@ Each step names what to type or choose and what you should see.
    `backup: none`, RPO 1440 minutes, 140 tables, `max_retries: 0`, `failure_alerts: false`.
 5. **Review it.** Press **Run a review**. The job goes `queued` → `running` → `done` in about
    25 s; the findings name the best practice and the source, for example a missing backup
-   against REL09-BP01.
+   against REL09-BP01. Later, with the same architecture selected, **Last review** shows this
+   review again without running it.
 6. **Ask to record a finding.** Type
    `Record the finding REL09-BP01 for lakehouse-iceberg, severity high: the S3 Tables have no backup.`
    and press **Ask**. The answer says it waits for approval, and the finding appears under
