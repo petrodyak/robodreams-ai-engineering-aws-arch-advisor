@@ -18,7 +18,7 @@ from pydantic import (
 )
 
 from src.agent.findings import not_shown
-from src.mcp_server.registry import REGION_RE
+from src.mcp_server.registry import ARCH_ID, REGION_RE
 
 MAX_QUESTION_CHARS = 4000
 
@@ -32,6 +32,8 @@ Question = Annotated[
 
 # `secrets.token_urlsafe(12)`: 16 characters, 96 random bits (step 41, design §5.1)
 ConversationId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{16}$")]
+# the id pattern of the registry, the same one `ReviewRequest` spells out
+ArchitectureId = Annotated[str, StringConstraints(pattern=ARCH_ID)]
 
 
 class AskRequest(BaseModel):
@@ -41,6 +43,9 @@ class AskRequest(BaseModel):
     # start a conversation with this question, or continue one (D48); neither: as before
     new_conversation: bool = False
     conversation_id: ConversationId | None = None
+    # ask within this architecture of the team (patch 40.25): checked before the admission, and
+    # the model gets the question with a prefix the service writes; None: the question as typed
+    architecture_id: ArchitectureId | None = None
 
     @model_validator(mode="after")
     def _start_or_continue(self) -> "AskRequest":

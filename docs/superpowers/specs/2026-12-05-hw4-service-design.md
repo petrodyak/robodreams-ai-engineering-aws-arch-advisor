@@ -108,7 +108,7 @@ GET  /docs               → the page FastAPI generates from the schemas
 Every `/v1/*` call carries `X-API-Key`. A request body is JSON described by a Pydantic model; a body
 that does not fit gets 422 with the field named.
 
-**`POST /v1/ask`** — body `{"question": "…"}`, plus the optional `new_conversation` (boolean) or `conversation_id` (D48; both together are a 422). `/v1/ask/stream` takes the same two fields and its `done` event carries `conversation_id`. Answer:
+**`POST /v1/ask`** — body `{"question": "…"}`, plus the optional `new_conversation` (boolean) or `conversation_id` (D48; both together are a 422). `/v1/ask/stream` takes the same two fields and its `done` event carries `conversation_id`. Both take the optional `architecture_id` too (patch 40.25), the id pattern of the registry (else 422): the question is asked within that architecture of the caller's team. The admission reads it through the team's MCP server, as `GET /v1/architectures/{id}` does, after the rate limit and the injection check and before the cache and the budget: an id that is not the team's is 404 `not_found` whatever the reason, a registry that does not answer is 503 `busy` ("try again"), and neither reserves anything. The model then gets `About the architecture <id>: <question>`, a prefix the service writes after the mask; the agent reads the architecture with its tools, as for a question that names it. The injection check and the mask read what the person typed, never the prefix: a role claim on the first line is still at the start of a line, and an id is never masked (review of patch 40.25). From the mask on, the prefix is part of the question: the trace, the cache key (the same text asked with and without it is two entries) and the conversation's history see it. The read is one MCP call per request with the field, a cache hit included: a hit within an architecture is not free of I/O, and while the team's MCP server does not answer, such a question is 503 even when its answer is in the cache. When the text names another architecture, the field says which one the question is about, the prefix first; the service does not read the text for an id, and the model may still act on the name in the text. Answer:
 
 ```json
 {"answer": "…[S1]…", "sources": [{"label": "S1", "title": "…", "section": "…", "url": "…"}],
@@ -836,6 +836,11 @@ its current version`. It calls no model, but it replaces the result, so
 it is off while a run goes, as Ask and Run a review are. Download and a reload of the tab hold it
 as any other result. Before it, the area under the architecture panel showed only the last run of
 the page, whichever architecture was selected since.
+
+Under the Ask box, a tick box "Ask within the selected architecture (<id>)", off at first (patch
+40.25), names the architecture of the list. Ticked, Ask and Send send it as `architecture_id`, and
+the turn shows the question as `<question> (within <id>)`; a line under it says that without the
+tick Ask does not use the selected architecture, so the question has to name it.
 
 It calls the same `/v1/*` endpoints as any client and sends no key (demo mode, §7). Model output is
 written with `textContent`, never as HTML. The list of architectures comes from an endpoint that
