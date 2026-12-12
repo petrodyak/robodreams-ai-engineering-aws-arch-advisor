@@ -118,6 +118,7 @@ the plan under the same number.
 | 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
 | 40.28 | Patch: the README's threat model, answer cache and alert as sections of their own. The three were a bold line in the guardrails item, an item of the list and a sub-item of observability, so the README's outline did not show them; they are now `### Threat model`, `### The answer cache and what is never cached` and `### The alert` at the end of stage 4, the text moved as it was, a one-line pointer where each stood | `hw4-patch-40.28-readme-sections` | — | 12.12 | 🔄 PR #110 |
 | 40.29 | Patch: the course project's points. The criteria table Petro showed on 12.12 gives 50 + 1 (12, 10, 12, 10, 6), the lesson copy of 07.12 gave 40 + 1 (10, 8, 10, 8, 4); the same items and text. `hw4-brief.md`, `REPORT-Course-Project.md` §6 and section 11 here take the new points; the points of the HW 4 case (40) are not changed | `hw4-patch-40.29-criteria-points` | — | 12.12 | 🔄 PR #111 |
+| 40.30 | Patch: example requests in the README's Start here. The course project asks for a README with example requests; Start here pointed at `HOW-TO-USE.md` and at the `curl` lines of stage 4. It now holds a question and a review job as `curl`, and a table of six requests with what comes back: a cited answer and its cached repeat, a review, a finding that waits for approval, a question outside the corpus, a blocked injection, a masked e-mail | `hw4-patch-40.30-example-requests` | — | 12.12 | 🔄 PR #112 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2823,6 +2824,24 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
     of its own; what each item shows, since the items did not change.
 - **Tests:** no test changed; `make check` green.
 
+### Patch 40.30 — example requests in the README's Start here
+
+- **Branch:** `hw4-patch-40.30-example-requests`, cut from `main` at 3426a10 (the merge of PR #109);
+  PR #112.
+- **Why:** the course project's "What must be in the repository" asks for a README with "the
+  problem and the user, the architecture diagram, how to run, example requests, the limits"
+  (`hw4-brief.md`). Petro asked on 12.12 where each is; the example requests were the one part
+  that "Start here" only pointed at (`HOW-TO-USE.md` §4–5, the `curl` lines of stage 4), and the
+  criterion "Presentation of the repository and README" asks that another person understands the
+  system in ten minutes. Petro: "Так, обидва" (with patch 40.29).
+- **What changed** (`README.md` only; no code). An "Example requests" paragraph in Start here,
+  after "Run it" and before "How to use it": a question and a review job (start, then poll) as
+  `curl`, and a table of six requests with what comes back. Each expected result is the one
+  `HOW-TO-USE.md` §4–5 states and `scripts/demo_scenario.py` checks (the stream, the cache, "not in
+  the corpus", the blocked attack, the masked e-mail, the review job, the approval); no new run
+  was made for this patch.
+- **Tests:** no test changed; `make check` green.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2959,6 +2978,7 @@ it or the reason it stays open.
 | 12.12 | Patches 40.24–40.26 added on Petro's word, after he used the page of `main`: the last review of the selected architecture (40.24), a question asked within the selected architecture (40.25), the readability of the page: headings of its two areas, bold text, a title over the sources, a hint when no approval waits (40.26). Each is no unit of the plan; their numbers are the next free ones. |
 | 12.12 | Patch 40.28 added on Petro's word, after he asked whether the README of HW 4 holds the five parts the course project asks for: the threat model, the answer cache and the alert become sections of their own. It is no unit of the plan; its number is the next free one after 40.27. |
 | 12.12 | Patch 40.29 added on Petro's word, after he showed the criteria table of the course project with 50 + 1 points: the brief, the report and section 11 take them. It is no unit of the plan; its number is the next free one after 40.28 (PR #110). |
+| 12.12 | Patch 40.30 added on Petro's word: example requests in the README's Start here, the one part of the course project's README list that Start here only pointed at. It is no unit of the plan; its number is the next free one after 40.29. |
 
 ## 9. AI-first log
 
