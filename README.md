@@ -647,6 +647,7 @@ curl -X POST localhost:8000/v1/reviews -H 'Content-Type: application/json' \
      -H 'Idempotency-Key: my-review-1' \
      -d '{"architecture_id": "lakehouse-iceberg"}'                # 202 and a job_id; the same key again: the same job
 curl localhost:8000/v1/jobs/<job_id>                              # queued | running | done | failed
+curl localhost:8000/v1/architectures/lakehouse-iceberg/review     # the team's last finished review of it (a day)
 curl localhost:8000/v1/approvals                                  # the team's pending approvals
 curl 'localhost:8000/v1/approvals?status=decided'                 # its decisions, the last first (or approved, rejected)
 curl -X POST localhost:8000/v1/approvals/1 -H 'Content-Type: application/json' \
@@ -775,7 +776,11 @@ FastAPI's own 422 (`{"detail": [...]}`).
   checked when the review is posted, so a refusal is an HTTP error, never a failed job. At most
   `max_concurrent_jobs` run at once. `GET /v1/architectures` lists the team's architectures;
   `GET /v1/architectures/{id}` returns one of them (the page's `View` button), and 404 for an id
-  that is not the team's.
+  that is not the team's. `GET /v1/architectures/{id}/review` returns the team's last review of it
+  that ended `done`, as the job (patch 40.24): it is kept as long as the job record, a day, across
+  a restart, and a failed review does not replace it; none kept is a 404. The job keeps the hash of
+  the architecture as it was posted for, and `architecture_changed` says whether it was edited
+  since.
   **Adding an architecture** (patch 40.13, ADR-0020): `PUT /v1/architectures/{id}` with `name`,
   `description`, `region`, `components` and `nfr` (the fields of `architectures/README.md`, without
   `id`, `team` and `updated`, which the service sets) writes an architecture of the caller's team
@@ -812,7 +817,9 @@ FastAPI's own 422 (`{"detail": [...]}`).
   with the team's decisions, approved and rejected, the last first, each with its time, the key
   that made it and the finding it wrote or the reason it was rejected for (patch 40.21). The page
   acts for the demo team, a sandbox that every start of the service rebuilds (D47), so a restart
-  empties that list; the window says so and names the time of the start (patch 40.23). A reload of the tab shows
+  empties that list; the window says so and names the time of the start (patch 40.23). `Last review`
+  shows the team's last finished review of the selected architecture, with the time it finished,
+  without a new run, and says so when the architecture was changed after it (patch 40.24). A reload of the tab shows
   the finished turns again (they are kept in the tab's `sessionStorage`: the question as typed, the
   answer and the conversation token, until the tab's session ends, which a browser can bring back
   with a reopened tab; a new question or review replaces them), and `Download .md` saves them as a
@@ -825,7 +832,7 @@ FastAPI's own 422 (`{"detail": [...]}`).
   team. Everything the service returns is written as text, never as HTML, and the page is served
   with a Content-Security-Policy that lets it load and call only its own origin, keeps it out of
   frames and runs only its own inline script and style (named by their sha256 hash, no
-  `'unsafe-inline'`). One run at a time: Ask and Run a review are off while a run goes. Markdown in an answer is shown as written (`**bold**`), not rendered.
+  `'unsafe-inline'`). One run at a time: Ask, Run a review and Last review are off while a run goes. Markdown in an answer is shown as written (`**bold**`), not rendered.
   **The limit, stated plainly:** with demo mode on, anyone who can reach the page can spend the
   demo key's daily budget (`daily_usd: 0.50` in `config/api.yaml`), approve or reject the
   findings of the sandbox team, and add or change up to ten of its architectures. The damage is

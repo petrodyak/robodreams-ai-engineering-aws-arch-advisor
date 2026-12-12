@@ -34,6 +34,16 @@ the service is 409 `shipped_architecture`, a new id past `max_added_architecture
 only through the MCP server; no tool of the model writes it. No admission and no model call.
 `GET /v1/architectures` marks each row `added` (true for an architecture written here), so the
 page can tell a replace from a copy; the MCP tool's answer, which the model reads, has no mark.
+
+**`GET /v1/architectures/{id}/review`** (patch 40.24): the caller's team's last review of the
+architecture that ended `done`, as `GET /v1/jobs/{id}` returns it, for the page's `Last review`
+button. It is read from Redis (`Jobs.latest`), not from the registry: a review is kept as long as
+its job record (`job_ttl_s`), across a restart, also of an architecture since removed. None kept,
+or another team's: 404. No admission and no model call. `POST /v1/reviews` keeps in the job the
+hash of the architecture as the registry holds it then (`current_hash`, as an approval does); this
+route reads the hash again and says `architecture_changed` (review of 40.24, I1), so a review of
+a version since edited is shown as such. A registry that does not answer holds neither back: the
+review is posted without a hash, and the last review is returned with `architecture_changed: null`.
 """
 
 import json
@@ -47,12 +57,12 @@ from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
 from src.agent.tools import execute
-from src.api.approvals import NO_ANSWER, registry_busy
+from src.api.approvals import NO_ANSWER, current_hash, registry_busy
 from src.api.architectures import added_ids, blocked_field, save
 from src.api.auth import Caller
 from src.api.deps import CallerDep, LlmDep, ResourcesDep, trace_id_of
 from src.api.errors import ApiError
-from src.api.jobs import REVIEW_QUESTION, Job
+from src.api.jobs import REVIEW_QUESTION, Job, LastReview
 from src.api.limits import PREFIX
 from src.api.runs import NOT_READY_RETRY_S, Resources, abandon, admit, handle_ask
 from src.api.schemas import ArchitectureBody, ReviewRequest
@@ -75,6 +85,29 @@ def _not_ready(what: str) -> ApiError:
         f"{what}; try again shortly",
         retry_after=NOT_READY_RETRY_S,
     )
+
+
+def kept_for(ttl_s: int) -> str:
+    """How long a job record is kept, in the largest unit that says it exactly."""
+    if ttl_s % 3600 == 0:
+        return f"{ttl_s // 3600} h"
+    if ttl_s % 60 == 0 and ttl_s >= 3600:
+        return f"{ttl_s // 60} min"
+    return f"{ttl_s} s"
+
+
+async def _hash_now(res: Resources, team: str, architecture_id: str) -> str | None:
+    """The hash of the architecture in the team's registry now; None when it gives no answer.
+
+    Raises nothing for a registry that does not answer: neither route holds a review back for it.
+    """
+    try:
+        runtime = await res.teams.get(team)
+        return await current_hash(
+            runtime, architecture_id, timeout=res.settings.agent.limits.tool_timeout_s
+        )
+    except ApiError:
+        return None
 
 
 async def _mark(res: Resources, mark: str, job_id: str) -> str | None:
@@ -144,6 +177,8 @@ async def _start(
     job_id: str,
 ) -> JSONResponse:
     """The admission and the job: the review as it was before `Idempotency-Key`."""
+    # the version the review is of, for its last review to say when it changed (review of 40.24)
+    architecture_hash = await _hash_now(res, caller.team, body.architecture_id)
     adm = await admit(
         REVIEW_QUESTION.format(architecture_id=body.architecture_id),
         caller,
@@ -163,6 +198,7 @@ async def _start(
             # a job cancelled before its run (shut-down) gives its reservation back
             on_end=lambda error: abandon(adm, res, error),
             key_limit=res.settings.limits_for(caller.name).max_jobs,
+            architecture_hash=architecture_hash,
         )
     except BaseException as error:
         if not isinstance(error, RedisError):
@@ -184,6 +220,41 @@ async def get_job(job_id: str, caller: CallerDep, res: ResourcesDep) -> Job:
     if job is None:
         raise ApiError(404, "not_found", f"no job {job_id} for your team")
     return job
+
+
+@router.get("/architectures/{architecture_id}/review")
+async def last_review(
+    architecture_id: Annotated[str, Path(pattern=ARCH_ID)],
+    caller: CallerDep,
+    res: ResourcesDep,
+) -> LastReview:
+    """The team's last finished review of the architecture (patch 40.24)."""
+    try:
+        job = await res.jobs.latest(caller.team, architecture_id)
+    except RedisError:
+        raise _not_ready("the job store is not reachable") from None
+    if job is None:
+        raise ApiError(
+            404,
+            "not_found",
+            f"no finished review of {architecture_id} for your team; "
+            f"a review is kept for {kept_for(res.settings.api.job_ttl_s)}",
+        )
+    changed: bool | None = None  # no hash kept with the review: nothing to compare with
+    if job.architecture_hash is not None:
+        try:
+            runtime = await res.teams.get(caller.team)
+            now = await current_hash(
+                runtime,
+                architecture_id,
+                timeout=res.settings.agent.limits.tool_timeout_s,
+            )
+            changed = (
+                now != job.architecture_hash
+            )  # None now: gone, or no valid one any more
+        except ApiError:
+            changed = None  # the registry gives no answer: the review is still shown
+    return LastReview(**job.model_dump(), architecture_changed=changed)
 
 
 @router.get("/architectures")
