@@ -112,7 +112,7 @@ the plan under the same number.
 | 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | ✅ PR #101 (56879c8) |
 | 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 PR #103 |
 | 40.23 | Patch: the history says when the sandbox was cleared. After a restart the History window of the page was empty: the page acts for the demo team, whose files every start rebuilds (D47). The answer to the sandbox team's `GET /v1/approvals` carries `X-Sandbox-Since` (the time this process rebuilt it), and the window writes above its table that the demo team's approvals and findings are cleared at every start and the list holds those since that time; D47 itself is not changed | `hw4-patch-40.23-sandbox-note` | — | 11.12 | 🔄 PR #104 |
-| 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | 🔄 `hw4-patch-40.25-ask-within` |
+| 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | 🔄 PR #106 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2479,9 +2479,9 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 ### Patch 40.25 — a question asked within the selected architecture
 
-- **Branch:** `hw4-patch-40.25-ask-within`, cut from `main` at f908252 (the merge of PR #104), in a
-  worktree of its own (`.claude/worktrees/hw4-patch-40.25-ask-within`): patch 40.24 waits
-  uncommitted in the main checkout, and patch 40.26 is made in another session's worktree.
+- **Branch:** `hw4-patch-40.25-ask-within`, cut from `main` at f908252 (the merge of PR #104); PR
+  #106. Made in a worktree of its own (`.claude/worktrees/hw4-patch-40.25-ask-within`), beside
+  patch 40.24 in the main checkout (PR #105) and patch 40.26 in another session's worktree.
 - **Why:** Petro, 12.12: with `improved-v2-lakehouse-iceberg` selected in the list he typed in Ask
   "Record the finding REL09-BP01 for lakehouse-iceberg, severity high: …" and got an answer about
   `lakehouse-iceberg` (140 Iceberg tables), not about his `improved-v2` (99). The agent did what
