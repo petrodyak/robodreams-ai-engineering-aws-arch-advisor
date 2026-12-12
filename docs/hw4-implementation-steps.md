@@ -112,7 +112,7 @@ the plan under the same number.
 | 40.21 | Patch: the history of decisions. `GET /v1/approvals?status=approved \| rejected \| decided` lists the team's decisions, the last first, at most 200 (without the parameter the list is the pending one, as before); the page has a `History` button by "Pending approvals" that opens a window with them (the time of each decision, the key, the finding written or the reason of a rejection; a filter all / approved / rejected); the line after a decision names what it did | `hw4-patch-40.21-approval-history` | — | 11.12 | ✅ PR #101 (56879c8) |
 | 40.22 | Patch: a guide for the user, `HOW-TO-USE.md`. How to start the service and check it, every control of the page and its endpoint, Ask against Run a review, the normal path step by step, the requests the service refuses with the expected answer, and a table of the errors with what to do; pointed at from the README and `CLAUDE.md` | `hw4-patch-40.22-how-to-use` | — | 11.12 | 🔄 PR #103 |
 | 40.23 | Patch: the history says when the sandbox was cleared. After a restart the History window of the page was empty: the page acts for the demo team, whose files every start rebuilds (D47). The answer to the sandbox team's `GET /v1/approvals` carries `X-Sandbox-Since` (the time this process rebuilt it), and the window writes above its table that the demo team's approvals and findings are cleared at every start and the list holds those since that time; D47 itself is not changed | `hw4-patch-40.23-sandbox-note` | — | 11.12 | 🔄 PR #104 |
-| 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | 🔄 `hw4-patch-40.26-page-reading` |
+| 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | 🔄 PR #107 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2479,8 +2479,8 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
 
 ### Patch 40.26 — the readability of the page
 
-- **Branch:** `hw4-patch-40.26-page-reading`, cut from `main` at f908252 (the merge of PR #104), in
-  a worktree of its own: the main checkout held patch 40.24 (PR #105) and patch 40.25 (PR #106) had
+- **Branch:** `hw4-patch-40.26-page-reading`, cut from `main` at f908252 (the merge of PR #104); PR
+  #107. Made in a worktree of its own: the main checkout held patch 40.24 (PR #105) and patch 40.25 (PR #106) had
   a worktree of its own, made at the same time on Petro's word ("в паралелі із поточним 40.24",
   12.12). Begun in a side session of the session of 40.24 and 40.25, which finished it (the review,
   the browser check) after both PRs were opened, on Petro's word ("почни робити 40.26 після").
