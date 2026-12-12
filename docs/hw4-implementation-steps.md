@@ -116,6 +116,7 @@ the plan under the same number.
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | ✅ PR #106 (7aed04d) |
 | 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | ✅ PR #107 (dec8d24) |
 | 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
+| 40.30 | Patch: example requests in the README's Start here. The course project asks for a README with example requests; Start here pointed at `HOW-TO-USE.md` and at the `curl` lines of stage 4. It now holds a question and a review job as `curl`, and a table of six requests with what comes back: a cited answer and its cached repeat, a review, a finding that waits for approval, a question outside the corpus, a blocked injection, a masked e-mail | `hw4-patch-40.30-example-requests` | — | 12.12 | 🔄 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2782,6 +2783,23 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   down only, a longer id that holds this one, a question, the last review and an empty title (8);
   the title kept on the turn and hidden in `render` (1). Each failed before the code was written.
 
+### Patch 40.30 — example requests in the README's Start here
+
+- **Branch:** `hw4-patch-40.30-example-requests`, cut from `main` at 3426a10 (the merge of PR #109).
+- **Why:** the course project's "What must be in the repository" asks for a README with "the
+  problem and the user, the architecture diagram, how to run, example requests, the limits"
+  (`hw4-brief.md`). Petro asked on 12.12 where each is; the example requests were the one part
+  that "Start here" only pointed at (`HOW-TO-USE.md` §4–5, the `curl` lines of stage 4), and the
+  criterion "Presentation of the repository and README" asks that another person understands the
+  system in ten minutes. Petro: "Так, обидва" (with patch 40.29).
+- **What changed** (`README.md` only; no code). An "Example requests" paragraph in Start here,
+  after "Run it" and before "How to use it": a question and a review job (start, then poll) as
+  `curl`, and a table of six requests with what comes back. Each expected result is the one
+  `HOW-TO-USE.md` §4–5 states and `scripts/demo_scenario.py` checks (the stream, the cache, "not in
+  the corpus", the blocked attack, the masked e-mail, the review job, the approval); no new run
+  was made for this patch.
+- **Tests:** no test changed; `make check` green.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2916,6 +2934,7 @@ it or the reason it stays open.
 | 11.12 | Patch 40.22 added on Petro's word, before he recorded the video of the course project: a guide for the user, `HOW-TO-USE.md`. It is no unit of the plan; the next free number after 40.21 (40.21.1 is the status row of 40.21). |
 | 11.12 | Patch 40.23 numbered after the fact: it was made as 40.22 in this checkout while patch 40.22 (`HOW-TO-USE.md`) was made in a worktree of another session and merged first (PR #103); the branch was renamed before it was pushed. |
 | 12.12 | Patches 40.24–40.26 added on Petro's word, after he used the page of `main`: the last review of the selected architecture (40.24), a question asked within the selected architecture (40.25), the readability of the page: headings of its two areas, bold text, a title over the sources, a hint when no approval waits (40.26). Each is no unit of the plan; their numbers are the next free ones. |
+| 12.12 | Patch 40.30 added on Petro's word: example requests in the README's Start here, the one part of the course project's README list that Start here only pointed at. It is no unit of the plan; its number is the next free one after 40.29. |
 
 ## 9. AI-first log
 
