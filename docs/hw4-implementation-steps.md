@@ -116,6 +116,7 @@ the plan under the same number.
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | ✅ PR #106 (7aed04d) |
 | 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | ✅ PR #107 (dec8d24) |
 | 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
+| 40.28 | Patch: the README's threat model, answer cache and alert as sections of their own. The three were a bold line in the guardrails item, an item of the list and a sub-item of observability, so the README's outline did not show them; they are now `### Threat model`, `### The answer cache and what is never cached` and `### The alert` at the end of stage 4, the text moved as it was, a one-line pointer where each stood | `hw4-patch-40.28-readme-sections` | — | 12.12 | 🔄 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2782,6 +2783,28 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   down only, a longer id that holds this one, a question, the last review and an empty title (8);
   the title kept on the turn and hidden in `render` (1). Each failed before the code was written.
 
+### Patch 40.28 — the threat model, the answer cache and the alert as README sections
+
+- **Branch:** `hw4-patch-40.28-readme-sections`, cut from `main` at 3426a10 (the merge of PR #109).
+- **Why:** Petro, 12.12, asked whether the README of HW 4 has how to run, the architecture
+  diagram, the threat model, what must not be cached and the alert (the "Must be in the
+  repository" list of the course project, `hw4-brief.md`). All five were there, but the last three
+  had no heading: the threat model was a bold line inside the guardrails item, the answer cache
+  an item of the list, the alert a sub-item of observability; a reader who looks for them in the
+  outline of the README does not find them. Petro: "Так, винеси".
+- **What changed** (`README.md` only; no code).
+  - Three sections at the end of "Stage 4: Service (HW 4)", before "Known limits (stage 1)":
+    `### Threat model`, `### The answer cache and what is never cached`, `### The alert`. Their
+    text is moved as it was, its list indent removed; one line under each heading says what it holds.
+  - Where each stood, a one-line pointer with a link to its section, so the item of the list still
+    says what the part is.
+  - One phrase changed with the move: the alert's "What to do" said the circuit breaker is
+    "below"; the Fallback item is now above the alert, so it reads "the circuit breaker: Fallback, above".
+  - The names stay the ones `REPORT-hw4.md` (its header) and section 11 of this file use:
+    "Threat model", "The answer cache", "The alert". How to run and the two diagrams already
+    had a place of their own ("Start here", the top of stage 4, "The five layers") and are not moved.
+- **Tests:** no test changed; `make check` green.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2916,6 +2939,7 @@ it or the reason it stays open.
 | 11.12 | Patch 40.22 added on Petro's word, before he recorded the video of the course project: a guide for the user, `HOW-TO-USE.md`. It is no unit of the plan; the next free number after 40.21 (40.21.1 is the status row of 40.21). |
 | 11.12 | Patch 40.23 numbered after the fact: it was made as 40.22 in this checkout while patch 40.22 (`HOW-TO-USE.md`) was made in a worktree of another session and merged first (PR #103); the branch was renamed before it was pushed. |
 | 12.12 | Patches 40.24–40.26 added on Petro's word, after he used the page of `main`: the last review of the selected architecture (40.24), a question asked within the selected architecture (40.25), the readability of the page: headings of its two areas, bold text, a title over the sources, a hint when no approval waits (40.26). Each is no unit of the plan; their numbers are the next free ones. |
+| 12.12 | Patch 40.28 added on Petro's word, after he asked whether the README of HW 4 holds the five parts the course project asks for: the threat model, the answer cache and the alert become sections of their own. It is no unit of the plan; its number is the next free one after 40.27. |
 
 ## 9. AI-first log
 
@@ -2946,13 +2970,13 @@ Filled in by step 39 against the criteria table and the "What must be in the rep
 | | The −30 % plan and an implemented step, evals green (4) | `REPORT-hw4.md` §4: the plan, `effort: low` (−10.4 %), the HW 3 gate 0.932 and the HW 2 gate passed, `k: 3` rejected | ✅ (−30 % was the target, not reached: stated) |
 | 3. Guardrails | PII: masking before the model and before the logs (3) | `src/api/guardrails/pii.py`; `tests/test_api_pii.py`, `test_api_masking.py`; ADR-0019 | ✅ |
 | | Prompt injection: a check, a limit on the consequences, an attack in the evals (3) | `src/api/guardrails/injection.py`, `output.py`; `evals/guardrails/` (17 attacks, 30 normal); `tests/test_api_injection.py`, `test_guardrail_evals.py` | ✅ |
-| | Limits on the agent's actions and the threat model (2) | the approval queue (ADR-0016, `src/api/approvals.py`); README, "Threat model" | ✅ |
+| | Limits on the agent's actions and the threat model (2) | the approval queue (ADR-0016, `src/api/approvals.py`); README, `### Threat model` (patch 40.28) | ✅ |
 | 4. Observability | A trace with stages, metrics by the four signals (3) | `src/api/metrics.py`, `src/api/logs.py`; `tests/test_api_trace.py`, `test_api_metrics.py`; README, "Observability" | ✅ |
 | | An alert that demands an action, shown firing (2) | `src/api/alerts.py`; `evals/failover/2026-12-06-alerts.jsonl`; `tests/test_api_alerts.py` | ✅ |
 | 5. Architecture | A diagram with the layers apart (3) | README, "The five layers" | ✅ |
 | | A fallback instead of a crash, with a check (2) | `src/api/failover.py`; `evals/failover/`; `tests/test_api_failover.py` | ✅ |
 | Repository | README, one-command launch, keys not in code (2) | `docker compose up` / `make serve`; `.env.example`; the clean clone of step 39 | ✅ `make serve` on the clean clone; `docker compose up` in CI on PR #78 |
-| Must be in the repository | the code on top of HW 1–3; `Dockerfile`, `compose.yaml`, `.github/workflows/`; `REPORT-hw4.md`; README with how to run, the diagram, the threat model, what must not be cached, the alert | as above; README "The answer cache" (never cached), "The alert" | ✅ |
+| Must be in the repository | the code on top of HW 1–3; `Dockerfile`, `compose.yaml`, `.github/workflows/`; `REPORT-hw4.md`; README with how to run, the diagram, the threat model, what must not be cached, the alert | as above; README `### The answer cache and what is never cached`, `### The alert` (patch 40.28) | ✅ |
 | Common mistakes | CI on a clean checkout; thresholds near the current values; only public data in the artefacts (the corpus is public AWS documentation); masking also in the logs; no synchronous client in `async def`; a cache key beyond the text; an optimisation with evals; one alert that demands an action | the clean clone of step 39; `config/eval_thresholds.yaml` (0.95 against 1.0); the cache key (README); ADR-0015; `REPORT-hw4.md` §4 | ✅ checked |
 
 ## 11. Pre-submission check of the course project (step 40)
