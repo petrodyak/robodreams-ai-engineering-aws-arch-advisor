@@ -309,9 +309,9 @@ synced folder can fail with "readonly database" (F76).
 
 | Item | Points | Where it is shown |
 |---|---|---|
-| Business problem and justification | 10 | §2; README "Start here"; the pitch's first minute (`docs/pitch.md`). Not measured: the hours a review takes by hand |
-| Presentation of the repository and README | 8 | README "Start here": what it is, the problem, one-command run, the whole-system diagram, the limits; every endpoint with a `curl` in "Stage 4" |
-| Production features working together | 10 | §4.1: key, rate limit, stream, cache, guardrail, job, approval, metrics in one run; CI builds and starts the image; the fallback in `REPORT-hw4.md`, §7 (a separate recorded run) |
-| Observability, monitoring, security | 8 | the trace and `/metrics` in §4.1; the alert and the outage in `REPORT-hw4.md`, §6–7; guardrails §3.3; PII masked (§4.1 step 6 and the tests of ADR-0019); the agent's action gated (§3.1: 0 actions without permission) |
-| Quality and wholeness | 4 | §3 (evals on the final version), §5.1 (failures), §4.2 (cost of 1,000 requests), §4.1 |
+| Business problem and justification | 12 | §2; README "Start here"; the pitch's first minute (`docs/pitch.md`). Not measured: the hours a review takes by hand |
+| Presentation of the repository and README | 10 | README "Start here": what it is, the problem, one-command run, the whole-system diagram, the limits; every endpoint with a `curl` in "Stage 4" |
+| Production features working together | 12 | §4.1: key, rate limit, stream, cache, guardrail, job, approval, metrics in one run; CI builds and starts the image; the fallback in `REPORT-hw4.md`, §7 (a separate recorded run) |
+| Observability, monitoring, security | 10 | the trace and `/metrics` in §4.1; the alert and the outage in `REPORT-hw4.md`, §6–7; guardrails §3.3; PII masked (§4.1 step 6 and the tests of ADR-0019); the agent's action gated (§3.1: 0 actions without permission) |
+| Quality and wholeness | 6 | §3 (evals on the final version), §5.1 (failures), §4.2 (cost of 1,000 requests), §4.1 |
 | Bonus: presentation | +1 | `docs/pitch.md`: five minutes, a live demo on the page, a fallback |

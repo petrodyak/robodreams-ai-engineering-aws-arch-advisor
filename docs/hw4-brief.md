@@ -186,8 +186,12 @@ A UI, Kubernetes, a cloud deployment, multi-region, perfect accuracy.
 
 ## Course project
 
-**40 points + 1 bonus point for the presentation · pitch 10.12 · submission 17.12 23:59.** Carried over
+**50 points + 1 bonus point for the presentation · pitch 10.12 · submission 17.12 23:59.** Carried over
 from `ai-engineeering-2/lesson-15-api-layer/course-project.md`.
+
+> **The points.** The lesson copy (07.12) gave 40 + 1: 10, 8, 10, 8, 4. The criteria table Petro
+> showed on 12.12 gives 50 + 1: 12, 10, 12, 10, 6, with the same items and the same text of what
+> is checked. The table below follows the one of 12.12 (patch 40.29).
 
 The course project is the same system that you have been building from lesson 1: a RAG assistant, an
 LLM service or an agent for the chosen task. The four cases were its slices: models and prompts, data
@@ -222,15 +226,15 @@ in that very minute.
 Seven days for what the pitch and the questions showed: a broken scenario, an unclear place in the
 README, a missing metric. One link to the repository is submitted by 17.12 23:59.
 
-### Criteria (40 points + 1)
+### Criteria (50 points + 1)
 
 | Item | What is checked | Points |
 |---|---|---|
-| Business problem and justification | Who the user is and which problem the system solves; why an LLM, RAG or an agent is needed here and not a simpler solution; how you will know the system is useful (a metric) | 10 |
-| Presentation of the repository and README | Another person understands in 10 minutes what this is and runs it with one command; an architecture diagram; the limits of the system described honestly | 8 |
-| Production features | API, cache, rate limiting, stream, background jobs, fallback, Docker and CI work together, not only apart in the cases | 10 |
-| Observability, monitoring, security | Trace and metrics, an alert that demands an action, guardrails, PII masking, limits on the agent's actions | 8 |
-| Quality and wholeness | Evals on the final version, an analysis of failures, the cost of 1,000 requests; the system works as one thing | 4 |
+| Business problem and justification | Who the user is and which problem the system solves; why an LLM, RAG or an agent is needed here and not a simpler solution; how you will know the system is useful (a metric) | 12 |
+| Presentation of the repository and README | Another person understands in 10 minutes what this is and runs it with one command; an architecture diagram; the limits of the system described honestly | 10 |
+| Production features | API, cache, rate limiting, stream, background jobs, fallback, Docker and CI work together, not only apart in the cases | 12 |
+| Observability, monitoring, security | Trace and metrics, an alert that demands an action, guardrails, PII masking, limits on the agent's actions | 10 |
+| Quality and wholeness | Evals on the final version, an analysis of failures, the cost of 1,000 requests; the system works as one thing | 6 |
 | **Bonus: presentation** | The pitch fits in 5 minutes, a live demo, the problem is clear | +1 |
 
 ### How to justify the problem
