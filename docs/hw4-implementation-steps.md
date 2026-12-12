@@ -116,6 +116,7 @@ the plan under the same number.
 | 40.25 | Patch: a question asked within the selected architecture. `POST /v1/ask` and `/v1/ask/stream` take an optional `architecture_id`: the team's registry is asked for it after the rate limit and the injection check of the typed text, before the cache and the budget (404 / 503 `busy`, nothing reserved), and the model gets `About the architecture <id>: <question>`. The page has a tick box "Ask within the selected architecture" under Ask, off at first, and a line that says Ask does not use the list without it | `hw4-patch-40.25-ask-within` | — | 12.12 | ✅ PR #106 (7aed04d) |
 | 40.26 | Patch: the readability of the page. Headings for its two areas (`Architecture: <id> — <name>` over the `View` panel, `Result` over the results, a run's progress and errors), `**bold**` and a label line of at most four words such as `Next steps:` shown bold in an answer, a `Sources` title over the sources with each label bold (their order unchanged), and an empty approvals list that says what can put an item there | `hw4-patch-40.26-page-reading` | — | 12.12 | ✅ PR #107 (dec8d24) |
 | 40.27 | Patch: a review's title is not said twice. The page titled a review's turn `Review of <id>`, and the answer's first line mostly says `**Review: <id>** (<region>)` again; the page now hides its title when the first line of the answer names the id (`echoes`, in `render`, so a kept turn too), and keeps it otherwise; Download keeps it | `hw4-patch-40.27-review-title` | — | 12.12 | 🔄 PR #109 |
+| 40.29 | Patch: the course project's points. The criteria table Petro showed on 12.12 gives 50 + 1 (12, 10, 12, 10, 6), the lesson copy of 07.12 gave 40 + 1 (10, 8, 10, 8, 4); the same items and text. `hw4-brief.md`, `REPORT-Course-Project.md` §6 and section 11 here take the new points; the points of the HW 4 case (40) are not changed | `hw4-patch-40.29-criteria-points` | — | 12.12 | 🔄 |
 
 **Cut order** (spec D41): "if the graded items are not done by the evening of 09.12, the Web page moves
 to after the pitch and the demo uses the built-in `/docs` page. No graded item is cut". Before that
@@ -2782,6 +2783,21 @@ merge). The plan part of steps 29–39 is the plan document; each step adds its 
   down only, a longer id that holds this one, a question, the last review and an empty title (8);
   the title kept on the turn and hidden in `render` (1). Each failed before the code was written.
 
+### Patch 40.29 — the course project's points
+
+- **Branch:** `hw4-patch-40.29-criteria-points`, cut from `main` at 3426a10 (the merge of PR #109).
+- **Why:** Petro, 12.12, showed the criteria table of the course project: "Разом 50 балів + 1
+  бонусний за презентацію", with 12, 10, 12, 10 and 6 points. `hw4-brief.md` carried the lesson
+  copy of 07.12: 40 + 1, with 10, 8, 10, 8 and 4. The items and the text of what each checks are
+  the same word for word.
+- **What changed** (documents only; no code).
+  - `hw4-brief.md`, "Course project": the heading and the criteria table give 50 + 1, and a note
+    says where each scale comes from.
+  - `REPORT-Course-Project.md` §6 and section 11 of this file: the points of each item.
+  - Not changed: the points of the HW 4 case (40, `hw4-brief.md` "Criteria (40 points)"), a grade
+    of its own; what each item shows, since the items did not change.
+- **Tests:** no test changed; `make check` green.
+
 ## 5. Run matrix and budget
 
 | Run id | Step | Required | Cost estimate | Actual |
@@ -2916,6 +2932,7 @@ it or the reason it stays open.
 | 11.12 | Patch 40.22 added on Petro's word, before he recorded the video of the course project: a guide for the user, `HOW-TO-USE.md`. It is no unit of the plan; the next free number after 40.21 (40.21.1 is the status row of 40.21). |
 | 11.12 | Patch 40.23 numbered after the fact: it was made as 40.22 in this checkout while patch 40.22 (`HOW-TO-USE.md`) was made in a worktree of another session and merged first (PR #103); the branch was renamed before it was pushed. |
 | 12.12 | Patches 40.24–40.26 added on Petro's word, after he used the page of `main`: the last review of the selected architecture (40.24), a question asked within the selected architecture (40.25), the readability of the page: headings of its two areas, bold text, a title over the sources, a hint when no approval waits (40.26). Each is no unit of the plan; their numbers are the next free ones. |
+| 12.12 | Patch 40.29 added on Petro's word, after he showed the criteria table of the course project with 50 + 1 points: the brief, the report and section 11 take them. It is no unit of the plan; its number is the next free one after 40.28 (PR #110). |
 
 ## 9. AI-first log
 
@@ -2958,14 +2975,14 @@ Filled in by step 39 against the criteria table and the "What must be in the rep
 ## 11. Pre-submission check of the course project (step 40)
 
 Against the criteria and the "What must be in the repository" list of the course project in
-[`hw4-brief.md`](hw4-brief.md) (07.12).
+[`hw4-brief.md`](hw4-brief.md) (07.12; the points as of 12.12, patch 40.29).
 
 | Item (points) | Where | Status |
 |---|---|---|
-| Business problem and justification (10) | README "Start here"; `REPORT-Course-Project.md` §2 (the user, the pain, why not a search, the Well-Architected Tool, AWS Config or a table of rules, the metrics) | ✅ (the hours a manual review takes are not measured: stated) |
-| Presentation of the repository and README (8) | README "Start here": what it is, three-command run, the whole-system diagram, the limits; every endpoint with a `curl` | ✅ |
-| Production features working together (10) | `scripts/demo_scenario.py` and `evals/e2e/results/2026-12-07.json` (key, rate limit to 429, stream, cache, guardrail, job, approval, metrics; 16 checks); CI builds and starts the image (`image.yml`); the fallback in `REPORT-hw4.md` §7 | ✅ |
-| Observability, monitoring, security (8) | trace, `/metrics`, the alert (`REPORT-hw4.md` §6), guardrails, PII masked (the scenario's step 6), the approval queue | ✅ |
-| Quality and wholeness (4) | `REPORT-Course-Project.md` §3 (final evals), §5.1 (failures), §4.2 (cost of 1,000 requests), §4.1 | ✅ |
+| Business problem and justification (12) | README "Start here"; `REPORT-Course-Project.md` §2 (the user, the pain, why not a search, the Well-Architected Tool, AWS Config or a table of rules, the metrics) | ✅ (the hours a manual review takes are not measured: stated) |
+| Presentation of the repository and README (10) | README "Start here": what it is, three-command run, the whole-system diagram, the limits; every endpoint with a `curl` | ✅ |
+| Production features working together (12) | `scripts/demo_scenario.py` and `evals/e2e/results/2026-12-07.json` (key, rate limit to 429, stream, cache, guardrail, job, approval, metrics; 16 checks); CI builds and starts the image (`image.yml`); the fallback in `REPORT-hw4.md` §7 | ✅ |
+| Observability, monitoring, security (10) | trace, `/metrics`, the alert (`REPORT-hw4.md` §6), guardrails, PII masked (the scenario's step 6), the approval queue | ✅ |
+| Quality and wholeness (6) | `REPORT-Course-Project.md` §3 (final evals), §5.1 (failures), §4.2 (cost of 1,000 requests), §4.1 | ✅ |
 | Bonus: presentation (+1) | `docs/pitch.md`; the screen recording (Petro) | ⬜ the recording |
 | Must be in the repository | code of blocks 1–4 started with one command; README with the problem, the diagram, how to run, example requests, the limits; the report (`REPORT-Course-Project.md`, linked from the README and `REPORT.md`) | ✅ |
