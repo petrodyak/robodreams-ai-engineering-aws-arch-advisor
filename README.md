@@ -54,6 +54,10 @@ Without a model key everything except the answers works, and `python3 scripts/sm
 checks it for free. `make serve` runs the API without Docker. Every endpoint with a `curl` is in
 "Stage 4: Service (HW 4)" below.
 
+**How to use it:** [`HOW-TO-USE.md`](HOW-TO-USE.md) walks through the page button by button (Ask or
+Run a review), the requests to try for the normal path and for the cases the service refuses, and
+what to do when something goes wrong.
+
 **The whole system** (each stage is a homework; the arrows are the data):
 
 ```mermaid
